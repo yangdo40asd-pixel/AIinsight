@@ -1,12 +1,13 @@
 import React from 'react';
-import { BarChart2, Plus } from 'lucide-react';
+import { BarChart2, Plus, BookOpen } from 'lucide-react';
 
 interface NavbarProps {
   onNewChat: () => void;
+  onOpenDocs?: () => void;
   dataMode?: 'mock' | 'live';
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onNewChat, dataMode = 'mock' }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onNewChat, onOpenDocs, dataMode = 'mock' }) => {
   return (
     <header className="flex items-center justify-between px-6 py-3 bg-white border-b border-slate-200 shrink-0">
       {/* Brand Zone */}
@@ -29,14 +30,26 @@ export const Navbar: React.FC<NavbarProps> = ({ onNewChat, dataMode = 'mock' }) 
         )}
       </div>
 
-      {/* Action Zone: + 새 대화 */}
-      <button
-        onClick={onNewChat}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#008e96] hover:bg-[#00777e] rounded-lg transition-colors shadow-2xs cursor-pointer"
-      >
-        <Plus className="w-3.5 h-3.5" />
-        <span>새 대화</span>
-      </button>
+      {/* Action Zone: Docs + 새 대화 */}
+      <div className="flex items-center gap-2">
+        {onOpenDocs && (
+          <button
+            onClick={onOpenDocs}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+            title="하네스 엔지니어링 기술 문서"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#008e96]" />
+            <span>기술 문서</span>
+          </button>
+        )}
+        <button
+          onClick={onNewChat}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#008e96] hover:bg-[#00777e] rounded-lg transition-colors shadow-2xs cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>새 대화</span>
+        </button>
+      </div>
     </header>
   );
 };

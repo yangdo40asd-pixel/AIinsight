@@ -1,4 +1,6 @@
 import { Router, Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
 import { ChatRequestSchema } from '../contracts/schemas.js';
 import { processChatMessage } from '../orchestration/chatOrchestrator.js';
 import { resultRepository } from '../storage/resultRepository.js';
@@ -422,4 +424,124 @@ apiRouter.post('/export/:resultId', (req: Request, res: Response) => {
   );
   res.send(csvRows.join('\r\n'));
 });
+
+// List documentation catalog
+apiRouter.get('/docs', (_req: Request, res: Response) => {
+  const docsCatalog = [
+    {
+      category: '01-architecture',
+      categoryTitle: '01. 아키텍처 및 기술 스택',
+      items: [
+        {
+          id: 'tech-stack-and-architecture',
+          title: '기술 스택 & 아키텍처 요약서 (2026-11-03)',
+          filename: 'tech-stack-and-architecture.md',
+          description: '전체 사용 언어, 프레임워크, Groq LPU, 네이버 증권 파이프라인 및 의존성 총람',
+        },
+        {
+          id: 'system-architecture',
+          title: '시스템 아키텍처 및 3-Tier 흐름 명세',
+          filename: 'system-architecture.md',
+          description: '클라이언트-서버-추론 엔진 시퀀스 다이어그램 및 REST API 계약',
+        },
+      ],
+    },
+    {
+      category: '02-harness-engineering',
+      categoryTitle: '02. 하네스 엔지니어링 (Harness Engineering)',
+      items: [
+        {
+          id: '01-core-invariants',
+          title: '5대 불변 규칙과 금융 UX 가드레일',
+          filename: '01-core-invariants.md',
+          description: '직답 원칙, 마크다운 잡음 제거, 채팅 우선, 수치 무결성, 로컬 독립 구동',
+        },
+        {
+          id: '02-prompt-and-orchestration-harness',
+          title: '프롬프트 및 오케스트레이션 하네스',
+          filename: '02-prompt-and-orchestration-harness.md',
+          description: 'Groq LPU LLM 프롬프트 설계, 후처리 살균기 및 결정론적 2차 안전망',
+        },
+        {
+          id: '03-eval-and-benchmark-harness',
+          title: '평가 및 벤치마킹 하네스 (Eval Suite)',
+          filename: '03-eval-and-benchmark-harness.md',
+          description: '4단계 검증 파이프라인(타입/단위/계약/골든QA) 및 핵심 평가 지표',
+        },
+        {
+          id: '04-error-budgets-and-resilience',
+          title: '에러 예산 및 복원력 하네스',
+          filename: '04-error-budgets-and-resilience.md',
+          description: '서킷 브레이커, 타임아웃 3,500ms 정책 및 우아한 성능 저하 메커니즘',
+        },
+      ],
+    },
+    {
+      category: '03-data-pipeline',
+      categoryTitle: '03. 증권 데이터 파이프라인',
+      items: [
+        {
+          id: 'naver-finance-pipeline',
+          title: '네이버 증권 실시간 데이터 파이프라인',
+          filename: 'naver-finance-pipeline.md',
+          description: '시세, FnGuide 4개년 연간/6분기 실적, 뉴스 기사 URL 추출 및 5분 캐시',
+        },
+        {
+          id: 'financial-fact-schemas',
+          title: '금융 팩트 스키마 및 용어 사전',
+          filename: 'financial-fact-schemas.md',
+          description: 'FinancialFact 인터페이스 및 PER, PBR, ROE 공식과 투자 해석 기준',
+        },
+      ],
+    },
+    {
+      category: '04-ui-ux-guidelines',
+      categoryTitle: '04. 대화형 금융 UX 가이드라인',
+      items: [
+        {
+          id: 'conversational-ux-principles',
+          title: '대화형 금융 UX 설계 지침',
+          filename: 'conversational-ux-principles.md',
+          description: '질문-답변-캔버스 순환 루프, 컨텍스트 뱃지, 무결점 타이포그래피',
+        },
+        {
+          id: 'canvas-and-visualizations',
+          title: '캔버스 및 고대비 차트 시각화 가이드',
+          filename: 'canvas-and-visualizations.md',
+          description: '라이트 카드 고대비 툴팁, 수치 라벨 직접 표시, 영점 기준선 및 엑셀 피벗',
+        },
+      ],
+    },
+  ];
+
+  res.json({ catalog: docsCatalog });
+});
+
+// Get individual markdown document content
+apiRouter.get('/docs/:category/:docId', (req: Request, res: Response) => {
+  const { category, docId } = req.params;
+  const docsDir = path.resolve(process.cwd(), 'docs');
+
+  // Whitelist-safe filename matching
+  const safeDocId = docId.replace(/[^a-zA-Z0-9_\uAC00-\uD7A3-]/g, '');
+  const safeCategory = category.replace(/[^a-zA-Z0-9_-]/g, '');
+
+  let targetPath = path.join(docsDir, safeCategory, `${safeDocId}.md`);
+  if (!fs.existsSync(targetPath)) {
+    // Check root docs
+    targetPath = path.join(docsDir, `${safeDocId}.md`);
+  }
+
+  if (!fs.existsSync(targetPath)) {
+    return res.status(404).json({ error: 'DOC_NOT_FOUND', path: targetPath });
+  }
+
+  try {
+    const content = fs.readFileSync(targetPath, 'utf-8');
+    res.json({ category: safeCategory, docId: safeDocId, content });
+  } catch (err: unknown) {
+    res.status(500).json({ error: 'READ_DOC_ERROR', message: String(err) });
+  }
+});
+
 

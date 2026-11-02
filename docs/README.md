@@ -1,0 +1,55 @@
+# 📚 테마주 인사이트 기술 문서 라이브러리 (Theme Insight Docs Hub)
+
+테마주 인사이트의 전체 시스템 설계, 하네스 엔지니어링 방법론, 데이터 파이프라인, 금융 UI/UX 규격을 망라한 종합 기술 문서 허브입니다.
+
+---
+
+## 📑 문서 디렉토리 구조 (Documentation Index)
+
+```
+/docs
+├── README.md                                  (현재 문서: 문서 총람 및 가이드)
+│
+├── 01-architecture/                           (시스템 구조 및 기술 스택)
+│   ├── tech-stack-and-architecture.md         (공식 기술 스택 및 아키텍처 요약서)
+│   └── system-architecture.md                 (3-Tier 구조, 시퀀스 다이어그램 및 API 계약)
+│
+├── 02-harness-engineering/                    (하네스 엔지니어링 핵심 기법)
+│   ├── 01-core-invariants.md                  (5대 불변 규칙 및 금융 가드레일)
+│   ├── 02-prompt-and-orchestration-harness.md (Groq LPU 프롬프트 설계 & 2단계 합성 엔진)
+│   ├── 03-eval-and-benchmark-harness.md       (4단계 검증 체계 및 골든 QA 벤치마크)
+│   └── 04-error-budgets-and-resilience.md     (장애 대응 복원력, 서킷 브레이커 & 타임아웃)
+│
+├── 03-data-pipeline/                          (증권 데이터 파이프라인)
+│   ├── naver-finance-pipeline.md              (네이버 증권 API, FnGuide 실적 & 뉴스 수집)
+│   └── financial-fact-schemas.md              (정규화 팩트 스키마 및 PER/PBR/ROE 사전)
+│
+└── 04-ui-ux-guidelines/                       (대화형 금융 UX 가이드라인)
+    ├── conversational-ux-principles.md        (대화 중심 UX 흐름 및 무결점 타이포그래피)
+    └── canvas-and-visualizations.md           (고대비 차트 접근성 & 정밀 엑셀 내보내기)
+```
+
+---
+
+## 🚀 빠른 시작 가이드 (Quick Start)
+
+### 1. 환경 설정
+```bash
+cp .env.example .env
+# GROQ_API_KEY 설정 (Groq LPU 초고속 추론 활성화)
+```
+
+### 2. 로컬 실행
+* **Windows:** `start.bat` 더블 클릭 (원클릭 자동 실행)
+* **터미널:** `npm install && npm run dev`
+* 브라우저에서 `http://localhost:3000` 접속
+
+---
+
+## 🏛️ 하네스 엔지니어링 5대 불변 법칙 요약
+
+1. **질문 직접 해결 (Direct Conclusion First):** 서두의 군더더기 없이 첫 문장에서 결론 직답.
+2. **AI 마크다운 잡음 제거 (No Markdown Noise):** `**`, `###` 특수문자 전면 배제 및 가독성 높은 불릿(`•`) 포맷.
+3. **채팅 우선, 캔버스 선택 (Chat First, Canvas Optional):** 대화창만으로 결론 완결, 필요 시 우측 캔버스로 심층 확인.
+4. **정직한 출처와 수치 무결성 (Strict Fact Verification):** 공인 재무 데이터만 인용, 실제 클릭 가능한 기사 URL 제공.
+5. **독립적 로컬 구동 (100% Local Independence):** 외부 IDE 없이 `start.bat` 단독 구동.

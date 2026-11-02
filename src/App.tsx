@@ -5,6 +5,7 @@ import { ChatMessageItem } from './components/chat/ChatMessageItem.js';
 import { ChatInput } from './components/chat/ChatInput.js';
 import { CanvasPanel } from './components/canvas/CanvasPanel.js';
 import { SourceDrawer } from './components/drawer/SourceDrawer.js';
+import { DocsModal } from './components/docs/DocsModal.js';
 import { checkHealth, sendChatMessage, fetchCanvasResult } from './lib/api.js';
 import {
   AnalysisResult,
@@ -31,6 +32,9 @@ export default function App() {
   // Source Drawer State
   const [isSourceDrawerOpen, setIsSourceDrawerOpen] = useState(false);
   const [activeSourceDetail, setActiveSourceDetail] = useState<SourceDetail | null>(null);
+
+  // Docs Modal State
+  const [isDocsOpen, setIsDocsOpen] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -231,7 +235,11 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen w-full bg-[#f8fbfd] text-slate-900 font-sans overflow-hidden">
       {/* Top Navbar */}
-      <Navbar onNewChat={handleNewChat} dataMode={health?.dataMode || 'mock'} />
+      <Navbar
+        onNewChat={handleNewChat}
+        onOpenDocs={() => setIsDocsOpen(true)}
+        dataMode={health?.dataMode || 'mock'}
+      />
 
       {/* Main Workspace Body */}
       <div className="flex flex-1 overflow-hidden relative">
@@ -299,6 +307,12 @@ export default function App() {
           isOpen={isSourceDrawerOpen}
           onClose={() => setIsSourceDrawerOpen(false)}
           sourceDetail={activeSourceDetail}
+        />
+
+        {/* Harness Engineering Docs Modal */}
+        <DocsModal
+          isOpen={isDocsOpen}
+          onClose={() => setIsDocsOpen(false)}
         />
       </div>
     </div>

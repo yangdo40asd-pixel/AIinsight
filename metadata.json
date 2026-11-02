@@ -1,0 +1,6 @@
+{
+  "name": "테마주 인사이트",
+  "description": "자유로운 질문과 핵심 답변, 테마·기업 탐색과 상세 캔버스 분석을 지원하는 대화형 금융 AI",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

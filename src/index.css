@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --color-primary: #008e96;
+    --color-primary-dark: #00737a;
+    --color-primary-light: #e6f6f6;
+    --color-primary-subtle: #f0faf9;
+    --color-bg-page: #f8fbfd;
+  }
+
+  body {
+    @apply antialiased bg-[#f8fbfd] text-slate-900 selection:bg-teal-100;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}

@@ -1,4 +1,4 @@
-import { AnswerPayload, AnalysisResult } from '../../src/types/index.js';
+﻿import { AnswerPayload, AnalysisResult } from '../../src/types/index.js';
 import { ChatRequest } from '../contracts/schemas.js';
 import { resolveContext } from '../conversation/contextResolver.js';
 import { planEvidence } from '../evidence/evidencePlanner.js';
@@ -218,10 +218,10 @@ export async function processChatMessage(
 
     const focusedFacts = evidence.facts.filter((f) => {
       if (!coreMetricSet.has(f.metric)) return false;
-      const isQ = f.periodType === 'quarterly' || f.period.includes('Q') || f.period.includes('분기');
+      const isQ = f.periodType === 'quarter' || f.period.includes('Q') || f.period.includes('분기');
       if (isQ) return wantsQuarterly;
       if (f.period.includes('2023') && !wants2023) return false;
-      if ((f.period.includes('2026') || f.isEstimate) && !wants2026) return false;
+      if ((f.period.includes('2026') || f.kind === 'consensus') && !wants2026) return false;
       return true;
     });
 

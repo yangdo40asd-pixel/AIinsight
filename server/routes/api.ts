@@ -7,6 +7,9 @@ import { resultRepository } from '../storage/resultRepository.js';
 import { COMPANIES, THEMES } from '../adapters/themeCatalog.js';
 import { getGroqModel, isGroqConfigured } from '../llm/groqClient.js';
 import { HealthResponse } from '../../src/types/index.js';
+import { isDatabaseConnected } from '../db/connection.js';
+import { conversationRepository } from '../db/repositories/conversationRepository.js';
+import { financeRepository } from '../db/repositories/financeRepository.js';
 
 export const apiRouter = Router();
 
@@ -18,6 +21,7 @@ apiRouter.get('/health', (_req: Request, res: Response) => {
     dataMode: groqOk ? 'live' : 'mock',
     groqConfigured: groqOk,
     groqModel: getGroqModel(),
+    databaseConnected: isDatabaseConnected(),
     liveProviders: {
       dart: !!process.env.DART_API_KEY,
       naver: !!(process.env.NAVER_CLIENT_ID && process.env.NAVER_CLIENT_SECRET),

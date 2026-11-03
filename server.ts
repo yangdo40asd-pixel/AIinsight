@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { apiRouter } from './server/routes/api.js';
+import { initDatabaseConnection } from './server/db/connection.js';
 
 dotenv.config();
 
@@ -16,6 +17,9 @@ async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
 
   app.use(express.json());
+
+  // Initialize MariaDB Connection (with graceful fallback)
+  await initDatabaseConnection();
 
   // Mount API routes
   app.use('/api', apiRouter);

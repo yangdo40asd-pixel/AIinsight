@@ -119,20 +119,26 @@ cp .env.example .env
 
 ### 2. 실행 방법
 
-#### Windows 환경 (원클릭 자동 실행)
-* 작업 폴더의 `start.bat`을 더블 클릭합니다.
-* 환경 검사, 의존성 설치, 서버 구동 및 브라우저 오픈(`http://localhost:3000`)이 전자동으로 실행됩니다.
-
-#### 터미널 직접 실행
+#### A. Python · NiceGUI · FastAPI 단일 스택 실행 (전환 구현 완료)
+* **Windows 원클릭 실행:** 작업 폴더의 `run_nicegui.bat`을 더블 클릭합니다. (`.venv` 생성, `requirements.txt` 설치, `python main.py` 실행 및 `http://localhost:8080` 오픈)
+* **터미널 직접 실행:**
 ```bash
-# 의존성 설치
-npm install
+pip install -r requirements.txt
+python main.py
+```
+* **단위 및 계약 테스트 검증:**
+```bash
+python3 -m unittest discover -s tests -p "test_python_transition.py" -v
+```
 
-# 백엔드 서버 및 프론트엔드 동시 구동
+#### B. Node.js · React · Vite 환경 실행 (AI Studio 프리뷰 호환)
+* **Windows 원클릭 실행:** 작업 폴더의 `start.bat`을 더블 클릭합니다 (`http://localhost:3000`).
+* **터미널 직접 실행:**
+```bash
+npm install
 npm run dev
 ```
 
-브라우저에서 `http://localhost:3000`으로 접속하여 대화를 시작할 수 있습니다.
 헤더 우측의 **[기술 문서]** 버튼을 클릭하면 앱 내에서도 전체 기술 문서를 즉시 열람할 수 있습니다.
 
 ---

@@ -1,0 +1,3 @@
+"""
+NiceGUI Frontend Components Package.
+"""

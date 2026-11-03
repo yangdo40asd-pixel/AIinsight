@@ -20,6 +20,13 @@ export function getDbConfig() {
 }
 
 export async function initDatabaseConnection(): Promise<boolean> {
+  if (!process.env.DB_HOST) {
+    isDbConnected = false;
+    dbInstance = null;
+    console.log('[DB] Running in In-Memory storage mode.');
+    return false;
+  }
+
   const config = getDbConfig();
   try {
     pool = mysql.createPool(config);
@@ -30,13 +37,12 @@ export async function initDatabaseConnection(): Promise<boolean> {
 
     dbInstance = drizzle(pool, { schema, mode: 'default' });
     isDbConnected = true;
-    console.log(`[DB] Successfully connected to MariaDB/MySQL at ${config.host}:${config.port}/${config.database}`);
+    console.log(`[DB] Connected to database at ${config.host}:${config.port}/${config.database}`);
     return true;
-  } catch (err: unknown) {
+  } catch {
     isDbConnected = false;
     dbInstance = null;
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[DB] MariaDB connection failed (${msg}). Running in In-Memory / Hybrid Fallback mode.`);
+    console.log('[DB] External DB unavailable, using In-Memory storage mode.');
     return false;
   }
 }

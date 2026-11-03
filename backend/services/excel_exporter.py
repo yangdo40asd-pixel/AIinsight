@@ -1,0 +1,182 @@
+"""
+7-Section Pivoted Excel / UTF-8 BOM CSV Report Exporter.
+Supports both `.xlsx` (via `openpyxl`) and `.csv` (UTF-8 with BOM `\ufeff` for Korean Excel).
+"""
+from __future__ import annotations
+import csv
+import io
+from datetime import datetime
+from typing import Any, Dict, List, Tuple
+
+try:
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    HAS_OPENPYXL = True
+except ImportError:
+    HAS_OPENPYXL = False
+
+
+def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
+    rows: List[List[str]] = []
+    exported_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    theme_name = (result.get("theme") or {}).get("name", "-")
+    companies = result.get("companies") or []
+    target_comp = companies[0] if companies else {}
+    comp_name = target_comp.get("name", "분석 대상")
+    live_quotes = result.get("liveQuotes") or {}
+    quote = live_quotes.get(target_comp.get("id", "")) if target_comp else None
+
+    # 1. 리포트 헤더
+    rows.append(["[1. AI 금융 리서치 인사이트 리포트 헤더]"])
+    rows.append(["항목", "내용"])
+    rows.append(["분석 일시", exported_at])
+    rows.append(["분석 의도(Intent)", str(result.get("intent", "-"))])
+    rows.append(["분석 테마", theme_name])
+    rows.append(["분석 대상 기업", ", ".join(c.get("name", "") for c in companies)])
+    rows.append(["결과 식별자(resultId)", str(result.get("resultId", "-"))])
+    rows.append([])
+
+    # 2. 실시간 시세 및 밸류에이션 스냅샷
+    rows.append(["[2. 실시간 시세 및 밸류에이션 스냅샷]"])
+    if quote:
+        rows.append(["종목명(종목코드)", "현재가", "전일대비", "등락률", "시가총액", "PER", "PBR", "ROE", "부채비율", "외국인소진율"])
+        rows.append([
+            f"{quote.get('companyName', comp_name)} ({quote.get('ticker', '-')})",
+            f"{quote.get('currentPrice', '-')}원",
+            f"{quote.get('changePrice', '-')}원",
+            str(quote.get("changeRate", "-")),
+            str(quote.get("marketCap", "-")),
+            str(quote.get("per", "-")),
+            str(quote.get("pbr", "-")),
+            str(quote.get("roe", "-")),
+            str(quote.get("debtRatio", "-")),
+            str(quote.get("foreignRate", "-")),
+        ])
+    else:
+        rows.append(["구분", "핵심 사업 영역", "실적 하이라이트"])
+        for c in companies:
+            rows.append([c.get("name", "-"), c.get("SelectReason", "-"), c.get("financialHighlight", "-")])
+    rows.append([])
+
+    # 3. 연간 실적 추이 (피벗 테이블)
+    annual = result.get("annualFinancials") or result.get("financials") or []
+    rows.append([f"[3. {comp_name} 연간 실적 추이 (단위: 조 원, %)]"])
+    if annual:
+        periods = [str(f.get("period", "")) for f in annual]
+        rows.append(["지표명 \\ 기간"] + periods)
+        rows.append(["매출액 (조 원)"] + [str(f.get("revenue", "-")) for f in annual])
+        rows.append(["영업이익 (조 원)"] + [str(f.get("operatingProfit", "-")) for f in annual])
+        rows.append(["당기순이익 (조 원)"] + [str(f.get("netIncome", "-")) for f in annual])
+        rows.append(["영업이익률 (%)"] + [f"{f.get('operatingMargin', '-')}%" for f in annual])
+    else:
+        rows.append(["연간 재무 데이터가 없습니다."])
+    rows.append([])
+
+    # 4. 분기별 실적 추이 (피벗 테이블)
+    quarterly = result.get("quarterlyFinancials") or []
+    rows.append([f"[4. {comp_name} 최근 분기별 실적 추이 (단위: 조 원, %)]"])
+    if quarterly:
+        q_periods = [str(f.get("period", "")) for f in quarterly]
+        rows.append(["지표명 \\ 분기"] + q_periods)
+        rows.append(["매출액 (조 원)"] + [str(f.get("revenue", "-")) for f in quarterly])
+        rows.append(["영업이익 (조 원)"] + [str(f.get("operatingProfit", "-")) for f in quarterly])
+        rows.append(["당기순이익 (조 원)"] + [str(f.get("netIncome", "-")) for f in quarterly])
+        rows.append(["영업이익률 (%)"] + [f"{f.get('operatingMargin', '-')}%" for f in quarterly])
+    else:
+        rows.append(["분기 재무 데이터가 없습니다."])
+    rows.append([])
+
+    # 5. 경쟁사 비교 분석
+    comparison = result.get("comparison")
+    if comparison:
+        rows.append(["[5. 경쟁사 핵심 지표 비교]"])
+        rows.append(["비교 지표", comparison.get("company1Name", "기업1"), comparison.get("company2Name", "기업2")])
+        for m in comparison.get("metrics") or []:
+            rows.append([m.get("metricName", "-"), m.get("comp1Value", "-"), m.get("comp2Value", "-")])
+        rows.append([])
+
+    # 6. 관련 뉴스 및 공시 내역
+    news = result.get("news") or []
+    rows.append(["[6. 최근 핵심 뉴스 및 공시 내역]"])
+    rows.append(["일자", "언론사/출처", "제목", "핵심 요약", "원문 링크"])
+    for n in news:
+        rows.append([
+            str(n.get("date", "-")),
+            str(n.get("publisher", "공시/뉴스")),
+            str(n.get("title", "-")),
+            str(n.get("summary", "-")),
+            str(n.get("articleUrl", "-")),
+        ])
+    rows.append([])
+
+    # 7. 검증 출처(Sources) 및 산출 공식
+    sources = result.get("sources") or []
+    rows.append(["[7. 데이터 출처 및 계산 근거(Evidence Links)]"])
+    rows.append(["출처 ID", "분류", "문서명", "발행기관", "기준일", "산출 공식 / 비고", "참조 URL"])
+    for s in sources:
+        rows.append([
+            str(s.get("sourceId", "-")),
+            str(s.get("type", "-")),
+            str(s.get("title", "-")),
+            str(s.get("publisher", "-")),
+            str(s.get("date", "-")),
+            str(s.get("formula") or s.get("snippet") or "-"),
+            str(s.get("url", "-")),
+        ])
+
+    return rows
+
+
+def export_report_csv(result: Dict[str, Any]) -> Tuple[bytes, str, str]:
+    rows = build_report_rows(result)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    for row in rows:
+        writer.writerow(row)
+    csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+    comp_name = ((result.get("companies") or [{}])[0]).get("name", "AI인사이트")
+    date_tag = datetime.now().strftime("%Y%m%d")
+    filename = f"AI인사이트_{comp_name}_분석리포트_{date_tag}.csv"
+    return csv_bytes, filename, "text/csv; charset=utf-8"
+
+
+def export_report_excel_or_csv(result: Dict[str, Any], prefer_xlsx: bool = True) -> Tuple[bytes, str, str]:
+    if prefer_xlsx and HAS_OPENPYXL:
+        rows = build_report_rows(result)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "AI 금융 분석 리포트"
+
+        header_fill = PatternFill(start_color="008E96", end_color="008E96", fill_type="solid")
+        header_font = Font(color="FFFFFF", bold=True, size=11)
+        section_font = Font(color="0F172A", bold=True, size=12)
+
+        for r_idx, row in enumerate(rows, start=1):
+            ws.append(row)
+            if len(row) == 1 and row[0].startswith("["):
+                cell = ws.cell(row=r_idx, column=1)
+                cell.font = section_font
+            elif r_idx > 1 and len(row) >= 2 and row[0] in ("항목", "종목명(종목코드)", "지표명 \\ 기간", "지표명 \\ 분기", "비교 지표", "일자", "출처 ID"):
+                for c_idx in range(1, len(row) + 1):
+                    c = ws.cell(row=r_idx, column=c_idx)
+                    c.fill = header_fill
+                    c.font = header_font
+                    c.alignment = Alignment(horizontal="center", vertical="center")
+
+        for col in ws.columns:
+            max_len = max((len(str(cell.value or "")) for cell in col), default=12)
+            col_letter = col[0].column_letter
+            ws.column_dimensions[col_letter].width = min(max(max_len + 5, 14), 55)
+
+        out = io.BytesIO()
+        wb.save(out)
+        comp_name = ((result.get("companies") or [{}])[0]).get("name", "AI인사이트")
+        date_tag = datetime.now().strftime("%Y%m%d")
+        filename = f"AI인사이트_{comp_name}_분석리포트_{date_tag}.xlsx"
+        return (
+            out.getvalue(),
+            filename,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    return export_report_csv(result)

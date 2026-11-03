@@ -1,0 +1,274 @@
+"""
+Main Conversational View Component (`frontend/components/chat_view.py`).
+Implements the 5-Stage User Flow:
+1. Landing Hero + Quick-Start Theme Chips
+2. Free-form Question Input & Context Pill Bar
+3. Async Orchestration & Data Fetch
+4. Self-Contained Chat Answer + KPI Cards + Comparison Table + Optional `[상세 캔버스 열기]` + Source Badges
+5. Follow-up Suggestion Chips for Multi-turn Loop
+"""
+from __future__ import annotations
+from typing import Any, Callable, Dict, List, Optional
+from nicegui import ui
+from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
+from backend.services.orchestrator import process_chat_message
+
+
+class ChatViewController:
+    def __init__(
+        self,
+        on_open_canvas: Callable[[Dict[str, Any], Optional[str]], None],
+        on_open_source: Callable[[Dict[str, Any]], None],
+    ) -> None:
+        self.on_open_canvas = on_open_canvas
+        self.on_open_source = on_open_source
+        self.conversation_id: Optional[str] = None
+        self.context: Dict[str, Any] = {"companyIds": [], "intent": "explore"}
+        self.messages: List[Dict[str, Any]] = []
+        self.results_by_id: Dict[str, Dict[str, Any]] = {}
+        self.is_loading: bool = False
+
+        self.context_bar: Optional[ui.row] = None
+        self.stream_box: Optional[ui.column] = None
+        self.input_field: Optional[ui.input] = None
+
+    def reset_chat(self) -> None:
+        self.conversation_id = None
+        self.context = {"companyIds": [], "intent": "explore"}
+        self.messages.clear()
+        self.render_context_bar()
+        self.render_stream()
+
+    def bind_containers(
+        self,
+        context_bar: ui.row,
+        stream_box: ui.column,
+        input_field: ui.input,
+    ) -> None:
+        self.context_bar = context_bar
+        self.stream_box = stream_box
+        self.input_field = input_field
+        self.render_context_bar()
+        self.render_stream()
+
+    async def send_prompt(self, text: Optional[str] = None) -> None:
+        prompt = (text if text is not None else (self.input_field.value if self.input_field else "")).strip()
+        if not prompt or self.is_loading:
+            return
+        if self.input_field and text is None:
+            self.input_field.value = ""
+
+        self.is_loading = True
+        self.messages.append({
+            "role": "user",
+            "content": prompt,
+        })
+        self.render_stream()
+
+        try:
+            resp = await process_chat_message(
+                message=prompt,
+                conversation_id=self.conversation_id,
+                client_context=self.context,
+            )
+            self.conversation_id = resp["conversationId"]
+            self.context = resp["context"]
+            ai_msg = resp["message"]
+            result_obj = resp.get("result")
+            if result_obj and result_obj.get("resultId"):
+                self.results_by_id[result_obj["resultId"]] = result_obj
+
+            self.messages.append(ai_msg)
+            self.render_context_bar()
+            self.render_stream()
+
+            # Automatically update canvas if already open or on analyze/compare
+            if result_obj:
+                self.on_open_canvas(result_obj, ai_msg.get("preferredCanvasTab"))
+        finally:
+            self.is_loading = False
+            self.render_stream()
+
+    def render_context_bar(self) -> None:
+        if not self.context_bar:
+            return
+        self.context_bar.clear()
+        theme_id = self.context.get("themeId")
+        comp_ids = self.context.get("companyIds") or []
+        if not theme_id and not comp_ids:
+            self.context_bar.set_visibility(False)
+            return
+
+        self.context_bar.set_visibility(True)
+        theme_name = next((t["name"] for t in THEMES if t["id"] == theme_id), "전체 테마")
+        comp_names = [
+            c["name"] for c in COMPANIES if c["id"] in comp_ids
+        ][:3]
+
+        with self.context_bar:
+            ui.icon("bookmark", size="15px").classes("text-[#008e96]")
+            ui.label(f"현재 분석 문맥: {theme_name}").classes("text-xs font-bold text-slate-700")
+            if comp_names:
+                ui.label(f"· 관심 종목: {', '.join(comp_names)}").classes("text-xs text-slate-500")
+
+    def render_stream(self) -> None:
+        if not self.stream_box:
+            return
+        self.stream_box.clear()
+
+        with self.stream_box:
+            if not self.messages:
+                self._render_landing_hero()
+                return
+
+            for msg in self.messages:
+                if msg.get("role") == "user":
+                    with ui.row().classes("w-full justify-end my-2"):
+                        with ui.card().classes(
+                            "max-w-xl bg-[#008e96] text-white px-4 py-3 rounded-2xl rounded-tr-sm shadow-sm"
+                        ):
+                            ui.label(msg.get("content", "")).classes("text-sm font-medium leading-relaxed")
+                else:
+                    self._render_assistant_card(msg)
+
+            if self.is_loading:
+                with ui.row().classes("items-center gap-2.5 p-4 rounded-2xl bg-white border border-slate-200 my-2"):
+                    ui.spinner(size="sm", color="teal")
+                    ui.label("실시간 거래소 시세·재무제표 조회 및 AI 금융 분석 답변을 생성하고 있습니다...").classes(
+                        "text-xs font-medium text-slate-600"
+                    )
+
+    def _render_landing_hero(self) -> None:
+        with ui.column().classes("w-full max-w-3xl mx-auto py-8 px-4 items-center text-center gap-5"):
+            ui.label("한국어 대화형 금융 리서치 인사이트").classes(
+                "text-xs font-bold px-3 py-1 rounded-full bg-teal-50 text-[#008e96] border border-teal-200"
+            )
+            ui.label("어떤 테마나 기업의 주가·실적·공시가 궁금하신가요?").classes(
+                "text-2xl font-extrabold text-slate-900 tracking-tight"
+            )
+            ui.label(
+                "자유로운 질문부터 테마 탐색 → 기업 실적 분석 → 경쟁사 비교 → 종합 투자 평가까지 근거 데이터와 함께 확인하세요."
+            ).classes("text-sm text-slate-500 max-w-xl")
+
+            # Theme Quick-Start Cards
+            with ui.grid(columns=2).classes("w-full gap-3 mt-2"):
+                for t in THEMES:
+                    with ui.card().classes(
+                        "p-4 rounded-2xl bg-white border border-slate-200 hover:border-[#008e96] cursor-pointer shadow-none text-left transition-all"
+                    ).on("click", lambda _, tname=t["name"]: self.send_prompt(f"{tname} 테마 대표 종목과 핵심 밸류체인 알려줘")):
+                        with ui.row().classes("items-center justify-between w-full mb-1"):
+                            ui.label(t["name"]).classes("text-sm font-bold text-slate-900")
+                            ui.icon("arrow_forward", size="16px").classes("text-[#008e96]")
+                        ui.label(t["description"]).classes("text-xs text-slate-500 line-clamp-2")
+
+            # Representative Real Stock Direct Queries
+            with ui.row().classes("w-full flex-wrap justify-center gap-2 mt-2"):
+                quick_queries = [
+                    "삼성전자 현재 주가와 최근 실적 분석해줘",
+                    "SK하이닉스와 삼성전자 실적·밸류에이션 비교해줘",
+                    "두산로보틱스와 레인보우로보틱스 비교해줘",
+                    "HD현대일렉트릭 지금 투자 매력도 평가해줘",
+                ]
+                for q in quick_queries:
+                    ui.button(
+                        q,
+                        on_click=lambda _, prompt=q: self.send_prompt(prompt),
+                    ).props("outline dense no-caps").classes(
+                        "text-xs font-medium text-slate-700 bg-white hover:bg-teal-50 px-3 py-1.5 rounded-full border-slate-300"
+                    )
+
+    def _render_assistant_card(self, msg: Dict[str, Any]) -> None:
+        intent = msg.get("intent", "analyze")
+        result_id = msg.get("resultId", "")
+        result_obj = self.results_by_id.get(result_id, msg)
+        companies = msg.get("companies") or []
+        comparison = msg.get("comparison")
+        sources = msg.get("sources") or []
+        suggestions = msg.get("suggestions") or []
+
+        intent_badge_map = {
+            "explore": ("테마 탐색", "bg-emerald-50 text-emerald-700 border-emerald-200"),
+            "analyze": ("실적·주가 심층분석", "bg-teal-50 text-[#008e96] border-teal-200"),
+            "compare": ("경쟁사 핵심비교", "bg-indigo-50 text-indigo-700 border-indigo-200"),
+            "evaluate": ("종합 투자평가", "bg-amber-50 text-amber-800 border-amber-200"),
+        }
+        b_label, b_cls = intent_badge_map.get(intent, ("AI 분석", "bg-slate-100 text-slate-700"))
+
+        with ui.card().classes(
+            "w-full p-5 rounded-2xl bg-white border border-slate-200 shadow-none my-2 flex flex-col gap-4"
+        ):
+            # Card Header: Intent Badge + Open Canvas Button
+            with ui.row().classes("w-full items-center justify-between"):
+                ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
+                if result_obj:
+                    ui.button(
+                        "상세 캔버스 열기",
+                        icon="analytics",
+                        on_click=lambda _, ro=result_obj, tab=msg.get("preferredCanvasTab"): self.on_open_canvas(ro, tab),
+                    ).props("outline dense no-caps").classes(
+                        "text-xs font-bold text-[#008e96] border-teal-300 hover:bg-teal-50 px-3 py-1 rounded-lg"
+                    )
+
+            # Main Sanitized Text Content (Plain text with clean line breaks)
+            for paragraph in str(msg.get("content", "")).split("\n\n"):
+                if paragraph.strip():
+                    ui.label(paragraph.strip()).classes(
+                        "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
+                    )
+
+            # Explore Mode: Company Cards
+            if intent == "explore" and companies:
+                with ui.grid(columns=2).classes("w-full gap-2.5"):
+                    for c in companies[:4]:
+                        with ui.card().classes(
+                            "p-3.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#008e96] cursor-pointer shadow-none gap-1"
+                        ).on("click", lambda _, cname=c["name"]: self.send_prompt(f"{cname} 현재 주가와 실적 분석해줘")):
+                            with ui.row().classes("w-full items-center justify-between"):
+                                ui.label(c["name"]).classes("text-xs font-bold text-slate-900")
+                                ui.label("상세 분석 →").classes("text-[11px] font-bold text-[#008e96]")
+                            ui.label(c.get("SelectReason", "")).classes("text-[11px] text-slate-600")
+                            ui.label(c.get("financialHighlight", "")).classes("text-[11px] font-semibold text-slate-800")
+
+            # Compare Mode: Comparison Metrics Table
+            if intent == "compare" and comparison:
+                with ui.column().classes("w-full p-3.5 rounded-xl bg-slate-50 border border-slate-200 gap-2"):
+                    ui.label(
+                        f"{comparison.get('company1Name', '기업1')} vs {comparison.get('company2Name', '기업2')} 핵심 지표 비교"
+                    ).classes("text-xs font-bold text-slate-900")
+                    for m in comparison.get("metrics") or []:
+                        with ui.row().classes(
+                            "w-full items-center justify-between py-1.5 border-b border-slate-200/70 text-xs"
+                        ):
+                            ui.label(m.get("metricName", "-")).classes("text-slate-500 font-medium")
+                            with ui.row().classes("gap-4"):
+                                ui.label(f"{comparison.get('company1Name')}: {m.get('comp1Value')}").classes(
+                                    "font-bold text-slate-900"
+                                )
+                                ui.label(f"{comparison.get('company2Name')}: {m.get('comp2Value')}").classes(
+                                    "font-bold text-[#008e96]"
+                                )
+
+            # Sources Bar (Evidence Verification Trigger)
+            if sources:
+                with ui.row().classes("w-full items-center gap-1.5 pt-2 border-t border-slate-100 flex-wrap"):
+                    ui.label("근거 출처:").classes("text-[11px] font-bold text-slate-400 mr-1")
+                    for s in sources[:3]:
+                        ui.button(
+                            f"{s.get('publisher', '출처')} ({s.get('date', '-')})",
+                            icon="verified_user",
+                            on_click=lambda _, so=s: self.on_open_source(so),
+                        ).props("flat dense no-caps").classes(
+                            "text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-[#008e96]"
+                        )
+
+            # Follow-up Suggestions (Multi-Turn Exploration Loop)
+            if suggestions:
+                with ui.row().classes("w-full flex-wrap gap-1.5 pt-1"):
+                    for sug in suggestions:
+                        ui.button(
+                            sug.get("text", ""),
+                            icon="chat_bubble_outline",
+                            on_click=lambda _, stext=sug.get("text", ""): self.send_prompt(stext),
+                        ).props("outline dense no-caps").classes(
+                            "text-xs font-medium text-[#008e96] border-teal-200 hover:bg-teal-50 px-3 py-1 rounded-full"
+                        )

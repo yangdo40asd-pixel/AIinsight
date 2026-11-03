@@ -88,6 +88,9 @@ graph TD
 * [**대화형 금융 UX 설계 지침**](./docs/04-ui-ux-guidelines/conversational-ux-principles.md): 질문 직답, 컨텍스트 뱃지, 무결점 타이포그래피, 출처 검증 드로어.
 * [**캔버스 및 차트 시각화 가이드**](./docs/04-ui-ux-guidelines/canvas-and-visualizations.md): 라이트 고대비 툴팁, 수치 라벨 직접 표시, 영점 기준선, UTF-8 BOM 엑셀 피벗 내보내기.
 
+### 📋 05. 차세대 아키텍처 전환 이행 계획 ([docs/05-nicegui-fastapi-transition-plan.md](./docs/05-nicegui-fastapi-transition-plan.md))
+* [**★ Python · NiceGUI · FastAPI 전면 전환 이행 계획서**](./docs/05-nicegui-fastapi-transition-plan.md): WBS 및 사용자 흐름도/아키텍처 기반 파이썬 단일 스택 이행 명세서 (MariaDB 인터페이스 격리 연동 포함).
+
 ---
 
 ## ⚖️ 하네스 엔지니어링 5대 불변 규칙 (Core Invariants)

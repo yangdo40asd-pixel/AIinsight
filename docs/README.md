@@ -31,9 +31,11 @@
 │   ├── naver-finance-pipeline.md              (네이버 증권 API, FnGuide 실적 & 뉴스 수집)
 │   └── financial-fact-schemas.md              (정규화 팩트 스키마 및 PER/PBR/ROE 사전)
 │
-└── 04-ui-ux-guidelines/                       (대화형 금융 UX 가이드라인)
-    ├── conversational-ux-principles.md        (대화 중심 UX 흐름 및 무결점 타이포그래피)
-    └── canvas-and-visualizations.md           (고대비 차트 접근성 & 정밀 엑셀 내보내기)
+├── 04-ui-ux-guidelines/                       (대화형 금융 UX 가이드라인)
+│   ├── conversational-ux-principles.md        (대화 중심 UX 흐름 및 무결점 타이포그래피)
+│   └── canvas-and-visualizations.md           (고대비 차트 접근성 & 정밀 엑셀 내보내기)
+│
+└── 05-nicegui-fastapi-transition-plan.md      (★ Python·NiceGUI·FastAPI 전면 전환 이행 계획서)
 ```
 
 ---

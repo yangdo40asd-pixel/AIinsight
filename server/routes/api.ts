@@ -7,9 +7,6 @@ import { resultRepository } from '../storage/resultRepository.js';
 import { COMPANIES, THEMES } from '../adapters/themeCatalog.js';
 import { getGroqModel, isGroqConfigured } from '../llm/groqClient.js';
 import { HealthResponse } from '../../src/types/index.js';
-import { isDatabaseConnected } from '../db/connection.js';
-import { conversationRepository } from '../db/repositories/conversationRepository.js';
-import { financeRepository } from '../db/repositories/financeRepository.js';
 
 export const apiRouter = Router();
 
@@ -21,7 +18,6 @@ apiRouter.get('/health', (_req: Request, res: Response) => {
     dataMode: groqOk ? 'live' : 'mock',
     groqConfigured: groqOk,
     groqModel: getGroqModel(),
-    databaseConnected: isDatabaseConnected(),
     liveProviders: {
       dart: !!process.env.DART_API_KEY,
       naver: !!(process.env.NAVER_CLIENT_ID && process.env.NAVER_CLIENT_SECRET),
@@ -549,6 +545,18 @@ apiRouter.get('/docs', (_req: Request, res: Response) => {
           title: '캔버스 및 고대비 차트 시각화 가이드',
           filename: 'canvas-and-visualizations.md',
           description: '라이트 카드 고대비 툴팁, 수치 라벨 직접 표시, 영점 기준선 및 엑셀 피벗',
+        },
+      ],
+    },
+    {
+      category: '',
+      categoryTitle: '05. 차세대 아키텍처 전환 계획',
+      items: [
+        {
+          id: '05-nicegui-fastapi-transition-plan',
+          title: '★ Python · NiceGUI · FastAPI 전환 이행 계획서',
+          filename: '05-nicegui-fastapi-transition-plan.md',
+          description: 'WBS 9주 일정 및 사용자 흐름도/아키텍처 기반 파이썬 단일 스택 이행 명세서 (MariaDB 격리 인터페이스 포함)',
         },
       ],
     },

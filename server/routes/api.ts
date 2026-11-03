@@ -429,6 +429,42 @@ apiRouter.post('/export/:resultId', (req: Request, res: Response) => {
 apiRouter.get('/docs', (_req: Request, res: Response) => {
   const docsCatalog = [
     {
+      category: '00-prd-and-specs',
+      categoryTitle: '00. 종합 설계서 및 기획 명세 원본',
+      items: [
+        {
+          id: '01-종합_설계서_PRD',
+          title: '01. 대화형 금융 챗봇 종합 설계서 (PRD)',
+          filename: '01-종합_설계서_PRD.md',
+          description: '제품 요구사항(PRD), 패키지/API 명세, 하네스 실행 규칙 및 37개 금융 질의 대응 체계',
+        },
+        {
+          id: '02-통합_구현명세서_v2',
+          title: '02. UX/UI·대화·하네스 통합 구현 명세 v2',
+          filename: '02-통합_구현명세서_v2.md',
+          description: '8개 레퍼런스 화면 기준 UX/UI, 대화 루프, 캔버스 연동 및 프론트엔드 상세 명세',
+        },
+        {
+          id: '03-멀티턴_대화_수용테스트집',
+          title: '03. 멀티턴 대화 시나리오 및 사용자 경험 검증집',
+          filename: '03-멀티턴_대화_수용테스트집.md',
+          description: '복합 질의, 비교 평가, 문맥 전환 검증을 위한 56개 골든 테스트 시나리오',
+        },
+        {
+          id: '04-사용자_흐름_설계서',
+          title: '04. 금융 챗봇 사용자 흐름 설계서',
+          filename: '04-사용자_흐름_설계서.md',
+          description: '자유 진입 ➔ 질문 우선 ➔ 이해 중심 ➔ 완결성 ➔ 자유 순환 사용자 여정 정의',
+        },
+        {
+          id: '05-기술스택_아키텍처_요약서',
+          title: '05. 기술 스택 & 아키텍처 요약서',
+          filename: '05-기술스택_아키텍처_요약서.md',
+          description: '언어, 프레임워크, LPU 가속기 및 의존성 총람',
+        },
+      ],
+    },
+    {
       category: '01-architecture',
       categoryTitle: '01. 아키텍처 및 기술 스택',
       items: [

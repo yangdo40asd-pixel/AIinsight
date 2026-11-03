@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+﻿import { eq } from 'drizzle-orm';
 import { getDb, isDatabaseConnected } from '../connection.js';
 import {
   themes,
@@ -94,6 +94,7 @@ export const financeRepository = {
               id: c.id,
               name: c.name,
               ticker: c.ticker,
+              corpCode: c.corpCode || undefined,
               market: c.market as 'KOSPI' | 'KOSDAQ',
               roleTag: c.roleTag || undefined,
               description: c.description || '',
@@ -232,6 +233,7 @@ export const financeRepository = {
           return {
             id: s.id,
             documentTitle: s.documentTitle,
+            rceptNo: s.rceptNo || undefined,
             companyName: s.companyName || '',
             category: s.materialType,
             reportingPeriod: s.reportingPeriod || '',

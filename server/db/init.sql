@@ -1,6 +1,6 @@
 -- ====================================================================
 -- 금융 AI 챗봇 (테마주 인사이트) MariaDB 11.4 LTS DDL 초기화 스크립트
--- 기반: 시스템 아키텍처 주요 테이블 설계 (논리 구조)
+-- 기반: 시스템 아키텍처 주요 테이블 설계 (논리 구조) + OpenDART 식별자 완비
 -- 데이터베이스: ai_insight (UTF8MB4 인코딩)
 -- ====================================================================
 
@@ -48,10 +48,11 @@ CREATE TABLE IF NOT EXISTS `conversation_context` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 4. 기업 기본 정보 테이블 (companies)
--- 내용: 기업 기본 정보 (종목코드, 기업명, 섹터)
+-- 내용: 기업 기본 정보 (종목코드, DART 고유번호, 기업명, 섹터)
 CREATE TABLE IF NOT EXISTS `companies` (
   `id` VARCHAR(64) NOT NULL PRIMARY KEY COMMENT '기업 고유 슬러그 (hanbit-semi 등)',
   `ticker` VARCHAR(20) NOT NULL COMMENT '종목코드 6자리',
+  `corp_code` VARCHAR(8) DEFAULT NULL COMMENT '금융감독원 DART 8자리 고유번호 (OpenDART 연동용)',
   `name` VARCHAR(100) NOT NULL COMMENT '기업명',
   `sector` VARCHAR(100) DEFAULT NULL COMMENT '섹터/업종 분류',
   `market` VARCHAR(20) NOT NULL DEFAULT 'KOSPI' COMMENT 'KOSPI | KOSDAQ',
@@ -62,6 +63,7 @@ CREATE TABLE IF NOT EXISTS `companies` (
   `valuation` JSON DEFAULT NULL COMMENT '현재가, PER, PBR, ROE (JSON Object)',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '등록일시',
   INDEX `idx_companies_ticker` (`ticker`),
+  INDEX `idx_companies_corp_code` (`corp_code`),
   INDEX `idx_companies_sector` (`sector`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -105,11 +107,12 @@ CREATE TABLE IF NOT EXISTS `news_events` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 7. 출처 정보 테이블 (sources)
--- 내용: 출처 정보 (자료 유형, 문서ID, URL, 기준일)
+-- 내용: 출처 정보 (자료 유형, 접수번호, 문서ID, URL, 기준일)
 CREATE TABLE IF NOT EXISTS `sources` (
   `id` VARCHAR(64) NOT NULL PRIMARY KEY COMMENT '출처 ID (src_...)',
   `material_type` VARCHAR(50) NOT NULL COMMENT '자료 유형 (정기보고서 | 수시공시 | 기사 | 시장정보)',
-  `document_id` VARCHAR(100) DEFAULT NULL COMMENT '공시 접수번호 또는 문서 고유 ID',
+  `document_id` VARCHAR(100) DEFAULT NULL COMMENT '문서 고유 식별자',
+  `rcept_no` VARCHAR(20) DEFAULT NULL COMMENT '금융감독원 DART 공시 14자리 접수번호 (원문 링크 직결용)',
   `document_title` VARCHAR(255) NOT NULL COMMENT '문서/보고서/기사 제목',
   `company_id` VARCHAR(64) DEFAULT NULL COMMENT '대상 기업 ID',
   `company_name` VARCHAR(100) DEFAULT NULL COMMENT '대상 기업명',
@@ -124,6 +127,7 @@ CREATE TABLE IF NOT EXISTS `sources` (
   `is_mock` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '가상 픽스처 여부',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '등록 일시',
   INDEX `idx_sources_comp` (`company_id`),
+  INDEX `idx_sources_rcept` (`rcept_no`),
   INDEX `idx_sources_type` (`material_type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -58,7 +58,8 @@ export const companies = mysqlTable(
   'companies',
   {
     id: varchar('id', { length: 64 }).primaryKey(), // hanbit-semi 등
-    ticker: varchar('ticker', { length: 20 }).notNull(), // 종목코드
+    ticker: varchar('ticker', { length: 20 }).notNull(), // 종목코드 6자리
+    corpCode: varchar('corp_code', { length: 8 }), // OpenDART 8자리 고유번호
     name: varchar('name', { length: 100 }).notNull(), // 기업명
     sector: varchar('sector', { length: 100 }), // 섹터/업종
     market: varchar('market', { length: 20 }).notNull().default('KOSPI'),
@@ -71,6 +72,7 @@ export const companies = mysqlTable(
   },
   (table) => [
     index('idx_companies_ticker').on(table.ticker),
+    index('idx_companies_corp_code').on(table.corpCode),
     index('idx_companies_sector').on(table.sector),
   ]
 );
@@ -127,7 +129,8 @@ export const sources = mysqlTable(
   {
     id: varchar('id', { length: 64 }).primaryKey(), // src_...
     materialType: varchar('material_type', { length: 50 }).notNull(), // 정기보고서 | 수시공시 | 기사 | 시장정보
-    documentId: varchar('document_id', { length: 100 }), // 접수번호/문서ID
+    documentId: varchar('document_id', { length: 100 }), // 문서 식별자
+    rceptNo: varchar('rcept_no', { length: 20 }), // OpenDART 14자리 공시 접수번호
     documentTitle: varchar('document_title', { length: 255 }).notNull(),
     companyId: varchar('company_id', { length: 64 }),
     companyName: varchar('company_name', { length: 100 }),
@@ -144,6 +147,7 @@ export const sources = mysqlTable(
   },
   (table) => [
     index('idx_sources_comp').on(table.companyId),
+    index('idx_sources_rcept').on(table.rceptNo),
     index('idx_sources_type').on(table.materialType),
   ]
 );

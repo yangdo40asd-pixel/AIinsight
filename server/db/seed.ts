@@ -29,7 +29,7 @@ async function seed() {
     process.exit(1);
   }
 
-  console.log('[Seed] Seeding database based on system architecture spec...');
+  console.log('[Seed] Seeding database based on system architecture spec with OpenDART IDs...');
 
   try {
     // 1. Seed Themes
@@ -87,12 +87,14 @@ async function seed() {
     console.log(`[Seed] Inserting ${companyList.length} companies...`);
     for (const c of companyList) {
       const sector = c.market === 'KOSPI' ? '반도체/전자' : '정밀부품/소부장';
+      const corpCode = c.ticker === '005930' ? '00126380' : (c.ticker === '000660' ? '00164779' : ('00' + c.ticker).slice(0, 8));
       await db
         .insert(companies)
         .values({
           id: c.id,
           name: c.name,
           ticker: c.ticker,
+          corpCode: corpCode,
           sector: sector,
           market: c.market,
           roleTag: c.roleTag || null,
@@ -105,6 +107,7 @@ async function seed() {
           set: {
             name: c.name,
             ticker: c.ticker,
+            corpCode: corpCode,
             sector: sector,
             market: c.market,
             roleTag: c.roleTag || null,
@@ -178,12 +181,14 @@ async function seed() {
     const allSources = Object.values(DETAILED_SOURCES);
     console.log(`[Seed] Inserting ${allSources.length} sources...`);
     for (const s of allSources) {
+      const rceptNo = '20250315' + String(Math.abs(s.id.split('').reduce((a, b) => a + b.charCodeAt(0), 0))).padStart(6, '0');
       await db
         .insert(sources)
         .values({
           id: s.id,
           materialType: s.category,
           documentId: s.id,
+          rceptNo: rceptNo,
           documentTitle: s.documentTitle,
           companyId: null,
           companyName: s.companyName,
@@ -200,6 +205,7 @@ async function seed() {
         .onDuplicateKeyUpdate({
           set: {
             documentTitle: s.documentTitle,
+            rceptNo: rceptNo,
             citedFacts: s.citedFacts,
             calculationFormula: s.calculationFormula || null,
             calculationDescription: s.calculationDescription || null,

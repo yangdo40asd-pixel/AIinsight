@@ -1,6 +1,7 @@
 """
 금융 AI 챗봇 (테마주 인사이트) - MariaDB SQLAlchemy 2.x 모델 정의
 아키텍처 명세의 10대 핵심 테이블 논리 구조를 1:1로 매핑한 Python 모델입니다.
+OpenDART 연동을 위한 corp_code, rcept_no 식별자가 완비되어 있습니다.
 FastAPI 및 Alembic과 즉시 연동 가능합니다.
 """
 
@@ -79,7 +80,8 @@ class Company(Base):
     __tablename__ = "companies"
 
     id = Column(String(64), primary_key=True, comment="기업 슬러그 (hanbit-semi 등)")
-    ticker = Column(String(20), nullable=False, index=True, comment="종목코드")
+    ticker = Column(String(20), nullable=False, index=True, comment="종목코드 6자리")
+    corp_code = Column(String(8), nullable=True, index=True, comment="OpenDART 8자리 고유번호")
     name = Column(String(100), nullable=False, comment="기업명")
     sector = Column(String(100), nullable=True, index=True, comment="섹터/업종")
     market = Column(String(20), default="KOSPI", nullable=False)
@@ -144,7 +146,8 @@ class Source(Base):
 
     id = Column(String(64), primary_key=True, comment="출처 ID")
     material_type = Column(String(50), nullable=False, index=True, comment="자료 유형 (정기보고서|수시공시|기사|시장정보)")
-    document_id = Column(String(100), nullable=True, comment="공시 접수번호 또는 문서 고유 ID")
+    document_id = Column(String(100), nullable=True, comment="문서 고유 식별자")
+    rcept_no = Column(String(20), nullable=True, index=True, comment="OpenDART 14자리 공시 접수번호")
     document_title = Column(String(255), nullable=False)
     company_id = Column(String(64), ForeignKey("companies.id"), nullable=True, index=True)
     company_name = Column(String(100), nullable=True)

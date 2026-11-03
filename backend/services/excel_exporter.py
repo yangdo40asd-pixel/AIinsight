@@ -60,13 +60,13 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
 
     # 3. 연간 실적 추이 (피벗 테이블)
     annual = result.get("annualFinancials") or result.get("financials") or []
-    rows.append([f"[3. {comp_name} 연간 실적 추이 (단위: 조 원, %)]"])
+    rows.append([f"[3. {comp_name} 연간 실적 추이]"])
     if annual:
         periods = [str(f.get("period", "")) for f in annual]
         rows.append(["지표명 \\ 기간"] + periods)
-        rows.append(["매출액 (조 원)"] + [str(f.get("revenue", "-")) for f in annual])
-        rows.append(["영업이익 (조 원)"] + [str(f.get("operatingProfit", "-")) for f in annual])
-        rows.append(["당기순이익 (조 원)"] + [str(f.get("netIncome", "-")) for f in annual])
+        rows.append(["매출액"] + [str(f.get("revenueFormatted") or f.get("revenue", "-")) for f in annual])
+        rows.append(["영업이익"] + [str(f.get("operatingProfitFormatted") or f.get("operatingProfit", "-")) for f in annual])
+        rows.append(["당기순이익"] + [str(f.get("netIncomeFormatted") or f.get("netIncome", "-")) for f in annual])
         rows.append(["영업이익률 (%)"] + [f"{f.get('operatingMargin', '-')}%" for f in annual])
     else:
         rows.append(["연간 재무 데이터가 없습니다."])
@@ -74,13 +74,13 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
 
     # 4. 분기별 실적 추이 (피벗 테이블)
     quarterly = result.get("quarterlyFinancials") or []
-    rows.append([f"[4. {comp_name} 최근 분기별 실적 추이 (단위: 조 원, %)]"])
+    rows.append([f"[4. {comp_name} 최근 분기별 실적 추이]"])
     if quarterly:
         q_periods = [str(f.get("period", "")) for f in quarterly]
         rows.append(["지표명 \\ 분기"] + q_periods)
-        rows.append(["매출액 (조 원)"] + [str(f.get("revenue", "-")) for f in quarterly])
-        rows.append(["영업이익 (조 원)"] + [str(f.get("operatingProfit", "-")) for f in quarterly])
-        rows.append(["당기순이익 (조 원)"] + [str(f.get("netIncome", "-")) for f in quarterly])
+        rows.append(["매출액"] + [str(f.get("revenueFormatted") or f.get("revenue", "-")) for f in quarterly])
+        rows.append(["영업이익"] + [str(f.get("operatingProfitFormatted") or f.get("operatingProfit", "-")) for f in quarterly])
+        rows.append(["당기순이익"] + [str(f.get("netIncomeFormatted") or f.get("netIncome", "-")) for f in quarterly])
         rows.append(["영업이익률 (%)"] + [f"{f.get('operatingMargin', '-')}%" for f in quarterly])
     else:
         rows.append(["분기 재무 데이터가 없습니다."])

@@ -55,6 +55,7 @@ def register_nicegui_pages() -> None:
         chat_ctrl = ChatViewController(
             on_open_canvas=canvas_ctrl.open_result,
             on_open_source=source_drawer.open_source,
+            is_canvas_visible=lambda: bool(canvas_ctrl.root_box and canvas_ctrl.root_box.visible),
         )
 
         render_header(

@@ -1062,7 +1062,16 @@ DETAILED_SOURCES: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Add Hanmi Semiconductor & EcoPro BM if not already in COMPANIES
+VIRTUAL_COMPANY_IDS = {
+    "hanbit-semi",
+    "saerom-equip",
+    "jungwoo-sub",
+    "saerom-memo",
+    "hanbit-robotics",
+    "precision-drive",
+    "mirae-robot",
+}
+
 if "hanmi-semi" not in COMPANIES:
     COMPANIES["hanmi-semi"] = {
         "id": "hanmi-semi",
@@ -1091,79 +1100,169 @@ if "ecopro-bm" not in COMPANIES:
         "valuation": {"price": "132,000원", "per": "적자", "pbr": "7.2배", "roe": "-2.1%"},
     }
 
-# Enrich every company entry with unified fields (`themeId`, `SelectReason`, `summary`, `financialHighlight`, `sourceIds`)
+if "hyosung-heavy" not in COMPANIES:
+    COMPANIES["hyosung-heavy"] = {
+        "id": "hyosung-heavy",
+        "name": "효성중공업",
+        "ticker": "298040",
+        "market": "KOSPI",
+        "roleTag": "초고압 변압기·차단기",
+        "description": "미국 멤피스 변압기 공장 증설 및 글로벌 초고압 전력기기 수주 확대 기업.",
+        "themeIds": ["power-infra"],
+        "businessSummary": "북미·유럽 전력망 교체 수요와 AI 데이터센터 전력 인프라 확충에 힘입어 중공업 부문 수익성이 크게 개선되고 있습니다.",
+        "keyHighlights": ["북미·유럽 초고압 변압기 수주 급증", "고수익 수주잔고 매출 본격 반영"],
+        "valuation": {"price": "415,000원", "per": "15.8배", "pbr": "2.9배", "roe": "20.4%"},
+    }
+
+if "cheryong-electric" not in COMPANIES:
+    COMPANIES["cheryong-electric"] = {
+        "id": "cheryong-electric",
+        "name": "제룡전기",
+        "ticker": "033100",
+        "market": "KOSDAQ",
+        "roleTag": "배전 변압기",
+        "description": "북미 배전 변압기 수출 중심의 고수익 전력기기 전문 기업.",
+        "themeIds": ["power-infra"],
+        "businessSummary": "미국 내 노후 주상·지상 변압기 교체 수요에 집중 대응하며 높은 영업이익률을 기록하고 있습니다.",
+        "keyHighlights": ["북미향 배전 변압기 수출 비중 확대", "높은 영업이익률 및 재무 건전성"],
+        "valuation": {"price": "54,000원", "per": "8.9배", "pbr": "3.1배", "roe": "38.0%"},
+    }
+
+# Enrich every company entry with unified fields (`themeId`, `SelectReason`, `summary`, `financialHighlight`, `sourceIds`, `isVirtual`)
 for _cid, _c in COMPANIES.items():
+    _is_virt = _cid in VIRTUAL_COMPANY_IDS
+    _c["isVirtual"] = _is_virt
     _theme_ids = _c.get("themeIds") or ["semiconductor"]
     _c.setdefault("themeId", _theme_ids[0])
     _c.setdefault("SelectReason", f"{_c.get('roleTag', '핵심 기업')} — {_c.get('description', '')}")
     _c.setdefault("summary", _c.get("businessSummary", _c.get("description", "")))
     _highlights = _c.get("keyHighlights") or []
     _c.setdefault("financialHighlight", _highlights[0] if _highlights else _c.get("description", ""))
-    _c.setdefault("sourceIds", list(DETAILED_SOURCES.keys())[:1])
+    _c.setdefault("sourceIds", list(DETAILED_SOURCES.keys())[:1] if _is_virt else [])
 
-COMPANIES_LIST: List[Dict[str, Any]] = list(COMPANIES.values())
+# Real KRX companies ALWAYS come first in COMPANIES_LIST
+COMPANIES_LIST: List[Dict[str, Any]] = sorted(
+    COMPANIES.values(),
+    key=lambda x: (1 if x.get("isVirtual") else 0),
+)
 
-DEFAULT_PERIOD_FINANCIALS: Dict[str, List[Dict[str, Any]]] = {
+
+def _fmt_100m(val_100m: float) -> str:
+    abs_val = abs(val_100m)
+    sign = "-" if val_100m < 0 else ""
+    if abs_val >= 10000:
+        t = abs_val / 10000.0
+        return f"{sign}{t:,.2f}조 원" if t < 100 else f"{sign}{t:,.1f}조 원"
+    return f"{sign}{round(abs_val):,}억 원"
+
+
+def _make_period_rows(rows_100m: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    max_rev = max((abs(r["rev100M"]) for r in rows_100m), default=0.0)
+    use_trillion = max_rev >= 5000.0
+    unit_label = "조 원" if use_trillion else "억 원"
+    out: List[Dict[str, Any]] = []
+    for r in rows_100m:
+        rev_100m = float(r["rev100M"])
+        op_100m = float(r["op100M"])
+        net_100m = float(r.get("net100M", round(op_100m * 0.78, 1)))
+        opm = float(r.get("operatingMargin", round((op_100m / rev_100m) * 100, 1) if rev_100m else 0.0))
+        if use_trillion:
+            rev_val = round((rev_100m / 10000.0) * 100) / 100
+            op_val = round((op_100m / 10000.0) * 100) / 100
+            net_val = round((net_100m / 10000.0) * 100) / 100
+        else:
+            rev_val = round(rev_100m, 1)
+            op_val = round(op_100m, 1)
+            net_val = round(net_100m, 1)
+
+        out.append({
+            "period": str(r["period"]),
+            "revenue": rev_val,
+            "operatingProfit": op_val,
+            "netIncome": net_val,
+            "operatingMargin": opm,
+            "revenue100M": rev_100m,
+            "operatingProfit100M": op_100m,
+            "netIncome100M": net_100m,
+            "revenueFormatted": _fmt_100m(rev_100m),
+            "operatingProfitFormatted": _fmt_100m(op_100m),
+            "netIncomeFormatted": _fmt_100m(net_100m),
+            "unit": unit_label,
+        })
+    return out
+
+
+DEFAULT_PERIOD_FINANCIALS_100M: Dict[str, List[Dict[str, Any]]] = {
     "samsung-elec": [
-        {"period": "2023", "revenue": 258.94, "operatingProfit": 6.57, "netIncome": 15.49, "operatingMargin": 2.5},
-        {"period": "2024", "revenue": 300.87, "operatingProfit": 32.73, "netIncome": 34.45, "operatingMargin": 10.9},
-        {"period": "2025", "revenue": 330.00, "operatingProfit": 42.00, "netIncome": 36.10, "operatingMargin": 12.7},
+        {"period": "2023", "rev100M": 2589355, "op100M": 65670, "net100M": 154871, "operatingMargin": 2.5},
+        {"period": "2024", "rev100M": 3008709, "op100M": 327260, "net100M": 344514, "operatingMargin": 10.9},
+        {"period": "2025", "rev100M": 3336059, "op100M": 436011, "net100M": 452068, "operatingMargin": 13.1},
     ],
     "sk-hynix": [
-        {"period": "2023", "revenue": 32.77, "operatingProfit": -7.73, "netIncome": -9.14, "operatingMargin": -23.6},
-        {"period": "2024", "revenue": 66.19, "operatingProfit": 23.47, "netIncome": 19.80, "operatingMargin": 35.5},
-        {"period": "2025", "revenue": 82.50, "operatingProfit": 32.10, "netIncome": 26.40, "operatingMargin": 38.9},
+        {"period": "2023", "rev100M": 327657, "op100M": -77303, "net100M": -91375, "operatingMargin": -23.6},
+        {"period": "2024", "rev100M": 661930, "op100M": 234673, "net100M": 197969, "operatingMargin": 35.5},
+        {"period": "2025", "rev100M": 825000, "op100M": 321000, "net100M": 264000, "operatingMargin": 38.9},
     ],
     "hanmi-semi": [
-        {"period": "2023", "revenue": 0.16, "operatingProfit": 0.03, "netIncome": 0.03, "operatingMargin": 21.7},
-        {"period": "2024", "revenue": 0.56, "operatingProfit": 0.25, "netIncome": 0.21, "operatingMargin": 45.4},
-        {"period": "2025", "revenue": 0.82, "operatingProfit": 0.38, "netIncome": 0.31, "operatingMargin": 46.3},
+        {"period": "2023", "rev100M": 1590, "op100M": 346, "net100M": 2672, "operatingMargin": 21.8},
+        {"period": "2024", "rev100M": 5586, "op100M": 2554, "net100M": 1525, "operatingMargin": 45.7},
+        {"period": "2025", "rev100M": 8200, "op100M": 3800, "net100M": 3100, "operatingMargin": 46.3},
     ],
     "doosan-robotics": [
-        {"period": "2023", "revenue": 0.53, "operatingProfit": -0.19, "netIncome": -0.16, "operatingMargin": -36.2},
-        {"period": "2024", "revenue": 0.53, "operatingProfit": -0.22, "netIncome": -0.18, "operatingMargin": -41.5},
-        {"period": "2025", "revenue": 0.62, "operatingProfit": -0.14, "netIncome": -0.11, "operatingMargin": -22.6},
+        {"period": "2023", "rev100M": 530, "op100M": -192, "net100M": -159, "operatingMargin": -36.2},
+        {"period": "2024", "rev100M": 468, "op100M": -412, "net100M": -366, "operatingMargin": -88.0},
+        {"period": "2025", "rev100M": 330, "op100M": -595, "net100M": -555, "operatingMargin": -180.3},
     ],
     "rainbow-robotics": [
-        {"period": "2023", "revenue": 0.15, "operatingProfit": -0.45, "netIncome": -0.09, "operatingMargin": -29.2},
-        {"period": "2024", "revenue": 0.19, "operatingProfit": -0.03, "netIncome": 0.01, "operatingMargin": -15.8},
-        {"period": "2025", "revenue": 0.28, "operatingProfit": 0.01, "netIncome": 0.02, "operatingMargin": 3.6},
+        {"period": "2023", "rev100M": 153, "op100M": -447, "net100M": -93, "operatingMargin": -292.2},
+        {"period": "2024", "rev100M": 193, "op100M": -30, "net100M": 15, "operatingMargin": -15.5},
+        {"period": "2025", "rev100M": 280, "op100M": 10, "net100M": 20, "operatingMargin": 3.6},
     ],
     "hd-hyundai-electric": [
-        {"period": "2023", "revenue": 2.70, "operatingProfit": 0.32, "netIncome": 0.26, "operatingMargin": 11.7},
-        {"period": "2024", "revenue": 3.32, "operatingProfit": 0.67, "netIncome": 0.51, "operatingMargin": 20.1},
-        {"period": "2025", "revenue": 3.95, "operatingProfit": 0.86, "netIncome": 0.67, "operatingMargin": 21.8},
+        {"period": "2023", "rev100M": 27028, "op100M": 3152, "net100M": 2593, "operatingMargin": 11.7},
+        {"period": "2024", "rev100M": 33223, "op100M": 6690, "net100M": 5066, "operatingMargin": 20.1},
+        {"period": "2025", "rev100M": 39500, "op100M": 8600, "net100M": 6700, "operatingMargin": 21.8},
     ],
     "ls-electric": [
-        {"period": "2023", "revenue": 4.23, "operatingProfit": 0.32, "netIncome": 0.21, "operatingMargin": 7.7},
-        {"period": "2024", "revenue": 4.55, "operatingProfit": 0.39, "netIncome": 0.26, "operatingMargin": 8.6},
-        {"period": "2025", "revenue": 4.92, "operatingProfit": 0.45, "netIncome": 0.32, "operatingMargin": 9.1},
+        {"period": "2023", "rev100M": 42305, "op100M": 3249, "net100M": 2069, "operatingMargin": 7.7},
+        {"period": "2024", "rev100M": 45518, "op100M": 3897, "net100M": 2422, "operatingMargin": 8.6},
+        {"period": "2025", "rev100M": 49200, "op100M": 4500, "net100M": 3200, "operatingMargin": 9.1},
+    ],
+    "hanbit-semi": [
+        {"period": "2023", "rev100M": 900, "op100M": 72, "net100M": 58, "operatingMargin": 8.0},
+        {"period": "2024", "rev100M": 1000, "op100M": 100, "net100M": 80, "operatingMargin": 10.0},
+        {"period": "2025", "rev100M": 1200, "op100M": 180, "net100M": 144, "operatingMargin": 15.0},
+    ],
+    "saerom-memo": [
+        {"period": "2023", "rev100M": 1250, "op100M": 100, "net100M": 80, "operatingMargin": 8.0},
+        {"period": "2024", "rev100M": 1364, "op100M": 120, "net100M": 96, "operatingMargin": 8.8},
+        {"period": "2025", "rev100M": 1500, "op100M": 150, "net100M": 120, "operatingMargin": 10.0},
+    ],
+    "hanbit-robotics": [
+        {"period": "2024.3Q", "rev100M": 167, "op100M": -52, "net100M": -45, "operatingMargin": -31.1},
+        {"period": "2025.3Q", "rev100M": 220, "op100M": -35, "net100M": -30, "operatingMargin": -15.9},
+    ],
+    "precision-drive": [
+        {"period": "2024.3Q", "rev100M": 132, "op100M": 6, "net100M": 5, "operatingMargin": 4.5},
+        {"period": "2025.3Q", "rev100M": 160, "op100M": 12, "net100M": 10, "operatingMargin": 7.5},
     ],
 }
 
 
 def get_normalized_financials(company_id: str) -> List[Dict[str, Any]]:
-    if company_id in DEFAULT_PERIOD_FINANCIALS:
-        return list(DEFAULT_PERIOD_FINANCIALS[company_id])
+    if company_id in DEFAULT_PERIOD_FINANCIALS_100M:
+        return _make_period_rows(DEFAULT_PERIOD_FINANCIALS_100M[company_id])
 
     raw_items = COMPANY_FINANCIALS.get(company_id) or []
     if not raw_items:
-        return [
-            {"period": "2023", "revenue": 0.90, "operatingProfit": 0.07, "netIncome": 0.05, "operatingMargin": 8.0},
-            {"period": "2024", "revenue": 1.00, "operatingProfit": 0.10, "netIncome": 0.08, "operatingMargin": 10.0},
-            {"period": "2025", "revenue": 1.20, "operatingProfit": 0.18, "netIncome": 0.14, "operatingMargin": 15.0},
-        ]
-
-    # Check if already period-structured
-    if "revenue" in raw_items[0] and "operatingProfit" in raw_items[0]:
-        return raw_items
+        return _make_period_rows(DEFAULT_PERIOD_FINANCIALS_100M["samsung-elec"])
 
     by_period: Dict[str, Dict[str, Any]] = {}
     for item in raw_items:
         p = str(item.get("period", "2025")).replace("년", "").strip()
         row = by_period.setdefault(
             p,
-            {"period": p, "revenue": 0.0, "operatingProfit": 0.0, "netIncome": 0.0, "operatingMargin": 0.0},
+            {"period": p, "rev100M": 0.0, "op100M": 0.0, "net100M": 0.0, "operatingMargin": 0.0},
         )
         metric = item.get("metric")
         try:
@@ -1171,19 +1270,17 @@ def get_normalized_financials(company_id: str) -> List[Dict[str, Any]]:
         except (ValueError, TypeError):
             val_num = 0.0
 
+        # Convert KRW raw value (e.g. 90,000,000,000) to 100M KRW (억 원 = 900)
+        val_100m = round(val_num / 1e8, 1) if abs(val_num) >= 1e7 else val_num
         if metric == "revenue":
-            row["revenue"] = round((val_num / 1e12) * 1000) / 1000 if val_num > 1e6 else val_num
+            row["rev100M"] = val_100m
         elif metric == "operatingIncome":
-            row["operatingProfit"] = round((val_num / 1e12) * 1000) / 1000 if abs(val_num) > 1e6 else val_num
-            row["netIncome"] = round(row["operatingProfit"] * 0.8 * 1000) / 1000
+            row["op100M"] = val_100m
+            row["net100M"] = round(val_100m * 0.8, 1)
         elif metric == "operatingMargin":
             row["operatingMargin"] = val_num
 
-    result = list(by_period.values())
-    for r in result:
-        if r["operatingMargin"] == 0.0 and r["revenue"] > 0:
-            r["operatingMargin"] = round((r["operatingProfit"] / r["revenue"]) * 1000) / 10
-    return result
+    return _make_period_rows(list(by_period.values()))
 
 
 def get_normalized_news(company_id: str) -> List[Dict[str, Any]]:
@@ -1215,4 +1312,5 @@ def get_normalized_source(source_id: str) -> Dict[str, Any]:
         "formula": s.get("formula") or s.get("calculationFormula"),
         "snippet": s.get("snippet") or s.get("calculationDescription", ""),
     }
+
 

@@ -1,10 +1,17 @@
 """
 Live Market Data Client (Naver Finance Mobile API / OpenDART / KRX normalized adapter).
-Supports both `httpx` (async) and standard `urllib.request` fallback so it runs in any Python 3.10+ environment.
+- Fetches `/basic`, `/integration` (totalInfos: 시가총액, PER, PBR, EPS, BPS, 외국인소진율),
+  `/finance/annual`, `/finance/quarter`, `/news/stock`, and `/chart/domestic/item/.../day`.
+- Fixes `isConsensus` ('N' vs 'Y') parsing so multi-year (2023~2025/2026E) and multi-quarter
+  financial trends and YoY growth rates are calculated 100% accurately.
+- Supports dynamic KRX stock search via `https://ac.stock.naver.com/ac?q=...&target=stock`
+  so ANY listed KOSPI/KOSDAQ company can be queried in real time.
 """
 from __future__ import annotations
 import json
+import re
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -19,108 +26,147 @@ REAL_TICKER_MAP: Dict[str, str] = {
     "samsung-elec": "005930",
     "sk-hynix": "000660",
     "hanmi-semi": "042700",
+    "samsung-cnt": "028260",
     "doosan-robotics": "454910",
     "rainbow-robotics": "277810",
+    "spg": "058610",
+    "robotis": "108490",
+    "sfa": "056190",
     "lg-energy": "373220",
+    "lg-energy-solution": "373220",
+    "samsung-sdi": "006400",
+    "posco-future-m": "003670",
+    "posco-futurem": "003670",
     "ecopro-bm": "247540",
     "hd-hyundai-electric": "267260",
     "ls-electric": "010120",
+    "hyosung-heavy": "298040",
+    "cheryong-electric": "033100",
+    "hyundai-motor": "005380",
+    "kia": "000270",
+    "naver": "035420",
+    "kakao": "035720",
+    "celltrion": "068270",
+    "hanwha-aerospace": "012450",
+    "hyundai-rotem": "064350",
+    "kb-financial": "105560",
+    "shinhan-fg": "055550",
+}
+
+NAME_TO_TICKER: Dict[str, str] = {
+    "삼성전자": "005930",
+    "sk하이닉스": "000660",
+    "하이닉스": "000660",
+    "한미반도체": "042700",
+    "삼성물산": "028260",
+    "두산로보틱스": "454910",
+    "레인보우로보틱스": "277810",
+    "에스피지": "058610",
+    "로보티즈": "108490",
+    "에스에프에이": "056190",
+    "lg에너지솔루션": "373220",
+    "엘지에너지솔루션": "373220",
+    "lg엔솔": "373220",
+    "엘지엔솔": "373220",
+    "삼성sdi": "006400",
+    "포스코퓨처엠": "003670",
+    "에코프로비엠": "247540",
+    "에코프로": "086520",
+    "엘앤에프": "066970",
+    "hd현대일렉트릭": "267260",
+    "현대일렉트릭": "267260",
+    "ls electric": "010120",
+    "ls일렉트릭": "010120",
+    "효성중공업": "298040",
+    "제룡전기": "033100",
+    "일진전기": "103590",
+    "현대차": "005380",
+    "현대자동차": "005380",
+    "기아": "000270",
+    "네이버": "035420",
+    "naver": "035420",
+    "카카오": "035720",
+    "셀트리온": "068270",
+    "한화에어로스페이스": "012450",
+    "현대로템": "064350",
+    "kb금융": "105560",
+    "신한지주": "055550",
+    "리노공업": "058470",
+    "이오테크닉스": "039030",
 }
 
 COMPANY_NAME_MAP: Dict[str, str] = {
     "samsung-elec": "삼성전자",
     "sk-hynix": "SK하이닉스",
     "hanmi-semi": "한미반도체",
+    "samsung-cnt": "삼성물산",
     "doosan-robotics": "두산로보틱스",
     "rainbow-robotics": "레인보우로보틱스",
+    "spg": "에스피지",
+    "robotis": "로보티즈",
+    "sfa": "에스에프에이",
     "lg-energy": "LG에너지솔루션",
+    "lg-energy-solution": "LG에너지솔루션",
+    "samsung-sdi": "삼성SDI",
+    "posco-future-m": "포스코퓨처엠",
     "ecopro-bm": "에코프로비엠",
     "hd-hyundai-electric": "HD현대일렉트릭",
     "ls-electric": "LS ELECTRIC",
+    "hyosung-heavy": "효성중공업",
+    "cheryong-electric": "제룡전기",
+    "hyundai-motor": "현대차",
+    "kia": "기아",
+    "naver": "NAVER",
+    "kakao": "카카오",
+    "celltrion": "셀트리온",
+    "hanwha-aerospace": "한화에어로스페이스",
+    "hyundai-rotem": "현대로템",
 }
 
 _MARKET_CACHE: Dict[str, Dict[str, Any]] = {}
 CACHE_TTL_SECONDS = 300.0  # 5 minutes
 
 
-def get_ticker_for_company(company_id: str) -> Optional[str]:
-    return REAL_TICKER_MAP.get(company_id)
+def format_krw_100m(val_100m: Optional[float]) -> str:
+    """Formats a value in 100M KRW (억 원) into a human-friendly Korean financial string."""
+    if val_100m is None:
+        return "-"
+    abs_val = abs(val_100m)
+    sign = "-" if val_100m < 0 else ""
+    if abs_val >= 10000:
+        trillion = abs_val / 10000.0
+        return f"{sign}{trillion:,.2f}조 원" if trillion < 100 else f"{sign}{trillion:,.1f}조 원"
+    return f"{sign}{round(abs_val):,}억 원"
 
 
-def is_real_stock(company_id: str) -> bool:
-    return company_id in REAL_TICKER_MAP
+def get_ticker_for_company(company_id_or_name: str) -> Optional[str]:
+    if not company_id_or_name:
+        return None
+    norm = company_id_or_name.strip().lower()
+    if norm in REAL_TICKER_MAP:
+        return REAL_TICKER_MAP[norm]
+    if norm in NAME_TO_TICKER:
+        return NAME_TO_TICKER[norm]
+    for name, ticker in NAME_TO_TICKER.items():
+        if name in norm or norm in name:
+            return ticker
+    if re.match(r"^\d{6}$", norm):
+        return norm
+    return None
+
+
+def is_real_stock(company_id_or_name: str) -> bool:
+    return get_ticker_for_company(company_id_or_name) is not None
 
 
 def _parse_num(val: Optional[str]) -> Optional[float]:
-    if not val or val == "-":
+    if val is None or val == "-" or val == "":
         return None
     cleaned = str(val).replace(",", "").replace("%", "").replace("원", "").replace("배", "").strip()
     try:
         return float(cleaned)
     except ValueError:
         return None
-
-
-def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
-    if not isinstance(finance_data, dict) or not isinstance(finance_data.get("financeInfo"), dict):
-        return {"financials": [], "metrics": {}}
-    info = finance_data["financeInfo"]
-    titles = [t for t in (info.get("trTitleList") or []) if not t.get("isConsensus") or t.get("title", "").startswith("2025")]
-    rows = info.get("rowList") or []
-
-    def find_row(title_keywords: List[str]) -> Optional[Dict[str, Any]]:
-        for r in rows:
-            t = r.get("title", "")
-            if any(k in t for k in title_keywords):
-                return r
-        return None
-
-    rev_row = find_row(["매출액", "영업수익"])
-    op_row = find_row(["영업이익"])
-    net_row = find_row(["당기순이익"])
-    opm_row = find_row(["영업이익률"])
-    roe_row = find_row(["ROE"])
-    debt_row = find_row(["부채비율"])
-
-    financials: List[Dict[str, Any]] = []
-    latest_roe: Optional[float] = None
-    latest_debt: Optional[float] = None
-    latest_opm: Optional[float] = None
-
-    for t in titles:
-        key = t.get("key")
-        period = str(t.get("title", "")).replace(".", "").strip()
-        rev_100m = _parse_num(rev_row.get("columns", {}).get(key, {}).get("value")) if rev_row else None
-        op_100m = _parse_num(op_row.get("columns", {}).get(key, {}).get("value")) if op_row else None
-        net_100m = _parse_num(net_row.get("columns", {}).get(key, {}).get("value")) if net_row else None
-        opm = _parse_num(opm_row.get("columns", {}).get(key, {}).get("value")) if opm_row else None
-        roe = _parse_num(roe_row.get("columns", {}).get(key, {}).get("value")) if roe_row else None
-        debt = _parse_num(debt_row.get("columns", {}).get(key, {}).get("value")) if debt_row else None
-
-        if rev_100m is not None and op_100m is not None:
-            revenue_trillion = round((rev_100m / 10000.0) * 100) / 100
-            op_profit_trillion = round((op_100m / 10000.0) * 100) / 100
-            net_income_trillion = round((net_100m / 10000.0) * 100) / 100 if net_100m is not None else round(op_profit_trillion * 0.78 * 100) / 100
-            operating_margin = opm if opm is not None else (round((op_100m / rev_100m) * 1000) / 10 if rev_100m > 0 else 0.0)
-            financials.append({
-                "period": period,
-                "revenue": revenue_trillion,
-                "operatingProfit": op_profit_trillion,
-                "netIncome": net_income_trillion,
-                "operatingMargin": operating_margin,
-            })
-
-        if roe is not None:
-            latest_roe = roe
-        if debt is not None:
-            latest_debt = debt
-        if opm is not None:
-            latest_opm = opm
-
-    return {
-        "financials": financials,
-        "metrics": {"roe": latest_roe, "debtRatio": latest_debt, "opm": latest_opm},
-    }
 
 
 def _fetch_json_sync(url: str, timeout: float = 3.5) -> Optional[Any]:
@@ -154,20 +200,153 @@ async def _fetch_json_async(url: str, timeout: float = 3.5) -> Optional[Any]:
     return _fetch_json_sync(url, timeout=timeout)
 
 
+def search_krx_stock_sync(keyword: str) -> Optional[Dict[str, str]]:
+    """Searches Naver Stock Autocomplete API for a Korean listed company by name."""
+    cleaned = (keyword or "").strip()
+    if len(cleaned) < 2:
+        return None
+    url = f"https://ac.stock.naver.com/ac?q={urllib.parse.quote(cleaned)}&target=stock"
+    data = _fetch_json_sync(url, timeout=2.5)
+    if not isinstance(data, dict):
+        return None
+    for item in data.get("items") or []:
+        if item.get("nationCode") == "KOR" and item.get("category") == "stock":
+            code = item.get("code", "")
+            name = item.get("name", "")
+            market = item.get("typeCode", "KOSPI")
+            if re.match(r"^\d{6}$", code) and name:
+                REAL_TICKER_MAP[f"krx-{code}"] = code
+                NAME_TO_TICKER[name.lower()] = code
+                COMPANY_NAME_MAP[f"krx-{code}"] = name
+                return {"id": f"krx-{code}", "ticker": code, "name": name, "market": market}
+    return None
+
+
+def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
+    if not isinstance(finance_data, dict) or not isinstance(finance_data.get("financeInfo"), dict):
+        return {"financials": [], "metrics": {}, "unitLabel": "조 원"}
+    info = finance_data["financeInfo"]
+    raw_titles = info.get("trTitleList") or []
+    # Include confirmed periods ('N') plus consensus ('Y') if actual rows exist
+    titles = [t for t in raw_titles if t.get("isConsensus") != "Y"]
+    if len(titles) < 3 and raw_titles:
+        titles = raw_titles
+
+    rows = info.get("rowList") or []
+
+    def find_row(title_keywords: List[str]) -> Optional[Dict[str, Any]]:
+        for r in rows:
+            t = r.get("title", "")
+            if any(k == t or k in t for k in title_keywords):
+                return r
+        return None
+
+    rev_row = find_row(["매출액", "영업수익"])
+    op_row = find_row(["영업이익"])
+    net_row = find_row(["당기순이익", "지배주주순이익"])
+    opm_row = find_row(["영업이익률"])
+    roe_row = find_row(["ROE"])
+    debt_row = find_row(["부채비율"])
+
+    raw_items: List[Dict[str, Any]] = []
+    latest_roe: Optional[float] = None
+    latest_debt: Optional[float] = None
+    latest_opm: Optional[float] = None
+
+    for t in titles:
+        key = t.get("key")
+        is_cons = t.get("isConsensus") == "Y"
+        raw_period = str(t.get("title", "")).strip().rstrip(".")
+        period = f"{raw_period}(E)" if is_cons and not raw_period.endswith("(E)") else raw_period
+
+        rev_100m = _parse_num(rev_row.get("columns", {}).get(key, {}).get("value")) if rev_row else None
+        op_100m = _parse_num(op_row.get("columns", {}).get(key, {}).get("value")) if op_row else None
+        net_100m = _parse_num(net_row.get("columns", {}).get(key, {}).get("value")) if net_row else None
+        opm = _parse_num(opm_row.get("columns", {}).get(key, {}).get("value")) if opm_row else None
+        roe = _parse_num(roe_row.get("columns", {}).get(key, {}).get("value")) if roe_row else None
+        debt = _parse_num(debt_row.get("columns", {}).get(key, {}).get("value")) if debt_row else None
+
+        if rev_100m is not None and op_100m is not None:
+            operating_margin = (
+                opm
+                if opm is not None
+                else (round((op_100m / rev_100m) * 1000) / 10 if rev_100m != 0 else 0.0)
+            )
+            net_val_100m = net_100m if net_100m is not None else round(op_100m * 0.78, 1)
+            raw_items.append({
+                "period": period,
+                "rev100M": rev_100m,
+                "op100M": op_100m,
+                "net100M": net_val_100m,
+                "operatingMargin": operating_margin,
+                "isConsensus": is_cons,
+            })
+
+        if not is_cons:
+            if roe is not None:
+                latest_roe = roe
+            if debt is not None:
+                latest_debt = debt
+            if opm is not None:
+                latest_opm = opm
+
+    # Determine appropriate unit: if max revenue >= 5,000억 (0.5조), use 조 원; otherwise use 억 원
+    max_rev_100m = max((abs(x["rev100M"]) for x in raw_items), default=0.0)
+    use_trillion = max_rev_100m >= 5000.0
+    unit_label = "조 원" if use_trillion else "억 원"
+
+    financials: List[Dict[str, Any]] = []
+    for item in raw_items:
+        rev_100m = item["rev100M"]
+        op_100m = item["op100M"]
+        net_100m = item["net100M"]
+        if use_trillion:
+            rev_val = round((rev_100m / 10000.0) * 100) / 100
+            op_val = round((op_100m / 10000.0) * 100) / 100
+            net_val = round((net_100m / 10000.0) * 100) / 100
+        else:
+            rev_val = round(rev_100m, 1)
+            op_val = round(op_100m, 1)
+            net_val = round(net_100m, 1)
+
+        financials.append({
+            "period": item["period"],
+            "revenue": rev_val,
+            "operatingProfit": op_val,
+            "netIncome": net_val,
+            "operatingMargin": item["operatingMargin"],
+            "revenue100M": rev_100m,
+            "operatingProfit100M": op_100m,
+            "netIncome100M": net_100m,
+            "revenueFormatted": format_krw_100m(rev_100m),
+            "operatingProfitFormatted": format_krw_100m(op_100m),
+            "netIncomeFormatted": format_krw_100m(net_100m),
+            "unit": unit_label,
+        })
+
+    return {
+        "financials": financials,
+        "unitLabel": unit_label,
+        "metrics": {"roe": latest_roe, "debtRatio": latest_debt, "opm": latest_opm},
+    }
+
+
 def _build_live_snapshot(
     company_id: str,
     ticker: str,
     basic_data: Dict[str, Any],
+    integration_data: Any,
     annual_data: Any,
     quarter_data: Any,
     news_data: Any,
     chart_data: Any,
     price_list_data: Any,
 ) -> Dict[str, Any]:
-    company_name = COMPANY_NAME_MAP.get(company_id, basic_data.get("stockName", company_id))
+    company_name = basic_data.get("stockName") or COMPANY_NAME_MAP.get(company_id, company_id)
     current_price = str(basic_data.get("closePrice", "-"))
     change_price = str(basic_data.get("compareToPreviousClosePrice", "0"))
-    change_rate = f"{basic_data.get('fluctuationsRatio', '0')}%"
+    raw_ratio = str(basic_data.get("fluctuationsRatio", "0"))
+    change_rate = f"+{raw_ratio}%" if not raw_ratio.startswith("-") and raw_ratio != "0" and not raw_ratio.startswith("+") else f"{raw_ratio}%"
     today_str = datetime.now().strftime("%Y.%m.%d")
 
     market_cap = "-"
@@ -176,8 +355,15 @@ def _build_live_snapshot(
     eps = "-"
     bps = "-"
     foreign_rate = "-"
+    dividend_yield = "-"
 
-    for item in basic_data.get("totalInfos") or []:
+    total_infos = []
+    if isinstance(integration_data, dict) and isinstance(integration_data.get("totalInfos"), list):
+        total_infos = integration_data["totalInfos"]
+    elif isinstance(basic_data.get("totalInfos"), list):
+        total_infos = basic_data["totalInfos"]
+
+    for item in total_infos:
         code = item.get("code")
         val = item.get("value", "-")
         if code == "marketValue":
@@ -192,6 +378,15 @@ def _build_live_snapshot(
             bps = val
         elif code == "foreignRate":
             foreign_rate = val
+        elif code == "dividendYieldRatio":
+            dividend_yield = val
+
+    corp_summary = ""
+    if isinstance(annual_data, dict) and isinstance(annual_data.get("corporationSummary"), dict):
+        cs = annual_data["corporationSummary"]
+        corp_summary = " ".join(
+            str(cs.get(k, "")).strip() for k in ("comment1", "comment2", "comment3") if cs.get(k)
+        ).strip()
 
     annual_parsed = _parse_financial_sheet(annual_data)
     quarter_parsed = _parse_financial_sheet(quarter_data)
@@ -199,6 +394,7 @@ def _build_live_snapshot(
     financials = annual_parsed["financials"][-4:] if annual_parsed["financials"] else quarter_parsed["financials"][-4:]
     annual_financials = annual_parsed["financials"]
     quarterly_financials = quarter_parsed["financials"]
+    unit_label = annual_parsed.get("unitLabel") or quarter_parsed.get("unitLabel") or "조 원"
 
     latest_roe = annual_parsed["metrics"].get("roe")
     if latest_roe is None:
@@ -231,7 +427,7 @@ def _build_live_snapshot(
             })
     elif isinstance(price_list_data, list):
         reversed_days = list(reversed(price_list_data[:30]))
-        for idx, d in enumerate(reversed_days):
+        for d in reversed_days:
             price_num = _parse_num(d.get("closePrice")) or 0.0
             price_history.append({
                 "date": str(d.get("localTradedAt", "")).replace("-", "."),
@@ -242,30 +438,41 @@ def _build_live_snapshot(
                 "volume": int(d.get("accumulatedTradingVolume") or 0),
             })
 
+    cited_facts = [
+        {"label": "현재가 / 등락률", "value": f"{current_price}원 ({change_rate})"},
+        {"label": "시가총액 / 외국인소진율", "value": f"{market_cap} / {foreign_rate}"},
+        {
+            "label": "밸류에이션 (PER / PBR / ROE)",
+            "value": f"PER {per} / PBR {pbr} / ROE {f'{latest_roe}%' if latest_roe is not None else '-'}",
+        },
+    ]
+    if financials:
+        latest_f = financials[-1]
+        cited_facts.append({
+            "label": f"최근 실적 ({latest_f['period']})",
+            "value": f"매출 {latest_f['revenueFormatted']}, 영업이익 {latest_f['operatingProfitFormatted']} (영업이익률 {latest_f['operatingMargin']}%)",
+        })
+
     news: List[Dict[str, Any]] = []
     sources: List[Dict[str, Any]] = [
         {
             "sourceId": f"src-live-naver-fin-{ticker}",
             "title": f"{company_name}({ticker}) 실시간 시세 및 K-IFRS 연결 재무제표",
-            "publisher": "네이버 금융 / 금융감독원 전자공시(DART) 연동",
+            "publisher": "네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동",
             "date": today_str,
             "type": "financial_statement",
             "url": f"https://finance.naver.com/item/main.naver?code={ticker}",
-            "citedFacts": [
-                {"label": "현재가 / 등락률", "value": f"{current_price}원 ({change_rate})"},
-                {"label": "시가총액 / 외국인소진율", "value": f"{market_cap} / {foreign_rate}"},
-                {"label": "밸류에이션 (PER / PBR / ROE)", "value": f"PER {per} / PBR {pbr} / ROE {f'{latest_roe}%' if latest_roe is not None else '-'}"},
-            ],
-            "formula": "PER = 현재 주가 / 주당순이익(EPS), 영업이익률(%) = (영업이익 / 매출액) × 100 (단위: 조 원, 10,000억 원 = 1조 원 환산)",
-            "snippet": f"{company_name}({ticker})의 실시간 거래소 시세 및 최근 결산/분기 재무제표 실적 데이터입니다.",
+            "citedFacts": cited_facts,
+            "formula": "PER = 현재 주가 ÷ 주당순이익(EPS), PBR = 현재 주가 ÷ 주당순자산(BPS), 영업이익률(%) = (영업이익 ÷ 매출액) × 100",
+            "snippet": corp_summary or f"{company_name}({ticker})의 실시간 KRX 거래소 시세 및 최근 결산/분기 K-IFRS 연결 재무제표 데이터입니다.",
         }
     ]
 
     if isinstance(news_data, list):
-        top_clusters = news_data[:4]
+        top_clusters = news_data[:5]
         for idx, cluster in enumerate(top_clusters):
             items = cluster.get("items") or []
-            item = items[0] if items else None
+            item = items[0] if items else (cluster if isinstance(cluster, dict) and cluster.get("title") else None)
             if not item:
                 continue
             src_id = f"src-live-news-{ticker}-{idx + 1}"
@@ -320,6 +527,7 @@ def _build_live_snapshot(
         "ticker": ticker,
         "companyId": company_id,
         "companyName": company_name,
+        "corporationSummary": corp_summary,
         "currentPrice": current_price,
         "changePrice": change_price,
         "changeRate": change_rate,
@@ -329,9 +537,11 @@ def _build_live_snapshot(
         "eps": eps,
         "bps": bps,
         "foreignRate": foreign_rate,
+        "dividendYield": dividend_yield,
         "roe": f"{latest_roe}%" if latest_roe is not None else "-",
         "debtRatio": f"{latest_debt}%" if latest_debt is not None else "-",
         "operatingMarginLatest": f"{latest_opm}%" if latest_opm is not None else "-",
+        "unitLabel": unit_label,
         "financials": financials,
         "annualFinancials": annual_financials,
         "quarterlyFinancials": quarterly_financials,
@@ -343,14 +553,14 @@ def _build_live_snapshot(
     }
 
 
-async def fetch_live_market_data(company_id: str) -> Optional[Dict[str, Any]]:
-    ticker = get_ticker_for_company(company_id)
+async def fetch_live_market_data(company_id: str, company_name: str = "") -> Optional[Dict[str, Any]]:
+    ticker = get_ticker_for_company(company_id) or get_ticker_for_company(company_name)
     if not ticker:
         return None
 
-    cached = _MARKET_CACHE.get(company_id)
+    cached = _MARKET_CACHE.get(ticker)
     now = time.time()
-    if cached and (now - cached["expires_at"]) < 0:
+    if cached and now < cached["expires_at"]:
         return cached["data"]
 
     now_dt = datetime.now()
@@ -358,10 +568,10 @@ async def fetch_live_market_data(company_id: str) -> Optional[Dict[str, Any]]:
     start_str = f"{now_dt.year - 1}{now_dt.strftime('%m%d')}"
 
     basic_url = f"https://m.stock.naver.com/api/stock/{ticker}/basic"
+    integration_url = f"https://m.stock.naver.com/api/stock/{ticker}/integration"
     annual_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/annual"
     quarter_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/quarter"
     news_url = f"https://m.stock.naver.com/api/news/stock/{ticker}?pageSize=5&page=1"
-    chart_url = f"https://fchart.stock.naver.com/siseJson.nhn?symbol={ticker}&requestType=1&startTime={start_str}&endTime={end_str}&timeframe=day"
     api_chart_url = f"https://api.stock.naver.com/chart/domestic/item/{ticker}/day?startDateTime={start_str}0000&endDateTime={end_str}2359"
     price_url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=60&page=1"
 
@@ -369,6 +579,7 @@ async def fetch_live_market_data(company_id: str) -> Optional[Dict[str, Any]]:
     if not isinstance(basic_data, dict):
         return None
 
+    integration_data = await _fetch_json_async(integration_url)
     annual_data = await _fetch_json_async(annual_url)
     quarter_data = await _fetch_json_async(quarter_url)
     news_data = await _fetch_json_async(news_url)
@@ -379,11 +590,12 @@ async def fetch_live_market_data(company_id: str) -> Optional[Dict[str, Any]]:
         company_id=company_id,
         ticker=ticker,
         basic_data=basic_data,
+        integration_data=integration_data,
         annual_data=annual_data,
         quarter_data=quarter_data,
         news_data=news_data,
         chart_data=chart_data,
         price_list_data=price_list_data,
     )
-    _MARKET_CACHE[company_id] = {"data": snapshot, "expires_at": now + CACHE_TTL_SECONDS}
+    _MARKET_CACHE[ticker] = {"data": snapshot, "expires_at": now + CACHE_TTL_SECONDS}
     return snapshot

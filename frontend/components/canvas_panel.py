@@ -253,10 +253,11 @@ class CanvasPanelController:
 
         raw_list = quarter_list if (self.fin_mode == "quarter" and quarter_list) else annual_list
         display_list = raw_list[-self.fin_count:] if raw_list else []
+        unit_label = display_list[0].get("unit", "조 원") if display_list else "조 원"
 
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
             with ui.row().classes("w-full items-center justify-between mb-3"):
-                ui.label(f"{company.get('name', '-')} 매출액 · 영업이익 추이 (단위: 조 원)").classes(
+                ui.label(f"{company.get('name', '-')} 매출액 · 영업이익 추이 (단위: {unit_label})").classes(
                     "text-xs font-bold text-slate-800"
                 )
                 with ui.row().classes("items-center gap-2"):
@@ -298,7 +299,7 @@ class CanvasPanelController:
                         "textStyle": {"color": "#f8fafc", "fontSize": 12},
                     },
                     "legend": {
-                        "data": ["매출액(조 원)", "영업이익(조 원)"],
+                        "data": [f"매출액({unit_label})", f"영업이익({unit_label})"],
                         "bottom": 0,
                         "textStyle": {"color": "#334155", "fontSize": 11, "fontWeight": "bold"},
                     },
@@ -315,7 +316,7 @@ class CanvasPanelController:
                     },
                     "series": [
                         {
-                            "name": "매출액(조 원)",
+                            "name": f"매출액({unit_label})",
                             "type": "bar",
                             "data": revenues,
                             "barMaxWidth": 34,
@@ -329,7 +330,7 @@ class CanvasPanelController:
                             },
                         },
                         {
-                            "name": "영업이익(조 원)",
+                            "name": f"영업이익({unit_label})",
                             "type": "bar",
                             "data": op_profits,
                             "barMaxWidth": 34,
@@ -356,20 +357,20 @@ class CanvasPanelController:
         # Financial Summary Table
         if display_list:
             with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
-                ui.label("K-IFRS 연결 손익계산서 요약 (단위: 조 원, %)").classes("text-xs font-bold text-slate-800 mb-2")
+                ui.label(f"K-IFRS 연결 손익계산서 요약 (단위: {unit_label}, %)").classes("text-xs font-bold text-slate-800 mb-2")
                 columns = [
                     {"name": "period", "label": "기간", "field": "period", "align": "left"},
-                    {"name": "revenue", "label": "매출액(조)", "field": "revenue", "align": "right"},
-                    {"name": "operatingProfit", "label": "영업이익(조)", "field": "operatingProfit", "align": "right"},
-                    {"name": "netIncome", "label": "당기순이익(조)", "field": "netIncome", "align": "right"},
+                    {"name": "revenue", "label": "매출액", "field": "revenue", "align": "right"},
+                    {"name": "operatingProfit", "label": "영업이익", "field": "operatingProfit", "align": "right"},
+                    {"name": "netIncome", "label": "당기순이익", "field": "netIncome", "align": "right"},
                     {"name": "operatingMargin", "label": "영업이익률(%)", "field": "operatingMargin", "align": "right"},
                 ]
                 rows = [
                     {
                         "period": f.get("period", "-"),
-                        "revenue": f"{f.get('revenue', 0):,.2f}",
-                        "operatingProfit": f"{f.get('operatingProfit', 0):,.2f}",
-                        "netIncome": f"{f.get('netIncome', 0):,.2f}",
+                        "revenue": f.get("revenueFormatted") or f"{f.get('revenue', 0):,.2f}",
+                        "operatingProfit": f.get("operatingProfitFormatted") or f"{f.get('operatingProfit', 0):,.2f}",
+                        "netIncome": f.get("netIncomeFormatted") or f"{f.get('netIncome', 0):,.2f}",
                         "operatingMargin": f"{f.get('operatingMargin', 0)}%",
                     }
                     for f in display_list

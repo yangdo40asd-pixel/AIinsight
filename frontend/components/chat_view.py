@@ -1,10 +1,10 @@
 """
 Main Conversational View Component (`frontend/components/chat_view.py`).
-Implements the 5-Stage User Flow:
-1. Landing Hero + Quick-Start Theme Chips
+Implements the 5-Stage User Flow with Real-Data-First UX:
+1. Landing Hero + Quick-Start Theme Chips + Real KRX Stock Direct Buttons
 2. Free-form Question Input & Context Pill Bar
-3. Async Orchestration & Data Fetch
-4. Self-Contained Chat Answer + KPI Cards + Comparison Table + Optional `[상세 캔버스 열기]` + Source Badges
+3. Async Orchestration & Live Naver Finance / DART / KRX Data Fetch
+4. Self-Contained Chat Answer + Inline Live Quote & Financial KPI Cards + Comparison Table + Optional `[상세 캔버스 열기]` + Source Badges
 5. Follow-up Suggestion Chips for Multi-turn Loop
 """
 from __future__ import annotations
@@ -19,9 +19,11 @@ class ChatViewController:
         self,
         on_open_canvas: Callable[[Dict[str, Any], Optional[str]], None],
         on_open_source: Callable[[Dict[str, Any]], None],
+        is_canvas_visible: Optional[Callable[[], bool]] = None,
     ) -> None:
         self.on_open_canvas = on_open_canvas
         self.on_open_source = on_open_source
+        self.is_canvas_visible = is_canvas_visible
         self.conversation_id: Optional[str] = None
         self.context: Dict[str, Any] = {"companyIds": [], "intent": "explore"}
         self.messages: List[Dict[str, Any]] = []
@@ -82,8 +84,9 @@ class ChatViewController:
             self.render_context_bar()
             self.render_stream()
 
-            # Automatically update canvas if already open or on analyze/compare
-            if result_obj:
+            # Open canvas automatically ONLY if explicitly requested ("차트", "캔버스") or if canvas is already open
+            canvas_already_open = bool(self.is_canvas_visible and self.is_canvas_visible())
+            if result_obj and (ai_msg.get("openCanvasByDefault") or canvas_already_open):
                 self.on_open_canvas(result_obj, ai_msg.get("preferredCanvasTab"))
         finally:
             self.is_loading = False
@@ -102,14 +105,17 @@ class ChatViewController:
         self.context_bar.set_visibility(True)
         theme_name = next((t["name"] for t in THEMES if t["id"] == theme_id), "전체 테마")
         comp_names = [
-            c["name"] for c in COMPANIES if c["id"] in comp_ids
+            c["name"] for c in COMPANIES if c["id"] in comp_ids and not c.get("isVirtual")
         ][:3]
 
         with self.context_bar:
             ui.icon("bookmark", size="15px").classes("text-[#008e96]")
             ui.label(f"현재 분석 문맥: {theme_name}").classes("text-xs font-bold text-slate-700")
             if comp_names:
-                ui.label(f"· 관심 종목: {', '.join(comp_names)}").classes("text-xs text-slate-500")
+                ui.label(f"· 관심 상장사: {', '.join(comp_names)}").classes("text-xs text-slate-500")
+            ui.label("KRX · DART 실시간 연동").classes(
+                "ml-auto text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200"
+            )
 
     def render_stream(self) -> None:
         if not self.stream_box:
@@ -134,20 +140,24 @@ class ChatViewController:
             if self.is_loading:
                 with ui.row().classes("items-center gap-2.5 p-4 rounded-2xl bg-white border border-slate-200 my-2"):
                     ui.spinner(size="sm", color="teal")
-                    ui.label("실시간 거래소 시세·재무제표 조회 및 AI 금융 분석 답변을 생성하고 있습니다...").classes(
+                    ui.label("네이버 증권 · KRX 실시간 시세 및 DART 재무제표를 조회하고 있습니다...").classes(
                         "text-xs font-medium text-slate-600"
                     )
 
     def _render_landing_hero(self) -> None:
         with ui.column().classes("w-full max-w-3xl mx-auto py-8 px-4 items-center text-center gap-5"):
-            ui.label("한국어 대화형 금융 리서치 인사이트").classes(
-                "text-xs font-bold px-3 py-1 rounded-full bg-teal-50 text-[#008e96] border border-teal-200"
-            )
-            ui.label("어떤 테마나 기업의 주가·실적·공시가 궁금하신가요?").classes(
+            with ui.row().classes("items-center gap-2"):
+                ui.label("KRX · DART 실시간 데이터 연동").classes(
+                    "text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                )
+                ui.label("Groq LPU 초고속 추론").classes(
+                    "text-xs font-bold px-3 py-1 rounded-full bg-teal-50 text-[#008e96] border border-teal-200"
+                )
+            ui.label("어떤 상장 기업이나 테마의 실시간 주가·실적이 궁금하신가요?").classes(
                 "text-2xl font-extrabold text-slate-900 tracking-tight"
             )
             ui.label(
-                "자유로운 질문부터 테마 탐색 → 기업 실적 분석 → 경쟁사 비교 → 종합 투자 평가까지 근거 데이터와 함께 확인하세요."
+                "삼성전자, SK하이닉스, 두산로보틱스, LG에너지솔루션, HD현대일렉트릭 등 국내 상장사의 실시간 시세·밸류에이션(PER/PBR/ROE)과 K-IFRS 실적을 대화로 분석하세요."
             ).classes("text-sm text-slate-500 max-w-xl")
 
             # Theme Quick-Start Cards
@@ -155,7 +165,7 @@ class ChatViewController:
                 for t in THEMES:
                     with ui.card().classes(
                         "p-4 rounded-2xl bg-white border border-slate-200 hover:border-[#008e96] cursor-pointer shadow-none text-left transition-all"
-                    ).on("click", lambda _, tname=t["name"]: self.send_prompt(f"{tname} 테마 대표 종목과 핵심 밸류체인 알려줘")):
+                    ).on("click", lambda _, tname=t["name"]: self.send_prompt(f"{tname} 테마 대표 상장주 알려줘")):
                         with ui.row().classes("items-center justify-between w-full mb-1"):
                             ui.label(t["name"]).classes("text-sm font-bold text-slate-900")
                             ui.icon("arrow_forward", size="16px").classes("text-[#008e96]")
@@ -180,27 +190,38 @@ class ChatViewController:
     def _render_assistant_card(self, msg: Dict[str, Any]) -> None:
         intent = msg.get("intent", "analyze")
         result_id = msg.get("resultId", "")
-        result_obj = self.results_by_id.get(result_id, msg)
+        canvas_available = bool(msg.get("canvasAvailable") and result_id)
+        result_obj = self.results_by_id.get(result_id, msg) if canvas_available else None
         companies = msg.get("companies") or []
         comparison = msg.get("comparison")
         sources = msg.get("sources") or []
         suggestions = msg.get("suggestions") or []
+        live_quotes = msg.get("liveQuotes") or {}
+        fin_summary = msg.get("financialSummary")
 
         intent_badge_map = {
-            "explore": ("테마 탐색", "bg-emerald-50 text-emerald-700 border-emerald-200"),
-            "analyze": ("실적·주가 심층분석", "bg-teal-50 text-[#008e96] border-teal-200"),
-            "compare": ("경쟁사 핵심비교", "bg-indigo-50 text-indigo-700 border-indigo-200"),
-            "evaluate": ("종합 투자평가", "bg-amber-50 text-amber-800 border-amber-200"),
+            "general": ("실시간 금융 어시스턴트", "bg-teal-50 text-[#008e96] border-teal-200"),
+            "concept": ("금융 지표 · 용어 해설", "bg-sky-50 text-sky-700 border-sky-200"),
+            "broad_theme": ("시장 주도 4대 테마 브리핑", "bg-emerald-50 text-emerald-700 border-emerald-200"),
+            "explore": ("테마 대표 상장주 탐색", "bg-emerald-50 text-emerald-700 border-emerald-200"),
+            "analyze": ("실시간 주가 · 실적 심층분석", "bg-teal-50 text-[#008e96] border-teal-200"),
+            "compare": ("경쟁사 실시간 핵심비교", "bg-indigo-50 text-indigo-700 border-indigo-200"),
+            "evaluate": ("종합 투자 매력도 평가", "bg-amber-50 text-amber-800 border-amber-200"),
         }
-        b_label, b_cls = intent_badge_map.get(intent, ("AI 분석", "bg-slate-100 text-slate-700"))
+        b_label, b_cls = intent_badge_map.get(intent, ("AI 금융 분석", "bg-slate-100 text-slate-700"))
 
         with ui.card().classes(
             "w-full p-5 rounded-2xl bg-white border border-slate-200 shadow-none my-2 flex flex-col gap-4"
         ):
-            # Card Header: Intent Badge + Open Canvas Button
+            # Card Header: Intent Badge + Live Status Badge + Open Canvas Button (only when canvas_available)
             with ui.row().classes("w-full items-center justify-between"):
-                ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
-                if result_obj:
+                with ui.row().classes("items-center gap-2"):
+                    ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
+                    if live_quotes:
+                        ui.label("KRX 실시간 시세·공시").classes(
+                            "text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        )
+                if canvas_available and result_obj:
                     ui.button(
                         "상세 캔버스 열기",
                         icon="analytics",
@@ -209,31 +230,61 @@ class ChatViewController:
                         "text-xs font-bold text-[#008e96] border-teal-300 hover:bg-teal-50 px-3 py-1 rounded-lg"
                     )
 
-            # Main Sanitized Text Content (Plain text with clean line breaks)
+            # Main Sanitized Text Content
             for paragraph in str(msg.get("content", "")).split("\n\n"):
                 if paragraph.strip():
                     ui.label(paragraph.strip()).classes(
                         "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
                     )
 
-            # Explore Mode: Company Cards
+            # Single-Company Analyze / Evaluate: Inline Live Market & Financial KPI Strip
+            if intent in ("analyze", "evaluate") and len(companies) == 1:
+                c0 = companies[0]
+                q0 = live_quotes.get(c0["id"])
+                if q0 or fin_summary:
+                    with ui.grid(columns=3).classes("w-full gap-2.5 pt-1"):
+                        if q0:
+                            with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
+                                ui.label(f"{c0['name']} ({q0['ticker']}) 현재가").classes("text-[11px] text-slate-500")
+                                ui.label(f"{q0['currentPrice']}원 ({q0['changeRate']})").classes("text-xs font-bold text-slate-900")
+                                ui.label(f"시총 {q0['marketCap']} · 외인 {q0['foreignRate']}").classes("text-[11px] text-slate-500")
+                            with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
+                                ui.label("실시간 밸류에이션").classes("text-[11px] text-slate-500")
+                                ui.label(f"PER {q0['per']} · PBR {q0['pbr']}").classes("text-xs font-bold text-slate-900")
+                                ui.label(f"ROE {q0['roe']} · 부채비율 {q0['debtRatio']}").classes("text-[11px] text-slate-500")
+                        if fin_summary and fin_summary.get("latestPeriod") != "-":
+                            with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
+                                ui.label(f"최근 결산 실적 ({fin_summary['latestPeriod']})").classes("text-[11px] text-slate-500")
+                                ui.label(f"매출 {fin_summary.get('latestRevenueFormatted', '-')}").classes("text-xs font-bold text-slate-900")
+                                ui.label(
+                                    f"영업익 {fin_summary.get('latestOperatingProfitFormatted', '-')} ({fin_summary.get('opProfitStatusText', '-')})"
+                                ).classes("text-[11px] font-semibold text-[#008e96]")
+
+            # Explore Mode: Real KRX Company Cards with Live Price Badges
             if intent == "explore" and companies:
                 with ui.grid(columns=2).classes("w-full gap-2.5"):
                     for c in companies[:4]:
+                        q = live_quotes.get(c["id"])
                         with ui.card().classes(
                             "p-3.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#008e96] cursor-pointer shadow-none gap-1"
                         ).on("click", lambda _, cname=c["name"]: self.send_prompt(f"{cname} 현재 주가와 실적 분석해줘")):
                             with ui.row().classes("w-full items-center justify-between"):
-                                ui.label(c["name"]).classes("text-xs font-bold text-slate-900")
+                                with ui.row().classes("items-center gap-1.5"):
+                                    ui.label(c["name"]).classes("text-xs font-bold text-slate-900")
+                                    if c.get("ticker"):
+                                        ui.label(c["ticker"]).classes("text-[10px] font-mono text-slate-400")
                                 ui.label("상세 분석 →").classes("text-[11px] font-bold text-[#008e96]")
-                            ui.label(c.get("SelectReason", "")).classes("text-[11px] text-slate-600")
-                            ui.label(c.get("financialHighlight", "")).classes("text-[11px] font-semibold text-slate-800")
+                            if q:
+                                ui.label(
+                                    f"현재가 {q['currentPrice']}원 ({q['changeRate']}) · 시총 {q['marketCap']} · PER {q['per']}"
+                                ).classes("text-[11px] font-bold text-[#008e96]")
+                            ui.label(c.get("SelectReason", "")).classes("text-[11px] text-slate-600 line-clamp-1")
 
             # Compare Mode: Comparison Metrics Table
             if intent == "compare" and comparison:
                 with ui.column().classes("w-full p-3.5 rounded-xl bg-slate-50 border border-slate-200 gap-2"):
                     ui.label(
-                        f"{comparison.get('company1Name', '기업1')} vs {comparison.get('company2Name', '기업2')} 핵심 지표 비교"
+                        f"{comparison.get('company1Name', '기업1')} vs {comparison.get('company2Name', '기업2')} 실시간 핵심 지표 비교"
                     ).classes("text-xs font-bold text-slate-900")
                     for m in comparison.get("metrics") or []:
                         with ui.row().classes(

@@ -1,9 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { getDb, isDatabaseConnected } from '../connection.js';
-import { analysisResults, analysisResultSources } from '../schema.js';
+import { analysisResults, evidenceLinks, canvasViews } from '../schema.js';
 import { AnalysisResult, SourceDetail, FinancialFact, NewsEvidence } from '../../../src/types/index.js';
 
-// In-Memory Storage for fast sync access & fallback
 class ResultStorage {
   private cache = new Map<string, AnalysisResult>();
 
@@ -13,7 +12,6 @@ class ResultStorage {
     const db = getDb();
     if (!db || !isDatabaseConnected()) return;
 
-    // Asynchronously persist to MariaDB
     this.persistToDb(result).catch((err) => {
       console.error('[DB] Failed to persist analysis result to MariaDB:', err);
     });
@@ -23,17 +21,20 @@ class ResultStorage {
     const db = getDb();
     if (!db) return;
 
+    // 1. Upsert analysis_results
     await db
       .insert(analysisResults)
       .values({
         id: result.resultId,
         conversationId: result.conversationId,
+        analysisType: result.subject.comparisonCompanyIds?.length ? 'comparison' : 'company_assessment',
+        summary: result.summaryHeadline || null,
+        evidenceId: result.sources?.[0]?.id || null,
         targetThemeId: result.subject.themeId || null,
         targetCompanyId: result.subject.companyId || null,
         companyName: result.subject.companyName || null,
         ticker: result.subject.ticker || null,
         mode: result.mode,
-        summaryHeadline: result.summaryHeadline || null,
         keyMetrics: result.keyMetrics || null,
         observationPoints: result.observationPoints || null,
         chartPoints: result.chartPoints || null,
@@ -44,7 +45,7 @@ class ResultStorage {
       })
       .onDuplicateKeyUpdate({
         set: {
-          summaryHeadline: result.summaryHeadline || null,
+          summary: result.summaryHeadline || null,
           keyMetrics: result.keyMetrics || null,
           observationPoints: result.observationPoints || null,
           chartPoints: result.chartPoints || null,
@@ -54,19 +55,20 @@ class ResultStorage {
         },
       });
 
-    // Save connected sources mapping
+    // 2. Upsert evidence_links (분석과 근거의 연결)
     if (result.sources && result.sources.length > 0) {
       for (const src of result.sources) {
-        const mappingId = `${result.resultId}_${src.id}`;
+        const linkId = `evl_${result.resultId}_${src.id}`;
         await db
-          .insert(analysisResultSources)
+          .insert(evidenceLinks)
           .values({
-            id: mappingId,
+            id: linkId,
             resultId: result.resultId,
             sourceId: src.id,
             label: src.label,
             url: src.url || null,
             sourceAsOf: src.sourceAsOf || null,
+            createdAt: new Date(),
           })
           .onDuplicateKeyUpdate({
             set: {
@@ -77,6 +79,35 @@ class ResultStorage {
           });
       }
     }
+
+    // 3. Upsert canvas_views (캔버스 설정 및 옵션)
+    const canvasViewId = `cnv_${result.resultId}`;
+    await db
+      .insert(canvasViews)
+      .values({
+        id: canvasViewId,
+        resultId: result.resultId,
+        conversationId: result.conversationId,
+        companyId: result.subject.companyId || null,
+        activeTab: 'financials',
+        metricsConfig: {
+          hasRevenue: !!result.keyMetrics?.revenue,
+          hasOperatingIncome: !!result.keyMetrics?.operatingIncome,
+        },
+        periodRange: 'recent_4y',
+        displayOptions: {
+          zeroBaseline: true,
+          showLabels: true,
+          tooltipHighContrast: true,
+        },
+        updatedAt: new Date(),
+      })
+      .onDuplicateKeyUpdate({
+        set: {
+          companyId: result.subject.companyId || null,
+          updatedAt: new Date(),
+        },
+      });
   }
 
   public get(resultId: string): AnalysisResult | undefined {
@@ -100,11 +131,11 @@ class ResultStorage {
       if (rows.length === 0) return undefined;
       const r = rows[0];
 
-      // Fetch connected sources
+      // Fetch connected evidence_links
       const srcRows = await db
         .select()
-        .from(analysisResultSources)
-        .where(eq(analysisResultSources.resultId, resultId));
+        .from(evidenceLinks)
+        .where(eq(evidenceLinks.resultId, resultId));
 
       const restored: AnalysisResult = {
         resultId: r.id,
@@ -127,7 +158,7 @@ class ResultStorage {
         })),
         sourceDetails: [] as SourceDetail[],
         sectionStatus: (r.sectionStatus as Record<string, 'ok' | 'missing' | 'error' | 'not_requested'>) || {},
-        summaryHeadline: r.summaryHeadline || undefined,
+        summaryHeadline: r.summary || undefined,
         keyMetrics: (r.keyMetrics as AnalysisResult['keyMetrics']) || undefined,
         observationPoints: (r.observationPoints as string[]) || undefined,
         chartPoints: (r.chartPoints as AnalysisResult['chartPoints']) || undefined,

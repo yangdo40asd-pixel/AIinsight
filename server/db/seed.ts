@@ -7,9 +7,8 @@ import {
   companies,
   themeCompanies,
   financialFacts,
-  newsArticles,
-  companyNews,
-  sourceDetails,
+  newsEvents,
+  sources,
 } from './schema.js';
 import { THEMES, COMPANIES } from '../adapters/themeCatalog.js';
 import { COMPANY_FINANCIALS } from '../adapters/mockFinancials.js';
@@ -30,7 +29,7 @@ async function seed() {
     process.exit(1);
   }
 
-  console.log('[Seed] Seeding database with initial financial data...');
+  console.log('[Seed] Seeding database based on system architecture spec...');
 
   try {
     // 1. Seed Themes
@@ -87,12 +86,14 @@ async function seed() {
     const companyList = Object.values(COMPANIES);
     console.log(`[Seed] Inserting ${companyList.length} companies...`);
     for (const c of companyList) {
+      const sector = c.market === 'KOSPI' ? '반도체/전자' : '정밀부품/소부장';
       await db
         .insert(companies)
         .values({
           id: c.id,
           name: c.name,
           ticker: c.ticker,
+          sector: sector,
           market: c.market,
           roleTag: c.roleTag || null,
           description: c.description,
@@ -104,6 +105,7 @@ async function seed() {
           set: {
             name: c.name,
             ticker: c.ticker,
+            sector: sector,
             market: c.market,
             roleTag: c.roleTag || null,
             description: c.description,
@@ -145,71 +147,53 @@ async function seed() {
         });
     }
 
-    // 4. Seed News Articles & Company News Mapping
-    const allNews = Object.values(COMPANY_NEWS).flat();
-    console.log(`[Seed] Inserting ${allNews.length} news articles...`);
-    for (const n of allNews) {
-      await db
-        .insert(newsArticles)
-        .values({
-          id: n.id,
-          title: n.title,
-          snippet: n.snippet,
-          articleUrl: n.articleUrl || null,
-          source: n.source,
-          scope: n.scope,
-          impactSummary: n.impactSummary || null,
-          publishedAt: n.publishedAt,
-        })
-        .onDuplicateKeyUpdate({
-          set: {
+    // 4. Seed News Events (news_events)
+    for (const [compId, newsList] of Object.entries(COMPANY_NEWS)) {
+      for (const n of newsList) {
+        await db
+          .insert(newsEvents)
+          .values({
+            id: n.id,
+            companyId: compId,
             title: n.title,
+            eventDate: n.publishedAt,
             snippet: n.snippet,
             articleUrl: n.articleUrl || null,
             source: n.source,
-          },
-        });
-
-      for (const compId of n.companyIds) {
-        const cnId = `${compId}_${n.id}`;
-        await db
-          .insert(companyNews)
-          .values({
-            id: cnId,
-            companyId: compId,
-            newsId: n.id,
+            scope: n.scope,
+            impactSummary: n.impactSummary || null,
           })
           .onDuplicateKeyUpdate({
             set: {
-              companyId: compId,
-              newsId: n.id,
+              title: n.title,
+              snippet: n.snippet,
+              articleUrl: n.articleUrl || null,
+              source: n.source,
             },
           });
       }
     }
 
-    // 5. Seed Source Details
+    // 5. Seed Sources (sources)
     const allSources = Object.values(DETAILED_SOURCES);
-    console.log(`[Seed] Inserting ${allSources.length} source details...`);
+    console.log(`[Seed] Inserting ${allSources.length} sources...`);
     for (const s of allSources) {
       await db
-        .insert(sourceDetails)
+        .insert(sources)
         .values({
           id: s.id,
+          materialType: s.category,
+          documentId: s.id,
+          documentTitle: s.documentTitle,
           companyId: null,
           companyName: s.companyName,
-          documentTitle: s.documentTitle,
-          category: s.category,
+          url: s.originalUrl || s.sourceUrl || null,
+          baseDate: s.sourceAsOf,
           reportingPeriod: s.reportingPeriod,
           accountingStandard: s.accountingStandard,
-          sourceAsOf: s.sourceAsOf,
-          queryTime: s.queryTime,
           citedFacts: s.citedFacts,
           calculationFormula: s.calculationFormula || null,
           calculationDescription: s.calculationDescription || null,
-          originalUrl: s.originalUrl || null,
-          sourceUrl: s.sourceUrl || null,
-          documentDate: s.documentDate || null,
           quoteText: s.quoteText || null,
           isMock: s.isMock,
         })
@@ -223,7 +207,7 @@ async function seed() {
         });
     }
 
-    console.log('✅ [Seed] All financial master data successfully seeded to MariaDB!');
+    console.log('✅ [Seed] All financial data successfully seeded to MariaDB aligned with architecture spec!');
   } catch (err) {
     console.error('❌ [Seed] Error during database seeding:', err);
   } finally {

@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+﻿import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { ChatRequestSchema } from '../contracts/schemas.js';
@@ -48,6 +48,12 @@ apiRouter.get('/companies/:companyId', (req: Request, res: Response) => {
   res.json(company);
 });
 
+// Get conversation messages history
+apiRouter.get('/conversations/:conversationId/messages', async (req: Request, res: Response) => {
+  const msgs = await conversationRepository.getMessages(req.params.conversationId);
+  res.json({ messages: msgs });
+});
+
 // Chat endpoint
 apiRouter.post('/chat', async (req: Request, res: Response) => {
   try {
@@ -60,7 +66,31 @@ apiRouter.post('/chat', async (req: Request, res: Response) => {
     }
 
     const { history = [] } = req.body;
+    // Save conversation context & user message
+    await conversationRepository.saveConversation({
+      id: parseResult.data.conversationId,
+      currentThemeId: parseResult.data.currentThemeId,
+      currentCompanyId: parseResult.data.currentCompanyId,
+      compareCompanyIds: parseResult.data.compareCompanyIds,
+    });
+    await conversationRepository.saveMessage({
+      id: 'usr_' + Date.now(),
+      conversationId: parseResult.data.conversationId,
+      role: 'user',
+      content: parseResult.data.message,
+    });
+
     const answer = await processChatMessage(parseResult.data, history);
+
+    // Save assistant reply
+    await conversationRepository.saveMessage({
+      id: answer.messageId,
+      conversationId: parseResult.data.conversationId,
+      role: 'assistant',
+      headline: answer.headline,
+      content: answer.answerMarkdown,
+      resultId: answer.resultId || undefined,
+    });
     res.json(answer);
   } catch (err: unknown) {
     console.error('Chat error:', err);

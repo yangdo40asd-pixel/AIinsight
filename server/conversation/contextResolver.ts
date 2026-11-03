@@ -1,4 +1,4 @@
-import { QueryIntent } from '../../src/types/index.js';
+﻿import { QueryIntent } from '../../src/types/index.js';
 import { COMPANIES, THEMES } from '../adapters/themeCatalog.js';
 
 export interface ResolvedContext {
@@ -217,12 +217,22 @@ export function resolveContext(
     intent = 'theme_discovery';
   }
 
+  // If user asks to compare with another company while already focusing on a company
+  if (intent === 'comparison' && detectedCompanyId && currentCompanyId && detectedCompanyId !== currentCompanyId) {
+    targetCompanyId = currentCompanyId;
+    if (!comparisonCompanyIds.includes(detectedCompanyId)) {
+      comparisonCompanyIds.push(detectedCompanyId);
+    }
+  }
+
   // Comparison defaults ONLY if intent is explicitly 'comparison'
   if (intent === 'comparison' && comparisonCompanyIds.length === 0) {
     if (previousCompareCompanyIds.length > 0) {
       comparisonCompanyIds.push(...previousCompareCompanyIds.filter((id) => id !== targetCompanyId));
     } else if (targetCompanyId === 'hanbit-semi') {
       comparisonCompanyIds.push('saerom-memo');
+    } else if (targetCompanyId === 'saerom-memo') {
+      comparisonCompanyIds.push('hanbit-semi');
     } else if (targetCompanyId === 'samsung-elec') {
       comparisonCompanyIds.push('sk-hynix');
     } else if (targetCompanyId === 'sk-hynix') {

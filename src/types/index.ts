@@ -33,6 +33,7 @@ export interface NewsEvidence {
 export interface SourceDetail {
   id: string;
   documentTitle: string;
+  rceptNo?: string;
   companyName: string;
   category: string; // '?뺢린蹂닿퀬?? | '?섏떆怨듭떆' | '湲곗궗' | '?쒖옣?뺣낫'
   reportingPeriod: string; // '2025???곌컙'
@@ -74,6 +75,7 @@ export interface Company {
   id: string;
   name: string;
   ticker: string;
+  corpCode?: string;
   market: 'KOSPI' | 'KOSDAQ';
   roleTag?: string;
   description: string;

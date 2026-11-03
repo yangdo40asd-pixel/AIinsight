@@ -1,13 +1,12 @@
-import { eq } from 'drizzle-orm';
+﻿import { eq } from 'drizzle-orm';
 import { getDb, isDatabaseConnected } from '../connection.js';
 import {
   themes,
   companies,
   themeCompanies,
   financialFacts,
-  newsArticles,
-  companyNews,
-  sourceDetails,
+  newsEvents,
+  sources,
 } from '../schema.js';
 import {
   Theme,
@@ -95,6 +94,7 @@ export const financeRepository = {
               id: c.id,
               name: c.name,
               ticker: c.ticker,
+              corpCode: c.corpCode || undefined,
               market: c.market as 'KOSPI' | 'KOSDAQ',
               roleTag: c.roleTag || undefined,
               description: c.description || '',
@@ -187,25 +187,15 @@ export const financeRepository = {
     }
   },
 
-  // 5. 기업 관련 뉴스 조회
+  // 5. 기업 관련 뉴스(news_events) 조회
   async getNews(companyId: string): Promise<NewsEvidence[]> {
     const db = getDb();
     if (db && isDatabaseConnected()) {
       try {
         const newsRows = await db
-          .select({
-            id: newsArticles.id,
-            title: newsArticles.title,
-            snippet: newsArticles.snippet,
-            articleUrl: newsArticles.articleUrl,
-            source: newsArticles.source,
-            scope: newsArticles.scope,
-            impactSummary: newsArticles.impactSummary,
-            publishedAt: newsArticles.publishedAt,
-          })
-          .from(companyNews)
-          .innerJoin(newsArticles, eq(companyNews.newsId, newsArticles.id))
-          .where(eq(companyNews.companyId, companyId));
+          .select()
+          .from(newsEvents)
+          .where(eq(newsEvents.companyId, companyId));
 
         if (newsRows.length > 0) {
           return newsRows.map((n) => ({
@@ -217,7 +207,7 @@ export const financeRepository = {
             source: n.source,
             scope: (n.scope as 'title_snippet' | 'full_article') || 'title_snippet',
             impactSummary: n.impactSummary || undefined,
-            publishedAt: n.publishedAt || new Date().toISOString().slice(0, 10),
+            publishedAt: n.eventDate || new Date().toISOString().slice(0, 10),
           }));
         }
       } catch (err) {
@@ -227,15 +217,15 @@ export const financeRepository = {
     return COMPANY_NEWS[companyId] || [];
   },
 
-  // 6. 출처 상세 조회
+  // 6. 출처(sources) 상세 조회
   async getSourceDetails(sourceId: string): Promise<SourceDetail | undefined> {
     const db = getDb();
     if (db && isDatabaseConnected()) {
       try {
         const rows = await db
           .select()
-          .from(sourceDetails)
-          .where(eq(sourceDetails.id, sourceId))
+          .from(sources)
+          .where(eq(sources.id, sourceId))
           .limit(1);
 
         if (rows.length > 0) {
@@ -243,18 +233,19 @@ export const financeRepository = {
           return {
             id: s.id,
             documentTitle: s.documentTitle,
+            rceptNo: s.rceptNo || undefined,
             companyName: s.companyName || '',
-            category: s.category,
+            category: s.materialType,
             reportingPeriod: s.reportingPeriod || '',
             accountingStandard: s.accountingStandard || '',
-            sourceAsOf: s.sourceAsOf || '',
-            queryTime: s.queryTime || '',
+            sourceAsOf: s.baseDate || '',
+            queryTime: '',
             citedFacts: (s.citedFacts as Array<{ label: string; value: string }>) || [],
             calculationFormula: s.calculationFormula || undefined,
             calculationDescription: s.calculationDescription || undefined,
-            originalUrl: s.originalUrl || undefined,
-            sourceUrl: s.sourceUrl || undefined,
-            documentDate: s.documentDate || undefined,
+            originalUrl: s.url || undefined,
+            sourceUrl: s.url || undefined,
+            documentDate: s.baseDate || undefined,
             quoteText: s.quoteText || undefined,
             isMock: s.isMock,
           };

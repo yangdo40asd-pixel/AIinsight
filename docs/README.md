@@ -62,3 +62,11 @@ cp .env.example .env
 3. **채팅 우선, 캔버스 선택 (Chat First, Canvas Optional):** 대화창만으로 결론 완결, 필요 시 우측 캔버스로 심층 확인.
 4. **정직한 출처와 수치 무결성 (Strict Fact Verification):** 공인 재무 데이터만 인용, 실제 클릭 가능한 기사 URL 제공.
 5. **독립적 로컬 구동 (100% Local Independence):** 외부 IDE 없이 `start.bat` 단독 구동.
+
+---
+
+## 🌿 Git 브랜치 운영 원칙 (Branch Governance)
+
+* **작업 전용 브랜치 (`develop`):** 모든 작업 결과물은 **`main`이 아닌 내 브랜치(`develop`)에만** 커밋 및 푸시합니다 (`git push origin develop`).
+* **`main` 직접 푸시 금지:** 팀 협업 충돌 방지를 위해 `main` 브랜치에는 직접 푸시하지 않습니다.
+

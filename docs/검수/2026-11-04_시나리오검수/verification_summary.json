@@ -1,0 +1,128 @@
+{
+  "generation_turns": 10,
+  "engines": {
+    "groq": 7,
+    "rule_fallback": 3
+  },
+  "groq_http_status": {
+    "200": 7,
+    "429": 3,
+    "404": 6
+  },
+  "market_calls": 56,
+  "market_returned_none": 0,
+  "questions": [
+    {
+      "question": "PER이 뭐야?",
+      "intent": "concept",
+      "engine": "groq"
+    },
+    {
+      "question": "반도체 테마 대표 상장주 알려줘",
+      "intent": "explore",
+      "engine": "groq"
+    },
+    {
+      "question": "삼성전자 현재 주가와 실적 분석해줘",
+      "intent": "analyze",
+      "engine": "groq"
+    },
+    {
+      "question": "요즘 관심 가질 만한 테마주 알려줘.",
+      "intent": "general",
+      "engine": "groq"
+    },
+    {
+      "question": "삼성SDI는 어때?",
+      "intent": "evaluate",
+      "engine": "groq"
+    },
+    {
+      "question": "왜 그렇게 생각해? 실적과 관련 뉴스로 설명해줘.",
+      "intent": "analyze",
+      "engine": "rule_fallback"
+    },
+    {
+      "question": "세 줄로 다시 요약해줘.",
+      "intent": "evaluate",
+      "engine": "rule_fallback"
+    },
+    {
+      "question": "현대차는 어때?",
+      "intent": "evaluate",
+      "engine": "rule_fallback"
+    },
+    {
+      "question": "왜 그렇게 생각해? 영업이익이 변한 이유를 쉽게 설명해줘.",
+      "intent": "analyze",
+      "engine": "groq"
+    },
+    {
+      "question": "삼성전자와 동종 업계 경쟁사 비교해줘",
+      "intent": "compare",
+      "engine": "groq"
+    }
+  ],
+  "excel": {
+    "sheet_names": [
+      "AI 금융 분석 리포트"
+    ],
+    "rows": 42,
+    "result_id_rows": [
+      [
+        "결과 식별자(resultId)",
+        "res-1793777546956-5188"
+      ]
+    ],
+    "annual_rows": [
+      [
+        "매출액",
+        "258.9조 원",
+        "300.9조 원",
+        "333.6조 원",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "영업이익",
+        "6.57조 원",
+        "32.73조 원",
+        "43.60조 원",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "매출액",
+        "74.57조 원",
+        "86.06조 원",
+        "93.84조 원",
+        "133.9조 원",
+        "171.5조 원",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "영업이익",
+        "4.68조 원",
+        "12.17조 원",
+        "20.07조 원",
+        "57.23조 원",
+        "89.49조 원",
+        null,
+        null,
+        null,
+        null
+      ]
+    ]
+  }
+}

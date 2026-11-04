@@ -1,0 +1,68 @@
+- banner:
+  - generic: AI
+  - generic: 테마주 인사이트 리서치
+  - generic: Python · NiceGUI · FastAPI
+  - generic: 실시간 거래소 시세 · K-IFRS 재무 · 공시/뉴스 근거 기반 금융 대화형 AI
+  - button "기술 문서":
+    - img: menu_book
+    - generic: 기술 문서
+  - button "+ 새 대화":
+    - generic: + 새 대화
+- main:
+  - generic: bookmark
+  - generic: "현재 분석 문맥: 반도체"
+  - generic: "· 관심 상장사: 삼성전자, SK하이닉스, 삼성물산"
+  - generic: KRX · DART 실시간 연동
+  - generic: 반도체 테마 대표 상장주 알려줘
+  - generic: 테마 대표 상장주 탐색
+  - generic: KRX 실시간 시세·공시
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 대표 반도체 테마 상장주는 삼성전자(005930), SK하이닉스(000660), 한미반도체(042700)입니다.
+  - generic: "• 삼성전자: 현재가 217,000원, 시가총액 1,268조, PER 9.73, PBR 2.52, ROE 10.85% • SK하이닉스: 현재가 1,395,000원, 시가총액 1,019조, PER 6.22, PBR 3.78, ROE 44.15% • 한미반도체: 현재가 184,400원, 시가총액 17조, PER 79.14, PBR 23.42, ROE 34.76%"
+  - generic: 이 세 종목은 메모리·HBM·장비 부문에서 시장을 선도하고 있으며, 실시간 시세와 재무제표가 바로 조회 가능합니다. 추가로 궁금한 종목이나 다른 테마(로봇·자동화, 2차전지, 전력 인프라)도 언제든 물어보세요.
+  - generic: 삼성전자
+  - generic: "005930"
+  - generic: 상세 분석 →
+  - generic: 현재가 217,000원 (-1.14%) · 시총 1,268조 6,425억 · PER 9.73배
+  - generic: 종합 반도체 — 글로벌 1위 종합 반도체(IDM) 및 모바일·가전 생태계 보유 기업.
+  - generic: SK하이닉스
+  - generic: "000660"
+  - generic: 상세 분석 →
+  - generic: 현재가 1,395,000원 (-0.21%) · 시총 1,019조 368억 · PER 6.22배
+  - generic: HBM 선도 — 글로벌 HBM3E 및 고용량 서버 D램 시장을 주도하는 선도 메모리 기업.
+  - generic: 삼성물산
+  - generic: "028260"
+  - generic: 상세 분석 →
+  - generic: 현재가 308,500원 (-0.32%) · 시총 50조 287억 · PER 18.67배
+  - generic: 지주·건설·상사 — 삼성그룹의 실질적 지주회사. 삼성전자(5.01%), 삼성바이오로직스(43.06%) 등의 핵심 지분을 보유.
+  - generic: 한미반도체
+  - generic: "042700"
+  - generic: 상세 분석 →
+  - generic: 현재가 184,400원 (+2.44%) · 시총 17조 5,756억 · PER 79.14배
+  - generic: HBM TC본더 장비 — HBM3E/HBM4 적층 공정의 핵심인 듀얼 TC본더 글로벌 선도 장비사.
+  - generic: "근거 출처:"
+  - button "네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동 (2026.11.04)":
+    - img: verified_user
+    - generic: 네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동 (2026.11.04)
+  - button "네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동 (2026.11.04)":
+    - img: verified_user
+    - generic: 네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동 (2026.11.04)
+  - button "네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동 (2026.11.04)":
+    - img: verified_user
+    - generic: 네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동 (2026.11.04)
+  - button "삼성전자 현재 주가와 실적 분석해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 현재 주가와 실적 분석해줘
+  - button "삼성전자와 SK하이닉스 실적·밸류에이션 비교해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자와 SK하이닉스 실적·밸류에이션 비교해줘
+  - button "삼성전자 지금 투자 매력도 종합 평가해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 지금 투자 매력도 종합 평가해줘
+  - textbox:
+    - /placeholder: "예: 삼성전자 현재 주가와 실적 분석해줘 / SK하이닉스와 삼성전자 비교해줘"
+  - button "질문하기":
+    - img: send
+    - generic: 질문하기

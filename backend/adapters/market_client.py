@@ -1,5 +1,5 @@
 """
-Live Market Data Client (Naver Finance Mobile API / KRX / DART aggregated adapter).
+Live Market Data Client (Naver Finance Mobile API aggregated adapter).
 - Fixes CT-01: When net income (`당기순이익`) is missing in source data, preserves `netIncome: None`
   instead of fabricating `operatingProfit * 0.78`.
 - Fixes L03 (News Relevance Filter): Filters out unrelated real-estate/apartment advertisements
@@ -9,6 +9,7 @@ Live Market Data Client (Naver Finance Mobile API / KRX / DART aggregated adapte
 """
 from __future__ import annotations
 import json
+import math
 import re
 import time
 import urllib.parse
@@ -124,10 +125,9 @@ COMPANY_NAME_MAP: Dict[str, str] = {
 }
 
 # Noise keywords to filter out real-estate ads or unrelated articles that merely mention a campus/brand name
-IRRELEVANT_NEWS_KEYWORDS: List[str] = [
+HOUSING_NEWS_KEYWORDS: List[str] = [
     "아파트", "분양", "견본주택", "모델하우스", "오피스텔", "청약", "입주자",
     "전세", "월세", "재건축", "재개발", "주상복합", "생활형숙박시설", "타운하우스",
-    "부고", "인사", "오늘의 운세", "로또",
 ]
 
 _MARKET_CACHE: Dict[str, Dict[str, Any]] = {}
@@ -171,7 +171,8 @@ def _parse_num(val: Optional[str]) -> Optional[float]:
         return None
     cleaned = str(val).replace(",", "").replace("%", "").replace("원", "").replace("배", "").strip()
     try:
-        return float(cleaned)
+        number = float(cleaned)
+        return number if math.isfinite(number) else None
     except ValueError:
         return None
 
@@ -230,37 +231,41 @@ def search_krx_stock_sync(keyword: str) -> Optional[Dict[str, str]]:
 
 
 def is_relevant_company_news(title: str, body: str, company_name: str) -> bool:
-    """Filters out unrelated real estate ads or generic noise that only tangentially mention a brand/campus."""
+    """Require a company reference, while retaining its genuine housing business news."""
     combined = f"{title} {body}".lower()
-    if any(noise in combined for noise in IRRELEVANT_NEWS_KEYWORDS):
+    compact = re.sub(r"\s+", "", combined)
+    cname = re.sub(r"\s+", "", (company_name or "").lower())
+    if not cname or cname not in compact:
         return False
-    # Prefer articles that mention the company name or core corporate/financial events
-    cname_lower = (company_name or "").lower()
-    business_Terms = [
-        "실적", "매출", "영업이익", "영업손실", "수주", "공시", "계약", "투자", "개발",
-        "양산", "공급", "점유율", "목표가", "투자의견", "주가", "배당", "자사주", "합병",
-        "HBM", "반도체", "배터리", "로봇", "변압기", "전력", "수출",
-    ]
-    if cname_lower and cname_lower in combined:
-        return True
-    return any(term.lower() in combined for term in business_Terms)
+
+    housing_noise = any(noise in combined for noise in HOUSING_NEWS_KEYWORDS)
+    if housing_noise:
+        title_compact = re.sub(r"\s+", "", (title or "").lower())
+        corporate_actions = ("수주", "공급계약", "공사계약", "실적", "매출", "영업이익", "공시")
+        # A nearby apartment advertisement is not Samsung's factory expansion;
+        # Samsung C&T winning an apartment construction contract is company news.
+        if not (cname in title_compact and any(term in title for term in corporate_actions)):
+            return False
+    return not any(noise in combined for noise in ("오늘의 운세", "로또"))
 
 
-def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
+def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None) -> Dict[str, Any]:
     if not isinstance(finance_data, dict) or not isinstance(finance_data.get("financeInfo"), dict):
         return {"financials": [], "metrics": {}, "unitLabel": "조 원"}
     info = finance_data["financeInfo"]
     raw_titles = info.get("trTitleList") or []
-    titles = [t for t in raw_titles if t.get("isConsensus") != "Y"]
-    if len(titles) < 3 and raw_titles:
-        titles = raw_titles
+    titles = raw_titles
 
     rows = info.get("rowList") or []
 
     def find_row(title_keywords: List[str]) -> Optional[Dict[str, Any]]:
+        for keyword in title_keywords:
+            for r in rows:
+                if str(r.get("title", "")).strip() == keyword:
+                    return r
         for r in rows:
             t = r.get("title", "")
-            if any(k == t or k in t for k in title_keywords):
+            if any(re.fullmatch(re.escape(k) + r"\s*(?:\([^)]*\)|\[[^]]*\])", t) for k in title_keywords):
                 return r
         return None
 
@@ -276,6 +281,9 @@ def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
     latest_debt: Optional[float] = None
     latest_opm: Optional[float] = None
 
+    raw_basis = info.get("basis") or finance_data.get("basis") or info.get("accountingStandard") or finance_data.get("accountingStandard")
+    basis_aliases = {"CFS": "CFS", "연결": "CFS", "IFRS연결": "CFS", "OFS": "OFS", "별도": "OFS", "IFRS별도": "OFS"}
+    basis = basis_aliases.get(re.sub(r"[\s()]", "", str(raw_basis or "")).upper(), "UNKNOWN")
     for t in titles:
         key = t.get("key")
         is_cons = t.get("isConsensus") == "Y"
@@ -303,7 +311,7 @@ def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
                 "net100M": net_100m,
                 "operatingMargin": operating_margin,
                 "isConsensus": is_cons,
-                "basis": "CFS",
+                "basis": basis,
             })
 
         if not is_cons:
@@ -343,10 +351,13 @@ def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
             "netIncome100M": net_100m,
             "revenueFormatted": format_krw_100m(rev_100m),
             "operatingProfitFormatted": format_krw_100m(op_100m),
-            "netIncomeFormatted": format_krw_100m(net_100m) if net_100m is not None else "미공시",
+            "netIncomeFormatted": format_krw_100m(net_100m) if net_100m is not None else "자료 없음",
             "unit": unit_label,
-            "basis": item.get("basis", "CFS"),
+            "basis": item["basis"],
             "isConsensus": item.get("isConsensus", False),
+            "kind": "consensus" if item.get("isConsensus") else "actual",
+            "periodType": period_type or "unknown",
+            "currency": "KRW",
         })
 
     return {
@@ -368,13 +379,14 @@ def _build_live_snapshot(
     price_list_data: Any,
 ) -> Dict[str, Any]:
     company_name = basic_data.get("stockName") or COMPANY_NAME_MAP.get(company_id, company_id)
-    current_price = str(basic_data.get("closePrice", "-"))
-    change_price = str(basic_data.get("compareToPreviousClosePrice", "0"))
-    raw_ratio = str(basic_data.get("fluctuationsRatio", "0"))
+    current_price = str(basic_data["closePrice"]) if _parse_num(basic_data.get("closePrice")) is not None else "-"
+    change_price = str(basic_data["compareToPreviousClosePrice"]) if _parse_num(basic_data.get("compareToPreviousClosePrice")) is not None else "-"
+    ratio = basic_data.get("fluctuationsRatio")
+    raw_ratio = str(ratio) if _parse_num(ratio) is not None else "-"
     change_rate = (
         f"+{raw_ratio}%"
-        if not raw_ratio.startswith("-") and raw_ratio != "0" and not raw_ratio.startswith("+")
-        else f"{raw_ratio}%"
+        if raw_ratio != "-" and not raw_ratio.startswith("-") and raw_ratio != "0" and not raw_ratio.startswith("+")
+        else (f"{raw_ratio}%" if raw_ratio != "-" else "-")
     )
     today_str = datetime.now().strftime("%Y.%m.%d")
 
@@ -417,13 +429,15 @@ def _build_live_snapshot(
             str(cs.get(k, "")).strip() for k in ("comment1", "comment2", "comment3") if cs.get(k)
         ).strip()
 
-    annual_parsed = _parse_financial_sheet(annual_data)
-    quarter_parsed = _parse_financial_sheet(quarter_data)
+    annual_parsed = _parse_financial_sheet(annual_data, "annual")
+    quarter_parsed = _parse_financial_sheet(quarter_data, "quarter")
 
-    financials = annual_parsed["financials"][-4:] if annual_parsed["financials"] else quarter_parsed["financials"][-4:]
     annual_financials = annual_parsed["financials"]
     quarterly_financials = quarter_parsed["financials"]
-    unit_label = annual_parsed.get("unitLabel") or quarter_parsed.get("unitLabel") or "조 원"
+    annual_confirmed = [row for row in annual_financials if not row.get("isConsensus")]
+    quarter_confirmed = [row for row in quarterly_financials if not row.get("isConsensus")]
+    financials = (annual_confirmed or quarter_confirmed)[-4:]
+    unit_label = (annual_parsed if annual_confirmed else quarter_parsed).get("unitLabel") or "조 원"
 
     latest_roe = annual_parsed["metrics"].get("roe")
     if latest_roe is None:
@@ -468,7 +482,7 @@ def _build_live_snapshot(
             })
 
     cited_facts = [
-        {"label": "현재가 / 등락률", "value": f"{current_price}원 ({change_rate})"},
+        {"label": "현재가 / 등락률", "value": f"{current_price}원 ({change_rate})" if _parse_num(current_price) is not None else "현재가 미확인"},
         {"label": "시가총액 / 외국인소진율", "value": f"{market_cap} / {foreign_rate}"},
         {
             "label": "밸류에이션 (PER / PBR / ROE)",
@@ -478,7 +492,7 @@ def _build_live_snapshot(
     if financials:
         for f_row in financials[-3:]:
             cited_facts.append({
-                "label": f"{f_row['period']} 연결 실적",
+                "label": f"{f_row['period']} 재무 수치 ({'추정' if f_row.get('isConsensus') else '확정'})",
                 "value": f"매출 {f_row['revenueFormatted']}, 영업손익 {f_row['operatingProfitFormatted']} (이익률 {f_row['operatingMargin']}%)",
             })
 
@@ -486,16 +500,16 @@ def _build_live_snapshot(
     sources: List[Dict[str, Any]] = [
         {
             "sourceId": f"src-live-naver-fin-{ticker}",
-            "title": f"{company_name}({ticker}) K-IFRS 재무제표 및 시세",
+            "title": f"{company_name}({ticker}) 네이버 집계 재무 및 시세",
             "shortLabel": f"{company_name} · 재무/시세 ({today_str})",
             "companyName": company_name,
-            "publisher": "네이버 금융 집계 (KRX 시세 · FnGuide/DART 연결재무)",
+            "publisher": "네이버 금융 집계",
             "date": today_str,
             "type": "financial_statement",
             "url": f"https://finance.naver.com/item/main.naver?code={ticker}",
             "citedFacts": cited_facts,
             "formula": "매출·영업이익 증감률(%) = ((당기 - 전기) ÷ |전기|) × 100, 영업이익률(%) = (영업이익 ÷ 매출액) × 100",
-            "snippet": corp_summary or f"{company_name}({ticker})의 네이버 금융 집계 거래소 시세 및 최근 결산/분기 연결 재무제표입니다.",
+            "snippet": corp_summary or f"{company_name}({ticker})의 네이버 금융 집계 시세 및 재무 자료입니다. 회계 기준은 각 재무 행의 확인 상태를 따릅니다.",
         }
     ]
 
@@ -508,7 +522,7 @@ def _build_live_snapshot(
             if not item:
                 continue
             raw_dt = str(item.get("datetime", ""))
-            date_str = f"{raw_dt[0:4]}.{raw_dt[4:6]}.{raw_dt[6:8]}" if len(raw_dt) >= 8 else today_str
+            date_str = f"{raw_dt[0:4]}.{raw_dt[4:6]}.{raw_dt[6:8]}" if len(raw_dt) >= 8 else "미확인"
             title = (
                 str(item.get("title") or item.get("titleFull") or "")
                 .replace("&quot;", '"')
@@ -531,7 +545,7 @@ def _build_live_snapshot(
             article_url = (
                 f"https://n.news.naver.com/mnews/article/{office_id}/{article_id}"
                 if office_id and article_id
-                else f"https://finance.naver.com/item/news.naver?code={ticker}"
+                else None
             )
             office_name = item.get("officeName", "언론사")
             short_title = title[:18] + "…" if len(title) > 18 else title
@@ -569,12 +583,12 @@ def _build_live_snapshot(
     per_warning = None
     if per_num is not None and per_num >= 80:
         per_warning = (
-            f"현재 PER({per})은 최근 순이익 급감(또는 일시적 비용 반영)에 따른 분모(EPS) 축소 영향으로 높게 산출된 수치이므로, "
-            "단순 배수만으로 과대평가를 단정하지 말고 영업이익 회복 추이와 PBR을 함께 비교해야 합니다."
+            f"PER({per})이 높은 이유는 이 값만으로 확인되지 않습니다. 이익 감소나 일회성 손익의 영향이 있을 수 있으므로 "
+            "산정 이익과 비교 기준을 확인해야 하며 배수만으로 과대평가를 단정하지 않습니다."
         )
-    elif per in ("-", "N/A") or (latest_roe is not None and latest_roe < 0):
+    elif per_num is None:
         per_warning = (
-            "최근 당기순손실(적자) 구간으로 인해 PER 산출이 제한되므로, 매출 성장률과 적자 축소(BEP 전환) 추이를 중심으로 살펴봐야 합니다."
+            "제공 자료에서 PER을 확인하지 못했습니다. 이 결측만으로 적자 여부나 원인을 판단하지 않습니다."
         )
 
     return {
@@ -605,6 +619,15 @@ def _build_live_snapshot(
         "sources": sources,
         "fetchedAt": datetime.now().strftime("%Y.%m.%d %H:%M"),
         "isLive": True,
+        "quoteAvailable": _parse_num(current_price) is not None,
+        "missingSections": [
+            name for name, present in (
+                ("quote", _parse_num(current_price) is not None),
+                ("financials", bool(financials)),
+                ("news", bool(news)),
+                ("priceHistory", bool(price_history)),
+            ) if not present
+        ],
     }
 
 
@@ -631,9 +654,6 @@ async def fetch_live_market_data(company_id: str, company_name: str = "") -> Opt
     price_url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=60&page=1"
 
     basic_data = await _fetch_json_async(basic_url)
-    if not isinstance(basic_data, dict):
-        return None
-
     integration_data = await _fetch_json_async(integration_url)
     annual_data = await _fetch_json_async(annual_url)
     quarter_data = await _fetch_json_async(quarter_url)
@@ -644,7 +664,7 @@ async def fetch_live_market_data(company_id: str, company_name: str = "") -> Opt
     snapshot = _build_live_snapshot(
         company_id=company_id,
         ticker=ticker,
-        basic_data=basic_data,
+        basic_data=basic_data if isinstance(basic_data, dict) else ({"stockName": company_name} if company_name else {}),
         integration_data=integration_data,
         annual_data=annual_data,
         quarter_data=quarter_data,
@@ -652,5 +672,12 @@ async def fetch_live_market_data(company_id: str, company_name: str = "") -> Opt
         chart_data=chart_data,
         price_list_data=price_list_data,
     )
-    _MARKET_CACHE[ticker] = {"data": snapshot, "expires_at": now + CACHE_TTL_SECONDS}
+    has_valuation = any(snapshot.get(key) not in (None, "", "-") for key in ("per", "pbr", "eps", "bps", "marketCap"))
+    if not any((snapshot["quoteAvailable"], has_valuation, snapshot["annualFinancials"],
+                snapshot["quarterlyFinancials"], snapshot["news"], snapshot["priceHistory"])):
+        return None
+    # Partial data remains useful, but a missing current price should be retried
+    # sooner than an otherwise complete five-minute market snapshot.
+    ttl = CACHE_TTL_SECONDS if snapshot["quoteAvailable"] else min(CACHE_TTL_SECONDS, 30.0)
+    _MARKET_CACHE[ticker] = {"data": snapshot, "expires_at": now + ttl}
     return snapshot

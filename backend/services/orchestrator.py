@@ -8,11 +8,14 @@
 from __future__ import annotations
 import re
 import time
+from copy import deepcopy
+from uuid import uuid4
 from typing import Any, Dict, List, Optional
 from backend.adapters.catalog import THEMES, COMPANIES_LIST
 from backend.services.context_resolver import resolve_context
 from backend.services.financial_service import plan_evidence
 from backend.llm.groq_engine import generate_groq_response
+from backend.services.answer_policy import explain_profit_change, summarize_previous_answer, uses_calculated_profit_explanation
 from db.repositories import conversation_repo, analysis_result_repo
 
 
@@ -52,14 +55,6 @@ def verify_and_refine_answer(
     for pat, repl in trading_patterns:
         cleaned = re.sub(pat, repl, cleaned)
 
-    # 2. Remove any leaked apartment/real-estate lines (Q03 / L03)
-    filtered_lines: List[str] = []
-    for line in cleaned.split("\n"):
-        if any(bad in line for bad in ["아파트", "견본주택", "모델하우스", "분양가", "오피스텔"]):
-            continue
-        filtered_lines.append(line)
-    cleaned = "\n".join(filtered_lines).strip()
-
     # 3. For "why did operating profit / earnings change?" questions, enforce exact period transitions and no invented causes (L04 / Q02 / Q03)
     msg_lower = (message or "").lower()
     is_why_profit_query = (
@@ -68,37 +63,14 @@ def verify_and_refine_answer(
         and any(w in msg_lower for w in ["영업이익", "실적", "이익", "매출", "수익"])
     )
     if is_why_profit_query and evidence.get("financialSummary"):
-        return _build_verified_profit_change_answer(evidence)
+        return _build_verified_profit_change_answer(evidence, message)
 
     return cleaned
 
 
-def _build_verified_profit_change_answer(evidence: Dict[str, Any]) -> str:
-    """Builds a strictly period-bound, evidence-grounded explanation for profit change queries (L04 / Q02 / Q03)."""
-    companies = evidence.get("companies") or []
-    target = companies[0] if companies else {"name": "분석 기업"}
-    fs = evidence.get("financialSummary") or {}
-    transitions = fs.get("periodTransitions") or []
-    multi_tr = fs.get("multiYearTransition")
-    news = evidence.get("news") or []
-
-    lines: List[str] = [
-        f"{target['name']}의 영업이익 변화는 공시된 연결 손익계산서상 외형(매출) 성장과 영업레버리지(영업이익률 개선) 흐름으로 확인됩니다."
-    ]
-    for tr in transitions:
-        lines.append(f"• {tr['summaryText']}")
-    if multi_tr:
-        lines.append(f"• 다년도 누적 변화 ({multi_tr['label']}): {multi_tr['summaryText']}")
-
-    if news:
-        n0 = news[0]
-        pub = f" ({n0['publisher']})" if n0.get("publisher") else ""
-        lines.append(f"• 관련 보도 및 공시 동향 ({n0['date']}{pub}): {n0['title']}")
-
-    lines.append(
-        "• 해석 유의사항: 요약 재무제표에서는 매출 확대와 영업이익률 변동을 확인할 수 있으며, 사업부문별 세부 판가·원가율·일회성 비용 내역은 DART 사업보고서 주석을 통해 추가로 확인해야 합니다."
-    )
-    return "\n".join(lines)
+def _build_verified_profit_change_answer(evidence: Dict[str, Any], message: str = "") -> str:
+    """Explain the observed direction, without inventing an operational cause."""
+    return explain_profit_change(evidence, message)
 
 
 def synthesize_dynamic_financial_answer(
@@ -114,15 +86,15 @@ def synthesize_dynamic_financial_answer(
     if intent == "general":
         if any(w in msg_lower for w in ["mock", "모크", "목데이터", "가짜", "실제 데이터", "무슨 데이터", "어디 데이터", "출처"]):
             return (
-                "현재 시스템은 네이버 금융 · KRX 한국거래소 실시간 시세 및 금융감독원 전자공시(DART) 연결 재무제표·실시간 뉴스 API와 직접 연동되어 실제 데이터를 기반으로 동작합니다.\n"
+                "현재는 네이버 증권에서 시세·재무·뉴스 자료를 조회합니다. OpenDART나 KRX를 직접 조회하는 방식은 아닙니다.\n"
                 "• 실시간 시세·밸류에이션: 삼성전자, SK하이닉스, 한미반도체, 두산로보틱스, 레인보우로보틱스, LG에너지솔루션, 삼성SDI, HD현대일렉트릭, 현대차, 네이버 등 국내 상장 종목의 현재가·등락률·시가총액·PER·PBR·ROE를 실시간 조회합니다.\n"
-                "• K-IFRS 연결 실적 및 뉴스: 최근 3~4개년 연간 결산 및 분기별 매출액·영업이익·영업이익률 추이와 언론사 실시간 기사를 즉시 분석합니다.\n"
+                "• 재무 및 뉴스: 조회 가능한 연간·분기 실적과 기사 제목·요약을 활용하며, 기간과 회계 기준은 출처에서 확인할 수 있습니다.\n"
                 "• 지금 바로 '삼성전자 현재 주가와 실적 분석해줘' 또는 'SK하이닉스와 삼성전자 비교해줘'처럼 실제 종목명으로 질문해 보세요."
             )
         if any(w in msg_lower for w in ["고마워", "감사", "오케이", "알겠어"]):
             return "언제든 궁금한 상장 기업이나 산업 테마가 생기면 편하게 질문해 주세요. 실시간 시세와 공시 실적을 바탕으로 함께 살펴보겠습니다."
         return (
-            "안녕하세요! 실시간 거래소 시세와 K-IFRS 재무·공시 데이터를 분석하는 대화형 금융 리서치 어시스턴트입니다.\n"
+            "안녕하세요! 시세·재무·뉴스 자료를 살펴보는 대화형 금융 리서치 어시스턴트입니다.\n"
             "• 핵심 테마 탐색: AI 반도체, 로봇·자동화, 2차전지, 전력 인프라 등 주도 섹터의 밸류체인과 대표 상장사를 한눈에 정리해 드립니다.\n"
             "• 실시간 종목 분석·비교: 삼성전자, SK하이닉스, 한미반도체, 두산로보틱스, LG에너지솔루션, HD현대일렉트릭 등 국내 상장사의 실시간 주가·PER·PBR과 최근 실적 추이를 비교·평가합니다.\n"
             "• 아래 추천 질문을 눌러보시거나 궁금한 종목명·테마를 자유롭게 입력해 보세요."
@@ -190,44 +162,17 @@ def synthesize_dynamic_financial_answer(
             )
         return "앞서 살펴본 기업들 중 어느 종목을 분석할지 기업명을 지정해 주세요."
 
-    # 4. 3-Line Summary Follow-up (L09)
+    # Summarize the answer the user just read, without collecting a new result.
     if intent == "summary":
-        companies = evidence.get("companies") or []
-        comparison = evidence.get("comparison")
-        if comparison and len(companies) >= 2:
-            c1, c2 = companies[0], companies[1]
-            sum1 = evidence.get("financialSummary") or {}
-            sum2 = evidence.get("peerFinancialSummary") or {}
-            return (
-                f"{c1['name']}와 {c2['name']}의 핵심 비교 3줄 요약입니다.\n"
-                f"• 외형 규모 ({sum1.get('latestPeriod', '최근')}): {c1['name']} 매출 {sum1.get('latestRevenueFormatted', '-')} vs {c2['name']} 매출 {sum2.get('latestRevenueFormatted', '-')}\n"
-                f"• 수익성 및 영업이익률: {c1['name']} 영업이익 {sum1.get('latestOperatingProfitFormatted', '-')}({sum1.get('latestOperatingMargin', 0)}%) vs {c2['name']} 영업이익 {sum2.get('latestOperatingProfitFormatted', '-')}({sum2.get('latestOperatingMargin', 0)}%)\n"
-                f"• 핵심 차별점: {c1['name']}는 {c1.get('roleTag', '주력 사업')} 기반의 시장 지배력이, {c2['name']}는 {c2.get('roleTag', '특화 영역')} 중심의 수익 탄력성이 핵심 비교 포인트입니다."
-            )
-        if companies:
-            c0 = companies[0]
-            q0 = live_quotes.get(c0["id"])
-            fs = evidence.get("financialSummary") or {}
-            q_text = (
-                f"현재가 {q0['currentPrice']}원({q0['changeRate']}), 시가총액 {q0['marketCap']}, PER {q0['per']}, PBR {q0['pbr']}"
-                if q0
-                else c0.get("financialHighlight", "-")
-            )
-            return (
-                f"{c0['name']} 핵심 분석 3줄 요약입니다.\n"
-                f"• 사업 및 시세 요약: {c0.get('roleTag', '상장기업')} 핵심 기업으로, {q_text}\n"
-                f"• 최근 실적 추이: {fs.get('trendSummary', c0.get('financialHighlight', '-'))}\n"
-                f"• 핵심 점검 포인트: 전방 산업 수요 추이와 분기별 영업이익률({fs.get('latestOperatingMargin', '-')}% 수준) 유지 여부를 함께 확인하는 것이 중요합니다."
-            )
-
+        return summarize_previous_answer(message, evidence)
     # 5. Broad Market Theme Discovery ("요즘 관심 가질 만한 테마주 알려줘", L06)
     if intent == "broad_theme":
         return (
-            "현재 국내 증시에서는 AI 데이터센터 인프라 확충과 제조 자동화 패러다임에 맞물린 4대 핵심 테마가 주목받고 있습니다.\n"
-            "• AI 반도체 (삼성전자 · SK하이닉스 · 한미반도체 · 삼성물산): AI 가속기용 고대역폭 메모리(HBM3E/HBM4) 수요 확대와 TC 본더 등 후공정 패키징 장비 수주 증가\n"
-            "• 전력 인프라 (HD현대일렉트릭 · LS ELECTRIC · 효성중공업 · 제룡전기): AI 데이터센터 전력 소비 급증과 북미 노후 송배전망·초고압 변압기 교체 주기 도래\n"
-            "• 로봇·자동화 (두산로보틱스 · 레인보우로보틱스 · 에스피지 · 로보티즈): 제조 현장 무인화 수요에 따른 협동로봇·휴머노이드 도입 및 정밀 감속기·액추에이터 국산화\n"
-            "• 2차전지 (LG에너지솔루션 · 삼성SDI · 포스코퓨처엠 · 에코프로비엠): 북미 전력망용 ESS 수주 확대와 차세대 4680 원통형·전고체 배터리 기술 전환"
+            "관심 분야를 찾는 출발점으로 반도체·전력 인프라·로봇·2차전지를 살펴볼 수 있습니다. 다음은 사업 분야별 소개이며, 오늘의 상승률이나 투자 매력 순위는 아닙니다.\n"
+            "• 반도체: 삼성전자·SK하이닉스의 메모리와 한미반도체의 제조 장비처럼 공급망 안의 역할을 비교할 수 있습니다.\n"
+            "• 전력 인프라: HD현대일렉트릭·LS ELECTRIC 등 전력기기 기업의 사업과 실적을 살펴볼 수 있습니다.\n"
+            "• 로봇·자동화: 두산로보틱스·레인보우로보틱스의 로봇과 에스피지·로보티즈의 구동 부품을 구분해 탐색할 수 있습니다.\n"
+            "• 2차전지: LG에너지솔루션·삼성SDI의 배터리 셀과 포스코퓨처엠·에코프로비엠의 소재 사업을 비교할 수 있습니다."
         )
 
     # 6. Theme Exploration ("반도체 관련주 알려줘", "로봇 테마 찾아줘", L02 / UI01)
@@ -257,16 +202,9 @@ def synthesize_dynamic_financial_answer(
         if comp.get("comparable") is False:
             return comp["summary"]
 
-        c1_name = comp["company1Name"]
-        c2_name = comp["company2Name"]
-        sum1 = evidence.get("financialSummary") or {}
-        sum2 = evidence.get("peerFinancialSummary") or {}
-        return (
-            f"{comp['summary']}\n"
-            f"• 외형 및 사업 구조: {c1_name}는 매출 {sum1.get('latestRevenueFormatted', '-')} 규모의 종합 포트폴리오 안정성을, {c2_name}는 매출 {sum2.get('latestRevenueFormatted', '-')} 규모의 주력 고부가 제품 집중도를 보유하고 있습니다.\n"
-            f"• 수익성 및 이익 탄력성: 최근 결산 영업이익률은 {c1_name} {sum1.get('latestOperatingMargin', 0)}% vs {c2_name} {sum2.get('latestOperatingMargin', 0)}%로, 업황 사이클에 따른 마진 레버리지 차이를 아래 비교표에서 확인할 수 있습니다.\n"
-            f"• 관점별 체크포인트: 외형 안정성과 다변화된 사업 기반을 중시한다면 {c1_name}를, 고마진 주력 부문의 이익 탄력성을 중시한다면 {c2_name}를 중심으로 살펴보세요."
-        )
+        # The comparison service already checks matching periods and accounting
+        # bases. Company position in the list is not evidence of business quality.
+        return comp["summary"]
 
     # 8. Single Company Analyze / Evaluate
     companies = evidence.get("companies") or []
@@ -277,7 +215,7 @@ def synthesize_dynamic_financial_answer(
     # CT-02: Honest failure message when live fetch fails and no valid financial data exists
     if evidence.get("fetchFailed") or (not evidence.get("financials") and not live_quotes):
         return (
-            f"{target['name']}({target.get('ticker', '-')})의 실시간 거래소 시세 및 공시 재무 데이터를 현재 조회하지 못했습니다.\n"
+            f"{target['name']}({target.get('ticker', '-')})의 시세와 재무 자료를 현재 조회하지 못했습니다.\n"
             f"• 일시적인 외부 데이터 응답 지연이거나 결산 재무 표가 확인되지 않은 상태입니다.\n"
             f"• 다른 기업의 데이터를 대체 표시하지 않고 조회 실패 상태를 그대로 안내해 드립니다."
         )
@@ -293,7 +231,7 @@ def synthesize_dynamic_financial_answer(
         and any(w in msg_lower for w in ["영업이익", "실적", "이익", "매출", "수익"])
     )
     if is_why_profit_query and fs:
-        return _build_verified_profit_change_answer(evidence)
+        return _build_verified_profit_change_answer(evidence, message)
 
     is_price_focused = any(
         w in msg_lower
@@ -322,18 +260,18 @@ def synthesize_dynamic_financial_answer(
         )
         if quote and quote.get("perWarning"):
             verdict = (
-                "최근 영업이익은 회복 추세이나 당기순이익(EPS) 저점 영향으로 명목 PER이 높게 산출되는 구간이므로, "
-                "단순 PER 수치만으로 고평가 여부를 단정하기보다 PBR·영업이익률 회복 속도와 차기 분기 순이익 정상화 여부를 함께 점검하는 접근이 바람직합니다."
+                "조회된 PER이 높게 표시되더라도 같은 기간의 EPS와 일회성 손익 여부를 확인해야 의미를 해석할 수 있습니다. "
+                "영업이익률과 순이익의 흐름을 함께 살펴보는 것이 좋습니다."
             )
         elif fs and fs.get("latestOperatingProfit100M", 0) > 0:
             verdict = (
-                "견조한 영업 흑자 기조와 이익 창출력을 바탕으로 펀더멘털 뒷받침이 확인되며, "
-                "향후 전방 산업 수주 추이와 분기별 영업이익률 유지 여부를 핵심 체크포인트로 점검하는 접근이 유효합니다."
+                "최근 확인된 기간에는 영업흑자를 기록했습니다. "
+                "이익이 늘어나는지와 매출에서 이익으로 남는 비중을 함께 살펴보는 것이 중요합니다."
             )
         else:
             verdict = (
-                "선행 R&D 및 설비 투자 구간에 위치해 단기 영업손실이 지속되고 있으므로, "
-                "외형 매출 성장률 유지 여부와 손익분기점(BEP) 전환 시점을 중점적으로 확인해야 합니다."
+                "영업손실이 확인되는 경우에는 매출과 이익률의 변화, 손실 축소 여부를 함께 확인해야 합니다. "
+                "손실의 사업상 원인은 해당 기간의 회사 설명이나 공시로 확인할 필요가 있습니다."
             )
         return (
             f"{target['name']}는 {target.get('roleTag', '핵심 사업')} 분야의 주요 상장사로, 실적 흐름과 밸류에이션 요인을 종합한 평가입니다.\n"
@@ -361,24 +299,16 @@ def synthesize_dynamic_financial_answer(
             + "\n".join(news_bullets)
         )
 
-    transitions = fs.get("periodTransitions") or [] if fs else []
-    tr_bullets = [f"• {tr['summaryText']}" for tr in transitions]
-    if not tr_bullets:
-        tr_bullets = [
-            f"• {f['period']}: 매출액 {f.get('revenueFormatted') or f['revenue']} / 영업이익 {f.get('operatingProfitFormatted') or f['operatingProfit']} (영업이익률 {f['operatingMargin']}%)"
-            for f in financials
-        ]
-    news_point = (
-        f"\n• 최근 관련 이슈 ({news[0]['date']}): {news[0]['title']}"
-        if news
-        else ""
-    )
-    return (
-        f"{target['name']}({target.get('ticker', '-')})는 {target.get('summary', '')}\n"
-        f"{fs['trendSummary'] if fs else target.get('financialHighlight', '')}\n"
-        + "\n".join(tr_bullets)
-        + news_point
-    )
+    paragraphs = []
+    if fs and fs.get("periodTransitions"):
+        paragraphs.append(explain_profit_change(evidence, message))
+    elif fs:
+        paragraphs.append(f"{target['name']}: {fs['trendSummary']}")
+    elif quote:
+        paragraphs.append(f"{target['name']}의 조회된 주가는 {quote['currentPrice']}원입니다.")
+    for item in news[:2]:
+        paragraphs.append(f"관련 보도 ({item['date']}): {item['title']}\n{item.get('summary', '')}")
+    return "\n\n".join(paragraphs)
 
 
 def build_suggestions(intent: str, evidence: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -473,16 +403,28 @@ async def process_chat_message(
         },
     )
 
-    evidence = await plan_evidence(
-        intent,
-        target_theme_id,
-        target_company_ids,
-        candidate_company_ids=candidate_company_ids,
-    )
+    evidence = None
+    reuse_previous_answer = False
+    previous_answer = next((m for m in reversed(prior_messages) if m.get("role") == "assistant"), {})
+    if intent == "summary" and previous_answer.get("resultId"):
+        previous_result = await analysis_result_repo.get_result(previous_answer["resultId"])
+        previous_ids = [c["id"] for c in (previous_result or {}).get("companies", [])]
+        if previous_result and set(previous_ids) == set(target_company_ids):
+            evidence = deepcopy(previous_result)
+            reuse_previous_answer = True
+    if evidence is None:
+        evidence = await plan_evidence(
+            intent, target_theme_id, target_company_ids,
+            candidate_company_ids=candidate_company_ids,
+        )
+    if intent == "summary":
+        evidence["previousAnswer"] = previous_answer.get("content", "") if reuse_previous_answer else ""
 
     # For clarify or failed fetch, use deterministic response directly; otherwise call Groq and verify
     groq_out = None
-    if not evidence.get("fetchFailed") and intent not in ("clarify", "concept", "broad_theme", "summary"):
+    calculated_profit = uses_calculated_profit_explanation(message, intent, evidence)
+    incompatible_comparison = (evidence.get("comparison") or {}).get("comparable") is False
+    if not evidence.get("fetchFailed") and not calculated_profit and not incompatible_comparison and intent not in ("clarify", "concept", "broad_theme", "summary"):
         groq_out = await generate_groq_response(
             user_message=message,
             intent=intent,
@@ -508,6 +450,16 @@ async def process_chat_message(
             "mode": "rule_based",
             "model": "deterministic-financial-engine",
         }
+        if calculated_profit:
+            gen_meta["reason"] = "calculated_financial_change"
+        elif incompatible_comparison:
+            gen_meta["reason"] = "incompatible_comparison"
+        if groq_out:
+            gen_meta["reason"] = groq_out.get("mode", "empty_response")
+            gen_meta["validationErrors"] = groq_out.get("validationErrors", [])
+            gen_meta["providerStatus"] = groq_out.get("status")
+            gen_meta["providerErrors"] = groq_out.get("providerErrors", [])
+            gen_meta["retryAfter"] = groq_out.get("retryAfter")
 
     answer_text = verify_and_refine_answer(raw_answer, message, intent, evidence)
 
@@ -516,7 +468,7 @@ async def process_chat_message(
         and bool(evidence.get("companies"))
         and not evidence.get("fetchFailed")
     )
-    result_id = f"res-{int(time.time() * 1000)}-{conv_id[-4:]}" if canvas_available else ""
+    result_id = f"res-{uuid4().hex}" if canvas_available else ""
 
     stored_result = None
     if canvas_available:
@@ -537,6 +489,7 @@ async def process_chat_message(
             "peerFinancialSummary": evidence.get("peerFinancialSummary"),
             "peerPriceHistory": evidence.get("peerPriceHistory") or [],
             "peerNews": evidence.get("peerNews") or [],
+            "primaryNews": evidence.get("primaryNews") or [],
             "news": evidence.get("news") or [],
             "comparison": evidence.get("comparison"),
             "sources": evidence.get("sources") or [],

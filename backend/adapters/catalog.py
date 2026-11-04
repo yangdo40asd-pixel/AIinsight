@@ -1164,16 +1164,16 @@ def _make_period_rows(rows_100m: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for r in rows_100m:
         rev_100m = float(r["rev100M"])
         op_100m = float(r["op100M"])
-        net_100m = float(r.get("net100M", round(op_100m * 0.78, 1)))
+        net_100m = float(r["net100M"]) if r.get("net100M") is not None else None
         opm = float(r.get("operatingMargin", round((op_100m / rev_100m) * 100, 1) if rev_100m else 0.0))
         if use_trillion:
             rev_val = round((rev_100m / 10000.0) * 100) / 100
             op_val = round((op_100m / 10000.0) * 100) / 100
-            net_val = round((net_100m / 10000.0) * 100) / 100
+            net_val = round((net_100m / 10000.0) * 100) / 100 if net_100m is not None else None
         else:
             rev_val = round(rev_100m, 1)
             op_val = round(op_100m, 1)
-            net_val = round(net_100m, 1)
+            net_val = round(net_100m, 1) if net_100m is not None else None
 
         out.append({
             "period": str(r["period"]),
@@ -1186,9 +1186,13 @@ def _make_period_rows(rows_100m: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "netIncome100M": net_100m,
             "revenueFormatted": _fmt_100m(rev_100m),
             "operatingProfitFormatted": _fmt_100m(op_100m),
-            "netIncomeFormatted": _fmt_100m(net_100m),
+            "netIncomeFormatted": _fmt_100m(net_100m) if net_100m is not None else "자료 없음",
             "unit": unit_label,
             "basis": str(r.get("basis", "CFS")),
+            "periodType": "quarter" if "Q" in str(r["period"]).upper() else "annual",
+            "currency": "KRW",
+            "kind": "actual",
+            "isFixture": True,
         })
     return out
 
@@ -1264,7 +1268,7 @@ def get_normalized_financials(company_id: str) -> List[Dict[str, Any]]:
         p = str(item.get("period", "2025")).replace("년", "").strip()
         row = by_period.setdefault(
             p,
-            {"period": p, "rev100M": 0.0, "op100M": 0.0, "net100M": 0.0, "operatingMargin": 0.0},
+            {"period": p, "rev100M": 0.0, "op100M": 0.0, "net100M": None, "operatingMargin": 0.0},
         )
         metric = item.get("metric")
         try:
@@ -1278,7 +1282,8 @@ def get_normalized_financials(company_id: str) -> List[Dict[str, Any]]:
             row["rev100M"] = val_100m
         elif metric == "operatingIncome":
             row["op100M"] = val_100m
-            row["net100M"] = round(val_100m * 0.8, 1)
+        elif metric == "netIncome":
+            row["net100M"] = val_100m
         elif metric == "operatingMargin":
             row["operatingMargin"] = val_num
 
@@ -1302,7 +1307,9 @@ def get_normalized_news(company_id: str) -> List[Dict[str, Any]]:
 
 
 def get_normalized_source(source_id: str) -> Dict[str, Any]:
-    s = DETAILED_SOURCES.get(source_id) or next(iter(DETAILED_SOURCES.values()))
+    s = DETAILED_SOURCES.get(source_id)
+    if s is None:
+        return {"sourceId": source_id, "title": "확인되지 않은 출처", "publisher": "미확인", "date": "-", "type": "unknown", "url": None, "citedFacts": [], "formula": None, "snippet": "", "available": False}
     return {
         "sourceId": s.get("sourceId") or s.get("id", source_id),
         "title": s.get("title") or s.get("documentTitle", "기업 공시 및 사업보고서"),

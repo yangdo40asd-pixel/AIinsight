@@ -7,6 +7,7 @@ import csv
 import io
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
+from backend.services.result_data import annual_financial_rows
 
 try:
     import openpyxl
@@ -59,7 +60,7 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
     rows.append([])
 
     # 3. 연간 실적 추이 (피벗 테이블)
-    annual = result.get("annualFinancials") or result.get("financials") or []
+    annual = annual_financial_rows(result)
     rows.append([f"[3. {comp_name} 연간 실적 추이]"])
     if annual:
         periods = [str(f.get("period", "")) for f in annual]

@@ -9,6 +9,7 @@ Implements the 5-Stage User Flow with Real-Data-First UX:
 """
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
+import logging
 from nicegui import ui
 from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
 from backend.services.orchestrator import process_chat_message
@@ -29,15 +30,21 @@ class ChatViewController:
         self.messages: List[Dict[str, Any]] = []
         self.results_by_id: Dict[str, Dict[str, Any]] = {}
         self.is_loading: bool = False
+        self._conversation_generation = 0
 
         self.context_bar: Optional[ui.row] = None
         self.stream_box: Optional[ui.column] = None
         self.input_field: Optional[ui.input] = None
 
     def reset_chat(self) -> None:
+        self._conversation_generation += 1
         self.conversation_id = None
         self.context = {"companyIds": [], "intent": "explore"}
         self.messages.clear()
+        self.results_by_id.clear()
+        self.is_loading = False
+        if self.input_field:
+            self.input_field.value = ""
         self.render_context_bar()
         self.render_stream()
 
@@ -61,6 +68,7 @@ class ChatViewController:
             self.input_field.value = ""
 
         self.is_loading = True
+        generation = self._conversation_generation
         self.messages.append({
             "role": "user",
             "content": prompt,
@@ -73,6 +81,8 @@ class ChatViewController:
                 conversation_id=self.conversation_id,
                 client_context=self.context,
             )
+            if generation != self._conversation_generation:
+                return
             self.conversation_id = resp["conversationId"]
             self.context = resp["context"]
             ai_msg = resp["message"]
@@ -88,9 +98,14 @@ class ChatViewController:
             canvas_already_open = bool(self.is_canvas_visible and self.is_canvas_visible())
             if result_obj and (ai_msg.get("openCanvasByDefault") or canvas_already_open):
                 self.on_open_canvas(result_obj, ai_msg.get("preferredCanvasTab"))
+        except Exception:
+            logging.getLogger(__name__).exception("Chat request failed")
+            if generation == self._conversation_generation:
+                self.messages.append({"role": "assistant", "content": "자료를 처리하는 중 문제가 발생했습니다. 입력한 질문은 대화에 남아 있으니 잠시 후 다시 시도해 주세요.", "intent": "error"})
         finally:
-            self.is_loading = False
-            self.render_stream()
+            if generation == self._conversation_generation:
+                self.is_loading = False
+                self.render_stream()
 
     def render_context_bar(self) -> None:
         if not self.context_bar:
@@ -113,7 +128,7 @@ class ChatViewController:
             ui.label(f"현재 분석 문맥: {theme_name}").classes("text-xs font-bold text-slate-700")
             if comp_names:
                 ui.label(f"· 관심 상장사: {', '.join(comp_names)}").classes("text-xs text-slate-500")
-            ui.label("KRX · DART 실시간 연동").classes(
+            ui.label("조회 자료의 출처 확인").classes(
                 "ml-auto text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200"
             )
 
@@ -140,14 +155,14 @@ class ChatViewController:
             if self.is_loading:
                 with ui.row().classes("items-center gap-2.5 p-4 rounded-2xl bg-white border border-slate-200 my-2"):
                     ui.spinner(size="sm", color="teal")
-                    ui.label("네이버 증권 · KRX 실시간 시세 및 DART 재무제표를 조회하고 있습니다...").classes(
+                    ui.label("질문에 필요한 시세·재무·뉴스 자료를 확인하고 있습니다...").classes(
                         "text-xs font-medium text-slate-600"
                     )
 
     def _render_landing_hero(self) -> None:
         with ui.column().classes("w-full max-w-3xl mx-auto py-8 px-4 items-center text-center gap-5"):
             with ui.row().classes("items-center gap-2 flex-wrap justify-center"):
-                ui.label("KRX · DART 실시간 데이터 연동").classes(
+                ui.label("기업·테마·금융지표 탐색").classes(
                     "text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
                 )
                 ui.label("근거 기반 대화형 금융 리서치").classes(
@@ -200,14 +215,14 @@ class ChatViewController:
         fin_summary = msg.get("financialSummary")
 
         intent_badge_map = {
-            "general": ("실시간 금융 어시스턴트", "bg-teal-50 text-[#008e96] border-teal-200"),
+            "general": ("금융 어시스턴트", "bg-teal-50 text-[#008e96] border-teal-200"),
             "concept": ("금융 지표 · 용어 해설", "bg-sky-50 text-sky-700 border-sky-200"),
-            "broad_theme": ("시장 주도 4대 테마 브리핑", "bg-emerald-50 text-emerald-700 border-emerald-200"),
+            "broad_theme": ("사업 분야별 테마 소개", "bg-emerald-50 text-emerald-700 border-emerald-200"),
             "explore": ("테마 대표 상장주 탐색", "bg-emerald-50 text-emerald-700 border-emerald-200"),
-            "analyze": ("실시간 주가 · 실적 심층분석", "bg-teal-50 text-[#008e96] border-teal-200"),
-            "compare": ("경쟁사 실시간 핵심비교", "bg-indigo-50 text-indigo-700 border-indigo-200"),
+            "analyze": ("기업 실적 · 주요 소식", "bg-teal-50 text-[#008e96] border-teal-200"),
+            "compare": ("기업 실적 비교", "bg-indigo-50 text-indigo-700 border-indigo-200"),
             "evaluate": ("종합 투자 매력도 평가", "bg-amber-50 text-amber-800 border-amber-200"),
-            "summary": ("핵심 3줄 요약", "bg-purple-50 text-purple-700 border-purple-200"),
+            "summary": ("핵심 요약", "bg-purple-50 text-purple-700 border-purple-200"),
             "clarify": ("분석 대상 기업 확인", "bg-slate-100 text-slate-700 border-slate-300"),
         }
         b_label, b_cls = intent_badge_map.get(intent, ("AI 금융 분석", "bg-slate-100 text-slate-700"))
@@ -220,7 +235,7 @@ class ChatViewController:
                 with ui.row().classes("items-center gap-2"):
                     ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
                     if live_quotes:
-                        ui.label("KRX 실시간 시세·공시").classes(
+                        ui.label("네이버 증권 조회 자료").classes(
                             "text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200"
                         )
                 if canvas_available and result_obj:
@@ -240,7 +255,8 @@ class ChatViewController:
                     )
 
             # Single-Company Analyze / Evaluate: Compact Inline KPI Strip
-            if intent in ("analyze", "evaluate") and len(companies) == 1:
+            if (intent in ("analyze", "evaluate") and len(companies) == 1
+                    and (msg.get("generationMeta") or {}).get("reason") != "calculated_financial_change"):
                 c0 = companies[0]
                 q0 = live_quotes.get(c0["id"])
                 if q0 or (fin_summary and fin_summary.get("latestPeriod") != "-"):
@@ -251,7 +267,7 @@ class ChatViewController:
                                 ui.label(f"{q0['currentPrice']}원 ({q0['changeRate']})").classes("text-xs font-bold text-slate-900")
                                 ui.label(f"시총 {q0['marketCap']} · 외인 {q0['foreignRate']}").classes("text-[11px] text-slate-500")
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
-                                ui.label("실시간 밸류에이션").classes("text-[11px] text-slate-500")
+                                ui.label("조회된 투자 지표").classes("text-[11px] text-slate-500")
                                 ui.label(f"PER {q0['per']} · PBR {q0['pbr']}").classes("text-xs font-bold text-slate-900")
                                 ui.label(f"ROE {q0['roe']} · 부채비율 {q0['debtRatio']}").classes("text-[11px] text-slate-500")
                         if fin_summary and fin_summary.get("latestPeriod") != "-":

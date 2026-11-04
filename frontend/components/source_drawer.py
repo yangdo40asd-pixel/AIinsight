@@ -26,7 +26,7 @@ class SourceDrawerController:
         with self.container:
             src_type = source.get("type", "report")
             badge_label = (
-                "K-IFRS 재무제표 / 거래소 시세"
+                "재무·시세 자료"
                 if src_type == "financial_statement"
                 else ("언론사 보도 / 공시 요약" if src_type == "news" else "산업 리서치 리포트")
             )

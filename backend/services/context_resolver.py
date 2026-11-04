@@ -282,6 +282,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         }
 
     if is_broad_theme_query:
+        next_context.update({"themeId": None, "companyIds": [], "intent": "broad_theme"})
         return {
             "nextContext": next_context,
             "intent": "broad_theme",
@@ -295,6 +296,11 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     is_compare_keyword = any(
         w in msg_lower for w in ["비교", "어느", "누가", "vs", "차이", "경쟁", "대비", "양사", "두 기업", "둘 중"]
     )
+    # Comparing a company with its prior period is not a request for another company.
+    period_comparison = re.search(r"전년|전분기|작년|지난해|20\d{2}", msg_lower)
+    peer_comparison = any(w in msg_lower for w in ["경쟁사", "동종", "다른 기업", "두 기업", "둘 중"])
+    if period_comparison and len(matched_companies) <= 1 and not peer_comparison:
+        is_compare_keyword = False
     is_evaluate_keyword = any(
         w in msg_lower
         for w in ["평가", "어때", "괜찮", "전망", "투자", "매력", "결론", "의견", "생각", "판단", "살까", "사도", "좋을까", "어떨까"]
@@ -315,10 +321,10 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         c1, c2 = matched_companies[0], matched_companies[1]
         next_context["themeId"] = c1.get("themeId")
         next_context["companyIds"] = [c1["id"], c2["id"]]
-        next_context["intent"] = "compare"
+        next_context["intent"] = "summary" if is_summary_keyword else "compare"
         return {
             "nextContext": next_context,
-            "intent": "compare",
+            "intent": next_context["intent"],
             "targetThemeId": c1.get("themeId"),
             "targetCompanyIds": [c1["id"], c2["id"]],
             "topicSwitched": True,

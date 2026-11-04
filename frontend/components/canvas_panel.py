@@ -11,6 +11,7 @@ Provides:
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 from nicegui import ui
+from backend.services.result_data import annual_financial_rows
 
 METRIC_TOOLTIPS: Dict[str, str] = {
     "PER": "PER(주가수익비율) = 현재 주가 ÷ 주당순이익(EPS). 기업이 벌어들인 순이익 대비 주가가 몇 배에 거래되는지 나타내며, 일시적 순이익 급감 시에는 왜곡될 수 있으므로 동종 업종 평균 및 영업이익 추이와 함께 비교해야 합니다.",
@@ -73,21 +74,23 @@ class CanvasPanelController:
         live_quotes = res.get("liveQuotes") or {}
         quote = live_quotes.get(target_comp.get("id", ""))
 
-        if idx == 1 and res.get("peerFinancials"):
-            fin_annual = quote.get("annualFinancials") if (quote and quote.get("annualFinancials")) else res.get("peerFinancials", [])
+        if idx == 1:
+            peer_snapshot = quote if quote and 'annualFinancials' in quote else {'financials': res.get('peerFinancials', [])}
+            fin_annual = annual_financial_rows(peer_snapshot)
             fin_quarter = quote.get("quarterlyFinancials") if (quote and quote.get("quarterlyFinancials")) else []
             price_hist = res.get("peerPriceHistory") or (quote.get("priceHistory") if quote else []) or []
             comp_news = res.get("peerNews") or (quote.get("news") if quote else []) or []
-        elif idx >= 1 and quote:
-            fin_annual = quote.get("annualFinancials") or quote.get("financials") or []
-            fin_quarter = quote.get("quarterlyFinancials") or []
-            price_hist = quote.get("priceHistory") or []
-            comp_news = quote.get("news") or []
+        elif idx >= 1:
+            selected = quote or {}
+            fin_annual = annual_financial_rows(selected)
+            fin_quarter = selected.get("quarterlyFinancials") or []
+            price_hist = selected.get("priceHistory") or []
+            comp_news = selected.get("news") or []
         else:
-            fin_annual = res.get("annualFinancials") or res.get("financials") or []
+            fin_annual = annual_financial_rows(res)
             fin_quarter = res.get("quarterlyFinancials") or []
             price_hist = res.get("priceHistory") or []
-            comp_news = res.get("news") or []
+            comp_news = (res.get("primaryNews") or (quote or {}).get("news") or []) if len(companies) > 1 else (res.get("news") or [])
 
         return {
             "company": target_comp,
@@ -216,7 +219,7 @@ class CanvasPanelController:
 
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
             with ui.row().classes("w-full items-center justify-between mb-3 flex-wrap gap-2"):
-                ui.label("일별 주가 추이 (KRX 종가 기준)").classes("text-xs font-bold text-slate-800")
+                ui.label("일별 주가 추이 (네이버 증권 조회)").classes("text-xs font-bold text-slate-800")
                 with ui.row().classes("gap-1"):
                     for p_code, p_label in [("1M", "1개월"), ("3M", "3개월"), ("1Y", "1년"), ("ALL", "전체")]:
                         active = self.price_period == p_code
@@ -310,7 +313,7 @@ class CanvasPanelController:
         annual_list = active_data.get("annualFinancials") or []
         quarter_list = active_data.get("quarterlyFinancials") or []
 
-        raw_list = quarter_list if (self.fin_mode == "quarter" and quarter_list) else annual_list
+        raw_list = quarter_list if self.fin_mode == "quarter" else annual_list
         display_list = raw_list[-self.fin_count:] if raw_list else []
         unit_label = display_list[0].get("unit", "조 원") if display_list else "조 원"
 
@@ -415,7 +418,9 @@ class CanvasPanelController:
 
         if display_list:
             with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
-                ui.label(f"K-IFRS 연결 손익계산서 요약 (단위: {unit_label}, %)").classes("text-xs font-bold text-slate-800 mb-2")
+                bases = {f.get('basis', 'UNKNOWN') for f in display_list}
+                basis_label = '연결' if bases == {'CFS'} else '별도' if bases == {'OFS'} else '회계 기준 미확인'
+                ui.label(f"손익계산서 요약 · {basis_label} (단위: {unit_label}, %)").classes("text-xs font-bold text-slate-800 mb-2")
                 columns = [
                     {"name": "period", "label": "기간", "field": "period", "align": "left"},
                     {"name": "revenue", "label": "매출액", "field": "revenue", "align": "right"},
@@ -442,7 +447,7 @@ class CanvasPanelController:
         active_data: Dict[str, Any],
         res: Dict[str, Any],
     ) -> None:
-        news_list: List[Dict[str, Any]] = active_data.get("news") or res.get("news") or []
+        news_list: List[Dict[str, Any]] = active_data.get("news") or []
         sources_list: List[Dict[str, Any]] = res.get("sources") or []
         src_map = {s["sourceId"]: s for s in sources_list if s.get("sourceId")}
 

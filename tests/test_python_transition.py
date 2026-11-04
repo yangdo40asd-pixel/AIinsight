@@ -136,16 +136,16 @@ class PythonTransitionTestSuite(unittest.TestCase):
         # News relevance filter blocks apartment ads (L03)
         self.assertFalse(
             is_relevant_company_news(
-                "삼성전자",
-                "고덕 삼성캠퍼스 5km 아파트 공급... 평택 고덕 견본주택 개관",
-                "분양가 상한제 적용 단지 청약 일정 안내",
+                company_name="삼성전자",
+                title="고덕 삼성캠퍼스 5km 아파트 공급... 평택 고덕 견본주택 개관",
+                body="분양가 상한제 적용 단지 청약 일정 안내",
             )
         )
         self.assertTrue(
             is_relevant_company_news(
-                "삼성전자",
-                "삼성전자, 차세대 HBM4 메모리 양산 로드맵 발표",
-                "AI 가속기향 고대역폭 메모리 수주 확대",
+                company_name="삼성전자",
+                title="삼성전자, 차세대 HBM4 메모리 양산 로드맵 발표",
+                body="AI 가속기향 고대역폭 메모리 수주 확대",
             )
         )
 

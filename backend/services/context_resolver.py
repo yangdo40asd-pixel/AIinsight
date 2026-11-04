@@ -1,9 +1,10 @@
 """
 Multi-turn Conversation Context Resolver & Intent Classifier.
 - Prioritizes REAL KRX listed companies (never defaults to virtual fixture companies unless explicitly named).
-- Handles casual greetings, meta questions ("지금 MOCK데이터만 사용중인거야?"), financial concepts (PER/PBR/ROE),
-  and broad market theme questions naturally without dumping irrelevant company cards.
-- Dynamically resolves any Korean listed stock via `market_client.search_krx_stock_sync`.
+- Handles casual greetings, meta questions ("지금 MOCK데이터만 사용중인거야?"), financial concepts (PER/PBR/ROE/EPS/BPS),
+  broad market theme questions ("요즘 관심 가질 만한 테마주 알려줘"), 3-line summary requests ("세 줄로 다시 요약해줘"),
+  and ambiguous pronoun clarification ("그 회사는 어때?" after comparing two companies).
+- Dynamically resolves any Korean listed stock via `market_client.search_krx_stock_sync` without forcing a false themeId.
 """
 from __future__ import annotations
 import re
@@ -73,6 +74,7 @@ DEFAULT_REAL_PEER_MAP: Dict[str, str] = {
 
 
 def _ensure_dynamic_company(cid: str, name: str, ticker: str, market: str = "KOSPI") -> Dict[str, Any]:
+    """Registers an external KRX company without forcing a false semiconductor themeId (CT-08)."""
     if cid in COMPANIES:
         return COMPANIES[cid]
     comp = {
@@ -82,8 +84,8 @@ def _ensure_dynamic_company(cid: str, name: str, ticker: str, market: str = "KOS
         "market": market,
         "roleTag": f"{market} 상장기업",
         "description": f"{name}({ticker}) 실시간 거래소 시세 및 K-IFRS 재무 분석 대상 기업",
-        "themeIds": ["semiconductor"],
-        "themeId": "semiconductor",
+        "themeIds": [],
+        "themeId": None,
         "businessSummary": f"{name}({ticker})의 실시간 주가, 밸류에이션(PER/PBR/ROE) 및 최근 결산/분기 실적을 네이버 금융·DART에서 실시간 조회합니다.",
         "keyHighlights": [f"{name}({ticker}) 실시간 시세 및 재무 연동"],
         "SelectReason": f"{market} 상장 종목 ({ticker})",
@@ -120,8 +122,8 @@ def _try_resolve_external_krx_stock(msg: str, msg_lower: str) -> List[Dict[str, 
         candidate = m.group(1).strip()
         stop_words = {
             "지금", "현재", "최근", "올해", "내년", "우리", "여기", "어떤", "무슨",
-            "테마", "종목", "기업", "관련주", "반도체", "로봇", "배터리", "전력",
-            "실제", "모크", "가상", "데이터", "차트", "캔버스",
+            "테마", "테마주", "종목", "기업", "회사", "관련주", "반도체", "로봇", "배터리", "전력",
+            "실제", "모크", "가상", "데이터", "차트", "캔버스", "그", "이", "저", "거기",
         }
         if candidate not in stop_words:
             searched = search_krx_stock_sync(candidate)
@@ -197,8 +199,25 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             matched_theme = t
             break
 
-    # If no catalog company matched and no theme matched, check if user named another KRX stock (e.g. 현대차, 네이버, 카카오)
-    if not matched_companies and not matched_theme:
+    # Check if user asked a broad theme discovery question BEFORE external stock regex
+    is_broad_theme_query = (
+        (
+            any(
+                w in msg_lower
+                for w in [
+                    "어떤 테마", "유망한 테마", "테마 추천", "살펴볼 만한 테마", "주목받는 테마",
+                    "주목받고 있", "전체 테마", "관심 가질 만한 테마", "관심 가질만한 테마",
+                    "주목할 테마", "테마주 알려줘", "테마 알려줘", "테마주 추천", "무슨 테마", "요즘 테마",
+                ]
+            )
+            or ("테마" in msg_lower and any(w in msg_lower for w in ["알려줘", "추천", "어때", "뭐가", "무엇", "요즘", "관심"]))
+        )
+        and not matched_company_in_list(matched_companies)
+        and not matched_theme
+    )
+
+    # If no catalog company matched, no theme matched, and not a broad theme query, check external KRX stock
+    if not matched_companies and not matched_theme and not is_broad_theme_query:
         matched_companies = _try_resolve_external_krx_stock(msg, msg_lower)
 
     matched_company = matched_companies[0] if matched_companies else None
@@ -215,17 +234,27 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     ) and not matched_company and not matched_theme
 
     is_concept_query = (
-        any(w in msg_lower for w in ["per이 뭐", "pbr이 뭐", "roe가 뭐", "eps가 뭐", "bps가 뭐", "부채비율이 뭐", "영업이익률이 뭐"])
-        or (msg_lower.endswith("뭐야?") and any(k in msg_lower for k in ["per", "pbr", "roe", "eps", "bps"]))
-    ) and not matched_company
-
-    is_broad_theme_query = (
         any(
             w in msg_lower
-            for w in ["어떤 테마", "유망한 테마", "테마 추천", "살펴볼 만한 테마", "주목받는 테마", "주목받고 있", "전체 테마"]
+            for w in [
+                "per이 뭐", "per가 뭐", "pbr이 뭐", "pbr가 뭐", "roe가 뭐", "roe이 뭐",
+                "eps가 뭐", "eps이 뭐", "bps가 뭐", "bps이 뭐",
+                "부채비율이 뭐", "영업이익률이 뭐",
+            ]
         )
-        and not matched_company
-        and not matched_theme
+        or (
+            any(w in msg_lower for w in ["뭐야", "무엇", "뜻", "개념", "설명해"])
+            and any(k in msg_lower for k in ["per", "pbr", "roe", "eps", "bps", "부채비율", "영업이익률"])
+            and not has_fin_keyword
+        )
+    ) and not matched_company
+
+    is_summary_keyword = any(
+        w in msg_lower
+        for w in [
+            "세 줄", "세줄", "3줄", "한 줄", "한줄", "한 문장",
+            "다시 요약", "짧게 요약", "핵심만 요약", "간단히 요약", "요약해줘", "요약해 줘", "쉽게 요약",
+        ]
     )
 
     next_context = dict(current_context)
@@ -268,7 +297,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     )
     is_evaluate_keyword = any(
         w in msg_lower
-        for w in ["평가", "어때", "괜찮", "전망", "투자", "매력", "결론", "의견", "생각", "판단", "살까", "사도", "좋을까", "어떨까", "요약", "정리"]
+        for w in ["평가", "어때", "괜찮", "전망", "투자", "매력", "결론", "의견", "생각", "판단", "살까", "사도", "좋을까", "어떨까"]
     )
     is_analyze_keyword = any(
         w in msg_lower
@@ -278,34 +307,31 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             "배당", "모멘텀", "리스크",
         ]
     )
-    is_theme_keyword = any(
-        w in msg_lower
-        for w in ["테마", "관련주", "종목", "목록", "추천", "어떤 기업", "대표주", "대장주", "섹터", "산업", "찾아줘", "알려줘"]
-    )
 
     topic_switched = False
 
     # Case A: 2+ companies explicitly mentioned -> Compare
     if len(matched_companies) >= 2:
         c1, c2 = matched_companies[0], matched_companies[1]
-        next_context["themeId"] = c1["themeId"]
+        next_context["themeId"] = c1.get("themeId")
         next_context["companyIds"] = [c1["id"], c2["id"]]
         next_context["intent"] = "compare"
         return {
             "nextContext": next_context,
             "intent": "compare",
-            "targetThemeId": c1["themeId"],
+            "targetThemeId": c1.get("themeId"),
             "targetCompanyIds": [c1["id"], c2["id"]],
             "topicSwitched": True,
             "preferredCanvasTab": preferred_canvas_tab,
             "isCanvasExplicit": is_canvas_explicit,
         }
 
-    # Case B: 1 company explicitly mentioned -> Compare (with peer) or Analyze / Evaluate
+    # Case B: 1 company explicitly mentioned -> Compare (with peer) or Summary or Analyze / Evaluate
     if matched_company:
-        if current_context.get("themeId") and current_context.get("themeId") != matched_company["themeId"]:
+        comp_theme_id = matched_company.get("themeId")
+        if current_context.get("themeId") and comp_theme_id and current_context.get("themeId") != comp_theme_id:
             topic_switched = True
-        next_context["themeId"] = matched_company["themeId"]
+        next_context["themeId"] = comp_theme_id
 
         if is_compare_keyword:
             prev_ids = [
@@ -319,7 +345,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             else:
                 peers = [
                     c for c in COMPANIES_LIST
-                    if c["themeId"] == matched_company["themeId"]
+                    if c.get("themeId") and c.get("themeId") == comp_theme_id
                     and c["id"] != matched_company["id"]
                     and not c.get("isVirtual")
                 ]
@@ -330,7 +356,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             return {
                 "nextContext": next_context,
                 "intent": "compare",
-                "targetThemeId": matched_company["themeId"],
+                "targetThemeId": comp_theme_id,
                 "targetCompanyIds": [matched_company["id"], peer_id],
                 "topicSwitched": topic_switched,
                 "preferredCanvasTab": preferred_canvas_tab,
@@ -338,16 +364,19 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             }
 
         next_context["companyIds"] = [matched_company["id"]]
-        intent = (
-            "evaluate"
-            if (is_evaluate_keyword and not is_analyze_keyword)
-            else ("analyze" if is_analyze_keyword else ("evaluate" if is_evaluate_keyword else "analyze"))
-        )
+        if is_summary_keyword:
+            intent = "summary"
+        else:
+            intent = (
+                "evaluate"
+                if (is_evaluate_keyword and not is_analyze_keyword)
+                else ("analyze" if is_analyze_keyword else ("evaluate" if is_evaluate_keyword else "analyze"))
+            )
         next_context["intent"] = intent
         return {
             "nextContext": next_context,
             "intent": intent,
-            "targetThemeId": matched_company["themeId"],
+            "targetThemeId": comp_theme_id,
             "targetCompanyIds": [matched_company["id"]],
             "topicSwitched": topic_switched,
             "preferredCanvasTab": preferred_canvas_tab,
@@ -361,7 +390,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         next_context["themeId"] = matched_theme["id"]
         real_theme_companies = [
             c for c in COMPANIES_LIST
-            if c["themeId"] == matched_theme["id"] and not c.get("isVirtual")
+            if c.get("themeId") == matched_theme["id"] and not c.get("isVirtual")
         ]
 
         if is_compare_keyword and len(real_theme_companies) >= 2:
@@ -404,6 +433,40 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     existing_theme_id = current_context.get("themeId")
 
     if existing_ids:
+        # Summary follow-up ("세 줄로 다시 요약해줘", "한 줄로 요약해줘") preserves active companies (L09)
+        if is_summary_keyword:
+            target_ids = list(existing_ids[:2]) if current_context.get("intent") == "compare" else [existing_ids[0]]
+            return {
+                "nextContext": next_context,
+                "intent": "summary",
+                "targetThemeId": existing_theme_id,
+                "targetCompanyIds": target_ids,
+                "topicSwitched": False,
+                "preferredCanvasTab": preferred_canvas_tab,
+                "isCanvasExplicit": is_canvas_explicit,
+            }
+
+        # Ambiguous singular reference after a multi-company comparison (CT-07)
+        has_ambiguous_singular_pronoun = any(
+            w in msg_lower
+            for w in ["그 회사", "이 회사", "그 기업", "이 기업", "그 종목", "이 종목", "거기는", "거기 "]
+        )
+        if len(existing_ids) >= 2 and not is_compare_keyword and (
+            current_context.get("intent") == "compare" or has_ambiguous_singular_pronoun
+        ):
+            candidate_ids = list(existing_ids[:2])
+            return {
+                "nextContext": next_context,
+                "intent": "clarify",
+                "targetThemeId": existing_theme_id,
+                "targetCompanyIds": [],
+                "candidateCompanyIds": candidate_ids,
+                "clarificationNeeded": True,
+                "topicSwitched": False,
+                "preferredCanvasTab": preferred_canvas_tab,
+                "isCanvasExplicit": False,
+            }
+
         target_id = existing_ids[0]
         if is_compare_keyword:
             target_ids = list(existing_ids[:2])
@@ -411,10 +474,10 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
                 peer_id = DEFAULT_REAL_PEER_MAP.get(target_id)
                 if not peer_id:
                     current_comp = COMPANIES.get(target_id)
-                    t_id = existing_theme_id or (current_comp["themeId"] if current_comp else "semiconductor")
+                    t_id = existing_theme_id or (current_comp.get("themeId") if current_comp else None)
                     peers = [
                         c for c in COMPANIES_LIST
-                        if c["themeId"] == t_id and c["id"] != target_id and not c.get("isVirtual")
+                        if t_id and c.get("themeId") == t_id and c["id"] != target_id and not c.get("isVirtual")
                     ]
                     peer_id = peers[0]["id"] if peers else "sk-hynix"
                 target_ids.append(peer_id)
@@ -444,7 +507,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             }
 
         if is_analyze_keyword or is_evaluate_keyword or any(
-            w in msg_lower for w in ["그럼", "그러면", "왜", "어떻게", "쉽게", "한 줄", "한 문장", "더 자세히", "앞으로"]
+            w in msg_lower for w in ["그럼", "그러면", "왜", "어떻게", "쉽게", "더 자세히", "앞으로"]
         ):
             intent = "evaluate" if (is_evaluate_keyword and not is_analyze_keyword) else "analyze"
             next_context["companyIds"] = [target_id]
@@ -469,3 +532,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         "preferredCanvasTab": preferred_canvas_tab,
         "isCanvasExplicit": False,
     }
+
+
+def matched_company_in_list(companies: List[Dict[str, Any]]) -> bool:
+    return bool(companies)

@@ -2,7 +2,9 @@
 Financial Analysis, Fact Calculation & Evidence Planning Service.
 - Prioritizes live Naver Finance / DART / KRX market data for all listed stocks.
 - Formats monetary figures accurately in `조 원` (large-cap) or `억 원` (mid/small-cap), never `0.0조 원`.
-- Handles profit turnaround (`흑자 전환`), deficit narrowing (`적자 축소`), and YoY growth cleanly.
+- Pre-computes explicit period-to-period transitions (`periodTransitions`) so multi-year growth rates are never mixed up (L04 / Q02).
+- Never masks live fetch failures with another company's financials or mock price histories (CT-02).
+- Rejects direct peer comparison when accounting periods or consolidation bases (`CFS` vs `OFS`) do not match (CT-03, CT-04).
 """
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
@@ -21,10 +23,91 @@ from backend.adapters.market_client import (
 )
 
 
+def _compute_pair_transition(p_from: Dict[str, Any], p_to: Dict[str, Any]) -> Dict[str, Any]:
+    unit_from = p_from.get("unit", "조 원")
+    unit_to = p_to.get("unit", "조 원")
+    rev_from_100m = p_from.get(
+        "revenue100M",
+        float(p_from.get("revenue", 0.0)) * (10000.0 if unit_from == "조 원" else 1.0),
+    )
+    op_from_100m = p_from.get(
+        "operatingProfit100M",
+        float(p_from.get("operatingProfit", 0.0)) * (10000.0 if unit_from == "조 원" else 1.0),
+    )
+    rev_to_100m = p_to.get(
+        "revenue100M",
+        float(p_to.get("revenue", 0.0)) * (10000.0 if unit_to == "조 원" else 1.0),
+    )
+    op_to_100m = p_to.get(
+        "operatingProfit100M",
+        float(p_to.get("operatingProfit", 0.0)) * (10000.0 if unit_to == "조 원" else 1.0),
+    )
+
+    rev_from_fmt = p_from.get("revenueFormatted") or format_krw_100m(rev_from_100m)
+    rev_to_fmt = p_to.get("revenueFormatted") or format_krw_100m(rev_to_100m)
+    op_from_fmt = p_from.get("operatingProfitFormatted") or format_krw_100m(op_from_100m)
+    op_to_fmt = p_to.get("operatingProfitFormatted") or format_krw_100m(op_to_100m)
+
+    rev_growth = (
+        round(((rev_to_100m - rev_from_100m) / abs(rev_from_100m)) * 1000) / 10
+        if rev_from_100m != 0
+        else 0.0
+    )
+
+    op_growth: Optional[float] = 0.0
+    if op_from_100m > 0 and op_to_100m > 0:
+        op_growth = round(((op_to_100m - op_from_100m) / abs(op_from_100m)) * 1000) / 10
+        op_status = f"{'+' if op_growth >= 0 else ''}{op_growth}%"
+    elif op_from_100m < 0 and op_to_100m > 0:
+        op_growth = None
+        op_status = "흑자 전환"
+    elif op_from_100m > 0 and op_to_100m < 0:
+        op_growth = None
+        op_status = "적자 전환"
+    elif op_from_100m < 0 and op_to_100m < 0:
+        op_growth = None
+        op_status = "적자 축소" if abs(op_to_100m) < abs(op_from_100m) else "적자 지속"
+    else:
+        op_growth = 0.0
+        op_status = "-"
+
+    m_from = float(p_from.get("operatingMargin", 0.0))
+    m_to = float(p_to.get("operatingMargin", 0.0))
+    m_diff_ppt = round(m_to - m_from, 1)
+    rev_sign = "+" if rev_growth > 0 else ""
+    m_sign = "+" if m_diff_ppt > 0 else ""
+
+    summary_text = (
+        f"{p_from['period']} → {p_to['period']}: "
+        f"매출액 {rev_from_fmt} → {rev_to_fmt}({rev_sign}{rev_growth}%), "
+        f"영업이익 {op_from_fmt} → {op_to_fmt}({op_status}), "
+        f"영업이익률 {m_from}% → {m_to}%({m_sign}{m_diff_ppt}%p)"
+    )
+
+    return {
+        "fromPeriod": str(p_from["period"]),
+        "toPeriod": str(p_to["period"]),
+        "label": f"{p_from['period']} → {p_to['period']}",
+        "revenueFromFormatted": rev_from_fmt,
+        "revenueToFormatted": rev_to_fmt,
+        "revenueGrowthRate": rev_growth,
+        "opProfitFromFormatted": op_from_fmt,
+        "opProfitToFormatted": op_to_fmt,
+        "opProfitGrowthRate": op_growth,
+        "opProfitStatusText": op_status,
+        "marginFrom": m_from,
+        "marginTo": m_to,
+        "marginChangePpt": m_diff_ppt,
+        "summaryText": summary_text,
+    }
+
+
 def calculate_financial_summary(financials: List[Dict[str, Any]]) -> Dict[str, Any]:
     if not financials:
         return {
             "latestPeriod": "-",
+            "prevPeriod": "-",
+            "firstPeriod": "-",
             "latestRevenue": 0.0,
             "latestOperatingProfit": 0.0,
             "latestRevenueFormatted": "-",
@@ -36,9 +119,10 @@ def calculate_financial_summary(financials: List[Dict[str, Any]]) -> Dict[str, A
             "marginChangeBps": 0,
             "unit": "조 원",
             "trendSummary": "데이터 없음",
+            "periodTransitions": [],
+            "multiYearTransition": None,
         }
 
-    # Prefer latest confirmed period if last item is consensus with 0 value, otherwise take last two periods for YoY
     confirmed = [f for f in financials if not str(f.get("period", "")).endswith("(E)")]
     active_list = confirmed if len(confirmed) >= 2 else financials
 
@@ -76,16 +160,27 @@ def calculate_financial_summary(financials: List[Dict[str, Any]]) -> Dict[str, A
 
     margin_change_bps = round((latest["operatingMargin"] - prev["operatingMargin"]) * 100)
 
+    # Pre-compute explicit period-by-period transitions (2023->2024, 2024->2025) and cumulative span (2023->2025)
+    transitions: List[Dict[str, Any]] = []
+    for idx in range(1, len(active_list)):
+        transitions.append(_compute_pair_transition(active_list[idx - 1], active_list[idx]))
+
+    multi_year_transition = (
+        _compute_pair_transition(active_list[0], active_list[-1])
+        if len(active_list) >= 3
+        else None
+    )
+
     rev_sign = "+" if revenue_growth > 0 else ""
     if op_latest_100m >= 0:
         trend_summary = (
-            f"{latest['period']} 기준 매출액 {rev_formatted}(전기 대비 {rev_sign}{revenue_growth}%), "
-            f"영업이익 {op_formatted}({op_status_text}, 영업이익률 {latest['operatingMargin']}%)"
+            f"{latest['period']} 기준 매출액 {rev_formatted}({prev['period']} 대비 {rev_sign}{revenue_growth}%), "
+            f"영업이익 {op_formatted}({prev['period']} 대비 {op_status_text}, 영업이익률 {latest['operatingMargin']}%)"
         )
     else:
         trend_summary = (
-            f"{latest['period']} 기준 매출액 {rev_formatted}(전기 대비 {rev_sign}{revenue_growth}%), "
-            f"영업손실 {format_krw_100m(abs(op_latest_100m))}({op_status_text})"
+            f"{latest['period']} 기준 매출액 {rev_formatted}({prev['period']} 대비 {rev_sign}{revenue_growth}%), "
+            f"영업손실 {format_krw_100m(abs(op_latest_100m))}({prev['period']} 대비 {op_status_text})"
         )
 
     return {
@@ -105,6 +200,8 @@ def calculate_financial_summary(financials: List[Dict[str, Any]]) -> Dict[str, A
         "marginChangeBps": margin_change_bps,
         "unit": unit,
         "trendSummary": trend_summary,
+        "periodTransitions": transitions,
+        "multiYearTransition": multi_year_transition,
     }
 
 
@@ -138,14 +235,27 @@ def _generate_mock_price_history(company_id: str) -> List[Dict[str, Any]]:
 async def _load_company_bundle(company_id: str) -> Dict[str, Any]:
     company = COMPANIES.get(company_id) or next(
         (c for c in COMPANIES_LIST if c["id"] == company_id),
-        COMPANIES["samsung-elec"],
+        None,
     )
+    if company is None:
+        return {
+            "company": {"id": company_id, "name": company_id, "ticker": "-", "isVirtual": False},
+            "financials": [],
+            "annualFinancials": [],
+            "quarterlyFinancials": [],
+            "priceHistory": [],
+            "news": [],
+            "sources": [],
+            "liveSnapshot": None,
+            "isLive": False,
+            "fetchFailed": True,
+        }
+
     live = None
     if not company.get("isVirtual") and (is_real_stock(company["id"]) or is_real_stock(company["name"])):
         live = await fetch_live_market_data(company["id"], company["name"])
 
     if live and live.get("financials"):
-        # Enrich company summary with live corporationSummary and latest highlight if available
         enriched_comp = dict(company)
         if live.get("corporationSummary") and company["id"].startswith("krx-"):
             enriched_comp["summary"] = live["corporationSummary"]
@@ -165,9 +275,25 @@ async def _load_company_bundle(company_id: str) -> Dict[str, Any]:
             "sources": live.get("sources") or [],
             "liveSnapshot": live,
             "isLive": True,
+            "fetchFailed": False,
         }
 
+    # CT-02: Never substitute another company's financials or generate mock prices when a real company has no fixture data
     fin = get_normalized_financials(company["id"])
+    if not fin and not company.get("isVirtual"):
+        return {
+            "company": company,
+            "financials": [],
+            "annualFinancials": [],
+            "quarterlyFinancials": [],
+            "priceHistory": [],
+            "news": [],
+            "sources": [],
+            "liveSnapshot": None,
+            "isLive": False,
+            "fetchFailed": True,
+        }
+
     news = get_normalized_news(company["id"])
     src_ids = list(company.get("sourceIds") or [])
     for n in news:
@@ -180,12 +306,21 @@ async def _load_company_bundle(company_id: str) -> Dict[str, Any]:
         "financials": fin,
         "annualFinancials": fin,
         "quarterlyFinancials": [],
-        "priceHistory": _generate_mock_price_history(company["id"]),
+        "priceHistory": _generate_mock_price_history(company["id"]) if company.get("isVirtual") else [],
         "news": news,
         "sources": sources,
         "liveSnapshot": live,
         "isLive": False,
+        "fetchFailed": False,
     }
+
+
+def _get_latest_confirmed_row(financials: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not financials:
+        return None
+    confirmed = [f for f in financials if not str(f.get("period", "")).endswith("(E)")]
+    active = confirmed if confirmed else financials
+    return active[-1] if active else None
 
 
 def _build_dynamic_comparison(
@@ -197,6 +332,58 @@ def _build_dynamic_comparison(
 ) -> Dict[str, Any]:
     c1, c2 = bundle1["company"], bundle2["company"]
     live1, live2 = bundle1.get("liveSnapshot"), bundle2.get("liveSnapshot")
+
+    f1_latest = _get_latest_confirmed_row(bundle1.get("financials") or [])
+    f2_latest = _get_latest_confirmed_row(bundle2.get("financials") or [])
+
+    # CT-03 & CT-04: Validate period & accounting basis compatibility before judging winners
+    if not f1_latest or not f2_latest:
+        return {
+            "themeId": c1.get("themeId"),
+            "company1Id": c1["id"],
+            "company2Id": c2["id"],
+            "company1Name": c1["name"],
+            "company2Name": c2["name"],
+            "comparable": False,
+            "status": "incompatible",
+            "mismatchReason": "비교 대상 재무 데이터 누락",
+            "summary": f"{c1['name']} 또는 {c2['name']}의 결산 재무 데이터를 확인할 수 없어 직접 비교 판정을 보류합니다.",
+            "metrics": [],
+            "sourceIds": [s["sourceId"] for s in (bundle1.get("sources", []) + bundle2.get("sources", []))],
+        }
+
+    period1 = str(f1_latest.get("period", "")).replace("(E)", "").strip()
+    period2 = str(f2_latest.get("period", "")).replace("(E)", "").strip()
+    basis1 = str(f1_latest.get("basis", "CFS")).upper().strip()
+    basis2 = str(f2_latest.get("basis", "CFS")).upper().strip()
+
+    mismatch_reasons: List[str] = []
+    if period1 != period2:
+        mismatch_reasons.append(f"결산 기준 기간 불일치({c1['name']} {period1} vs {c2['name']} {period2})")
+    if basis1 != basis2:
+        basis_label = {"CFS": "연결(CFS)", "OFS": "별도(OFS)"}
+        b1_str = basis_label.get(basis1, basis1)
+        b2_str = basis_label.get(basis2, basis2)
+        mismatch_reasons.append(f"회계 기준 불일치({c1['name']} {b1_str} vs {c2['name']} {b2_str})")
+
+    if mismatch_reasons:
+        reason_str = ", ".join(mismatch_reasons)
+        return {
+            "themeId": c1.get("themeId"),
+            "company1Id": c1["id"],
+            "company2Id": c2["id"],
+            "company1Name": c1["name"],
+            "company2Name": c2["name"],
+            "comparable": False,
+            "status": "incompatible",
+            "mismatchReason": reason_str,
+            "summary": (
+                f"{c1['name']}와 {c2['name']}는 {reason_str}로 인해 동일 기준상의 직접 우열 비교가 부적합합니다. "
+                f"동일 결산 기간 및 회계 기준(연결/별도) 충족 시에만 직접 비교 판정을 수행합니다."
+            ),
+            "metrics": [],
+            "sourceIds": [s["sourceId"] for s in (bundle1.get("sources", []) + bundle2.get("sources", []))],
+        }
 
     metrics: List[Dict[str, str]] = []
     if live1 and live2:
@@ -221,13 +408,13 @@ def _build_dynamic_comparison(
 
     metrics.extend([
         {
-            "metricName": f"최근 매출액 ({sum1['latestPeriod']} / {sum2['latestPeriod']})",
+            "metricName": f"최근 매출액 ({sum1['latestPeriod']} 기준)",
             "comp1Value": sum1["latestRevenueFormatted"],
             "comp2Value": sum2["latestRevenueFormatted"],
             "winner": c1["id"] if sum1.get("latestRevenue100M", 0) >= sum2.get("latestRevenue100M", 0) else c2["id"],
         },
         {
-            "metricName": "최근 영업이익 (전기 대비)",
+            "metricName": f"최근 영업이익 ({sum1.get('prevPeriod', '전기')} 대비)",
             "comp1Value": f"{sum1['latestOperatingProfitFormatted']} ({sum1['opProfitStatusText']})",
             "comp2Value": f"{sum2['latestOperatingProfitFormatted']} ({sum2['opProfitStatusText']})",
             "winner": c1["id"] if sum1.get("latestOperatingProfit100M", 0) >= sum2.get("latestOperatingProfit100M", 0) else c2["id"],
@@ -239,7 +426,7 @@ def _build_dynamic_comparison(
             "winner": c1["id"] if sum1["latestOperatingMargin"] >= sum2["latestOperatingMargin"] else c2["id"],
         },
         {
-            "metricName": "매출 성장률 (YoY)",
+            "metricName": f"매출 성장률 ({sum1.get('prevPeriod', '전기')} → {sum1['latestPeriod']})",
             "comp1Value": f"{'+' if sum1['revenueGrowthRate'] > 0 else ''}{sum1['revenueGrowthRate']}%",
             "comp2Value": f"{'+' if sum2['revenueGrowthRate'] > 0 else ''}{sum2['revenueGrowthRate']}%",
             "winner": c1["id"] if sum1["revenueGrowthRate"] >= sum2["revenueGrowthRate"] else c2["id"],
@@ -250,13 +437,15 @@ def _build_dynamic_comparison(
     margin_winner = c1["name"] if sum1["latestOperatingMargin"] >= sum2["latestOperatingMargin"] else c2["name"]
 
     return {
-        "themeId": c1["themeId"],
+        "themeId": c1.get("themeId"),
         "company1Id": c1["id"],
         "company2Id": c2["id"],
         "company1Name": c1["name"],
         "company2Name": c2["name"],
+        "comparable": True,
+        "status": "ok",
         "summary": (
-            f"{theme_name} 대표 종목인 {c1['name']}와 {c2['name']} 비교 결과, "
+            f"{theme_name} 대표 종목인 {c1['name']}와 {c2['name']}의 {sum1['latestPeriod']} 동일 결산 기준 비교 결과, "
             f"매출 외형 규모에서는 {scale_winner}({sum1['latestRevenueFormatted'] if scale_winner == c1['name'] else sum2['latestRevenueFormatted']})가 앞서며, "
             f"영업이익률(수익성) 측면에서는 {margin_winner}({sum1['latestOperatingMargin'] if margin_winner == c1['name'] else sum2['latestOperatingMargin']}%)가 우위를 보이고 있습니다."
         ),
@@ -269,13 +458,18 @@ async def plan_evidence(
     intent: str,
     target_theme_id: Optional[str] = None,
     target_company_ids: Optional[List[str]] = None,
+    candidate_company_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    # 1. General chat, Concept explanation, or Broad theme overview -> Do NOT attach virtual/mock companies
-    if intent in ("general", "concept", "broad_theme"):
+    # 1. General chat, Concept explanation, Broad theme overview, or Clarification -> Do NOT attach virtual/mock companies
+    if intent in ("general", "concept", "broad_theme", "clarify"):
         theme = next((t for t in THEMES if t["id"] == target_theme_id), None) if target_theme_id else None
+        candidate_companies = [
+            COMPANIES[cid] for cid in (candidate_company_ids or []) if cid in COMPANIES
+        ]
         return {
             "theme": theme,
             "companies": [],
+            "candidateCompanies": candidate_companies,
             "financials": [],
             "annualFinancials": [],
             "quarterlyFinancials": [],
@@ -293,13 +487,12 @@ async def plan_evidence(
     if intent == "explore":
         real_theme_companies = [
             dict(c) for c in COMPANIES_LIST
-            if c["themeId"] == theme["id"] and not c.get("isVirtual")
+            if c.get("themeId") == theme["id"] and not c.get("isVirtual")
         ]
         live_quotes: Dict[str, Any] = {}
         sources: List[Dict[str, Any]] = []
         all_news: List[Dict[str, Any]] = []
 
-        # Fetch live snapshots for the top 4 real companies in the theme
         for rc in real_theme_companies[:4]:
             live = await fetch_live_market_data(rc["id"], rc["name"])
             if live:
@@ -330,15 +523,15 @@ async def plan_evidence(
             "isLive": True,
         }
 
-    # 3. Compare two companies
-    if intent == "compare":
+    # 3. Compare two companies (or summary of 2 compared companies)
+    if intent == "compare" or (intent == "summary" and len(company_ids) >= 2):
         id1 = company_ids[0] if len(company_ids) > 0 else "samsung-elec"
         id2 = company_ids[1] if len(company_ids) > 1 else "sk-hynix"
         b1 = await _load_company_bundle(id1)
         b2 = await _load_company_bundle(id2)
         sum1 = calculate_financial_summary(b1["financials"])
         sum2 = calculate_financial_summary(b2["financials"])
-        comp_theme = next((t for t in THEMES if t["id"] == b1["company"]["themeId"]), theme)
+        comp_theme = next((t for t in THEMES if t["id"] == b1["company"].get("themeId")), theme)
         comparison = _build_dynamic_comparison(b1, b2, sum1, sum2, comp_theme["name"])
 
         seen_src = set()
@@ -358,6 +551,8 @@ async def plan_evidence(
             "financialSummary": sum1,
             "peerFinancials": b2["financials"],
             "peerFinancialSummary": sum2,
+            "peerPriceHistory": b2["priceHistory"],
+            "peerNews": b2["news"],
             "news": b1["news"] + b2["news"],
             "comparison": comparison,
             "sources": merged_sources,
@@ -367,13 +562,14 @@ async def plan_evidence(
                 if v
             },
             "isLive": bool(b1.get("isLive") or b2.get("isLive")),
+            "fetchFailed": bool(b1.get("fetchFailed") or b2.get("fetchFailed")),
         }
 
-    # 4. Analyze or Evaluate a specific company (default to samsung-elec if empty)
+    # 4. Analyze, Evaluate, or Summarize a specific company
     target_id = company_ids[0] if company_ids else "samsung-elec"
     bundle = await _load_company_bundle(target_id)
     fin_summary = calculate_financial_summary(bundle["financials"])
-    comp_theme = next((t for t in THEMES if t["id"] == bundle["company"]["themeId"]), theme)
+    comp_theme = next((t for t in THEMES if t["id"] == bundle["company"].get("themeId")), None) if bundle["company"].get("themeId") else None
 
     return {
         "theme": comp_theme,
@@ -387,6 +583,7 @@ async def plan_evidence(
         "sources": bundle["sources"],
         "liveQuotes": {bundle["company"]["id"]: bundle["liveSnapshot"]} if bundle["liveSnapshot"] else {},
         "isLive": bool(bundle.get("isLive")),
+        "fetchFailed": bool(bundle.get("fetchFailed")),
     }
 
 
@@ -404,4 +601,5 @@ async def analyze_company_financials(company_id: str) -> Dict[str, Any]:
         "sources": bundle["sources"],
         "liveQuote": bundle["liveSnapshot"],
         "isLive": bool(bundle.get("isLive")),
+        "fetchFailed": bool(bundle.get("fetchFailed")),
     }

@@ -1,17 +1,19 @@
 """
 Right Slide-Over Analysis Canvas Component (`frontend/components/canvas_panel.py`).
-Provides 3 specialized tabs:
-1. `주가 (Price)`: 1M/3M/1Y/All period filter, interactive ECharts area/line chart, PER/PBR/ROE tooltips (`?`), and live valuation cards.
-2. `실적·재무 (Financials)`: Annual vs Quarterly toggle, multi-year period selector, high-contrast ECharts bar chart with direct top labels & zero reference line, and K-IFRS table.
-3. `뉴스·공시 (News)`: Verified news list with clickable external `articleUrl` links and source drawer button.
-Also includes the 7-section pivoted Excel/CSV export button (`/api/export/{result_id}`).
+Provides:
+- Company Switcher Bar when viewing multi-company / comparison results (`UI02`)
+- 3 specialized tabs:
+  1. `주가 (Price)`: 1M/3M/1Y/All period filter, interactive ECharts area/line chart, PER/PBR/ROE tooltips (`?`), and live valuation cards.
+  2. `실적·재무 (Financials)`: Annual vs Quarterly toggle, multi-year period selector, high-contrast ECharts bar chart with direct top labels & zero reference line, and K-IFRS table.
+  3. `뉴스·공시 (News)`: Verified news list with clickable external `articleUrl` links and source drawer button.
+- 7-section pivoted Excel/CSV export button (`/api/export/{result_id}`).
 """
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 from nicegui import ui
 
 METRIC_TOOLTIPS: Dict[str, str] = {
-    "PER": "PER(주가수익비율) = 현재 주가 ÷ 주당순이익(EPS). 기업이 벌어들인 순이익 대비 주가가 몇 배에 거래되는지 나타내며, 동종 업종 평균 대비 고평가/저평가 여부를 판단할 때 활용합니다.",
+    "PER": "PER(주가수익비율) = 현재 주가 ÷ 주당순이익(EPS). 기업이 벌어들인 순이익 대비 주가가 몇 배에 거래되는지 나타내며, 일시적 순이익 급감 시에는 왜곡될 수 있으므로 동종 업종 평균 및 영업이익 추이와 함께 비교해야 합니다.",
     "PBR": "PBR(주가순자산비율) = 현재 주가 ÷ 주당순자산(BPS). 기업의 순자산(자본총계) 대비 시가총액이 몇 배인지 나타내며, 1배 미만이면 장부가치보다 낮게 거래됨을 의미합니다.",
     "ROE": "ROE(자기자본이익률) = (당기순이익 ÷ 자기자본) × 100. 기업이 자기자본을 활용해 연간 얼마만큼의 순이익을 창출했는지 보여주는 대표적인 주주 자본 효율성 지표입니다.",
     "부채비율": "부채비율 = (부채총계 ÷ 자본총계) × 100. 기업의 재무 건전성과 타인자본 의존도를 나타내는 안정성 지표입니다.",
@@ -22,6 +24,7 @@ class CanvasPanelController:
     def __init__(self, on_open_source: Callable[[Dict[str, Any]], None]) -> None:
         self.on_open_source = on_open_source
         self.current_result: Optional[Dict[str, Any]] = None
+        self.selected_company_idx: int = 0
         self.active_tab: str = "financials"
         self.price_period: str = "1Y"  # "1M" | "3M" | "1Y" | "ALL"
         self.fin_mode: str = "annual"  # "annual" | "quarter"
@@ -33,6 +36,7 @@ class CanvasPanelController:
 
     def open_result(self, result: Dict[str, Any], preferred_tab: Optional[str] = None) -> None:
         self.current_result = result
+        self.selected_company_idx = 0
         self.active_tab = preferred_tab or result.get("preferredCanvasTab") or "financials"
         if self.root_box:
             self.root_box.set_visibility(True)
@@ -41,6 +45,10 @@ class CanvasPanelController:
     def close(self) -> None:
         if self.root_box:
             self.root_box.set_visibility(False)
+
+    def _set_company_idx(self, idx: int) -> None:
+        self.selected_company_idx = idx
+        self.render()
 
     def _set_tab(self, tab: str) -> None:
         self.active_tab = tab
@@ -58,6 +66,38 @@ class CanvasPanelController:
         self.fin_count = count
         self.render()
 
+    def _resolve_active_company_data(self, res: Dict[str, Any]) -> Dict[str, Any]:
+        companies = res.get("companies") or []
+        idx = self.selected_company_idx if 0 <= self.selected_company_idx < len(companies) else 0
+        target_comp = companies[idx] if companies else {"id": "-", "name": "분석 종목", "SelectReason": ""}
+        live_quotes = res.get("liveQuotes") or {}
+        quote = live_quotes.get(target_comp.get("id", ""))
+
+        if idx == 1 and res.get("peerFinancials"):
+            fin_annual = quote.get("annualFinancials") if (quote and quote.get("annualFinancials")) else res.get("peerFinancials", [])
+            fin_quarter = quote.get("quarterlyFinancials") if (quote and quote.get("quarterlyFinancials")) else []
+            price_hist = res.get("peerPriceHistory") or (quote.get("priceHistory") if quote else []) or []
+            comp_news = res.get("peerNews") or (quote.get("news") if quote else []) or []
+        elif idx >= 1 and quote:
+            fin_annual = quote.get("annualFinancials") or quote.get("financials") or []
+            fin_quarter = quote.get("quarterlyFinancials") or []
+            price_hist = quote.get("priceHistory") or []
+            comp_news = quote.get("news") or []
+        else:
+            fin_annual = res.get("annualFinancials") or res.get("financials") or []
+            fin_quarter = res.get("quarterlyFinancials") or []
+            price_hist = res.get("priceHistory") or []
+            comp_news = res.get("news") or []
+
+        return {
+            "company": target_comp,
+            "quote": quote,
+            "annualFinancials": fin_annual,
+            "quarterlyFinancials": fin_quarter,
+            "priceHistory": price_hist,
+            "news": comp_news,
+        }
+
     def render(self) -> None:
         if not self.root_box:
             return
@@ -67,15 +107,15 @@ class CanvasPanelController:
 
         res = self.current_result
         companies = res.get("companies") or []
-        target_comp = companies[0] if companies else {"id": "-", "name": "분석 종목", "SelectReason": ""}
-        live_quotes = res.get("liveQuotes") or {}
-        quote = live_quotes.get(target_comp.get("id", ""))
+        active_data = self._resolve_active_company_data(res)
+        target_comp = active_data["company"]
+        quote = active_data["quote"]
         result_id = res.get("resultId", "")
 
         with self.root_box:
             # Top Header Bar
             with ui.row().classes(
-                "w-full px-5 py-3.5 bg-slate-900 text-white items-center justify-between border-b border-slate-800 shrink-0"
+                "w-full px-4 sm:px-5 py-3.5 bg-slate-900 text-white items-center justify-between border-b border-slate-800 shrink-0"
             ):
                 with ui.column().classes("gap-0.5"):
                     with ui.row().classes("items-center gap-2"):
@@ -85,7 +125,7 @@ class CanvasPanelController:
                                 "text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-teal-300 border border-slate-700"
                             )
                     ui.label(target_comp.get("SelectReason", "심층 시각화 및 근거 캔버스")).classes(
-                        "text-xs text-slate-400"
+                        "text-xs text-slate-400 line-clamp-1"
                     )
 
                 with ui.row().classes("items-center gap-2"):
@@ -99,8 +139,26 @@ class CanvasPanelController:
                         )
                     ui.button(icon="close", on_click=self.close).props("flat round dense color=white")
 
+            # Company Switcher Bar when 2+ companies exist in result (UI02)
+            if len(companies) >= 2:
+                with ui.row().classes(
+                    "w-full px-4 sm:px-5 py-2 bg-slate-100 border-b border-slate-200 items-center gap-1.5 flex-wrap shrink-0"
+                ):
+                    ui.label("분석 종목 전환:").classes("text-[11px] font-bold text-slate-500 mr-1")
+                    for idx, comp in enumerate(companies[:4]):
+                        is_sel = idx == self.selected_company_idx
+                        c_cls = (
+                            "text-xs font-bold px-2.5 py-1 rounded-lg bg-[#008e96] text-white"
+                            if is_sel
+                            else "text-xs font-medium px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-slate-300 hover:bg-teal-50"
+                        )
+                        ui.button(
+                            comp.get("name", f"종목 {idx + 1}"),
+                            on_click=lambda _, i=idx: self._set_company_idx(i),
+                        ).props("flat dense no-caps").classes(c_cls)
+
             # 3-Tab Switcher
-            with ui.row().classes("w-full px-5 pt-3 bg-white border-b border-slate-200 gap-2 shrink-0"):
+            with ui.row().classes("w-full px-4 sm:px-5 pt-3 bg-white border-b border-slate-200 gap-2 shrink-0"):
                 tabs = [
                     ("price", "주가 · 밸류에이션", "show_chart"),
                     ("financials", "실적 · 재무 추이", "bar_chart"),
@@ -109,9 +167,9 @@ class CanvasPanelController:
                 for tid, tlabel, ticon in tabs:
                     is_active = self.active_tab == tid
                     btn_cls = (
-                        "px-3.5 py-2 text-xs font-bold text-[#008e96] border-b-2 border-[#008e96] rounded-none"
+                        "px-3 py-2 text-xs font-bold text-[#008e96] border-b-2 border-[#008e96] rounded-none"
                         if is_active
-                        else "px-3.5 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 rounded-none"
+                        else "px-3 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 rounded-none"
                     )
                     ui.button(
                         tlabel,
@@ -120,24 +178,23 @@ class CanvasPanelController:
                     ).props("flat dense no-caps").classes(btn_cls)
 
             # Tab Body Scroll Area
-            with ui.column().classes("w-full flex-1 overflow-y-auto p-5 gap-5 bg-slate-50"):
+            with ui.column().classes("w-full flex-1 overflow-y-auto p-4 sm:p-5 gap-5 bg-slate-50"):
                 if self.active_tab == "price":
-                    self._render_price_tab(target_comp, quote, res)
+                    self._render_price_tab(target_comp, quote, active_data)
                 elif self.active_tab == "financials":
-                    self._render_financials_tab(target_comp, quote, res)
+                    self._render_financials_tab(target_comp, quote, active_data)
                 else:
-                    self._render_news_tab(target_comp, res)
+                    self._render_news_tab(target_comp, active_data, res)
 
     def _render_price_tab(
         self,
         company: Dict[str, Any],
         quote: Optional[Dict[str, Any]],
-        res: Dict[str, Any],
+        active_data: Dict[str, Any],
     ) -> None:
-        # Live Quote Banner
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
             if quote:
-                with ui.row().classes("w-full items-baseline justify-between"):
+                with ui.row().classes("w-full items-baseline justify-between flex-wrap gap-2"):
                     with ui.row().classes("items-baseline gap-2.5"):
                         ui.label(f"{quote.get('currentPrice', '-')}원").classes("text-2xl font-extrabold text-slate-900")
                         rate_str = str(quote.get("changeRate", "0%"))
@@ -145,17 +202,20 @@ class CanvasPanelController:
                         rate_cls = "text-xs font-bold text-rose-600" if is_up else "text-xs font-bold text-blue-600"
                         ui.label(f"전일대비 {quote.get('changePrice', '0')}원 ({rate_str})").classes(rate_cls)
                     ui.label(f"기준: {quote.get('fetchedAt', '-')}").classes("text-[11px] text-slate-400")
+                if quote.get("perWarning"):
+                    ui.label(f"※ {quote['perWarning']}").classes(
+                        "text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2 w-full"
+                    )
             else:
                 ui.label(f"{company.get('name', '-')} 시세 및 밸류에이션 추이").classes("text-sm font-bold text-slate-800")
                 ui.label(company.get("financialHighlight", "-")).classes("text-xs text-slate-500 mt-1")
 
-        # Period Filter + ECharts Price Chart
-        history: List[Dict[str, Any]] = res.get("priceHistory") or []
+        history: List[Dict[str, Any]] = active_data.get("priceHistory") or []
         slice_map = {"1M": 22, "3M": 65, "1Y": 250, "ALL": 9999}
         sliced = history[-slice_map.get(self.price_period, 250):] if history else []
 
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
-            with ui.row().classes("w-full items-center justify-between mb-3"):
+            with ui.row().classes("w-full items-center justify-between mb-3 flex-wrap gap-2"):
                 ui.label("일별 주가 추이 (KRX 종가 기준)").classes("text-xs font-bold text-slate-800")
                 with ui.row().classes("gap-1"):
                     for p_code, p_label in [("1M", "1개월"), ("3M", "3개월"), ("1Y", "1년"), ("ALL", "전체")]:
@@ -183,7 +243,7 @@ class CanvasPanelController:
                         "borderColor": "#334155",
                         "textStyle": {"color": "#f8fafc", "fontSize": 12},
                     },
-                    "grid": {"left": "12%", "right": "5%", "top": "10%", "bottom": "15%"},
+                    "grid": {"left": "14%", "right": "5%", "top": "10%", "bottom": "15%"},
                     "xAxis": {
                         "type": "category",
                         "data": dates,
@@ -220,7 +280,6 @@ class CanvasPanelController:
             else:
                 ui.label("표시할 일별 주가 데이터가 없습니다.").classes("text-xs text-slate-400 py-8 text-center w-full")
 
-        # Valuation Cards with (?) Tooltips
         if quote:
             with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
                 ui.label("핵심 투자지표 및 밸류에이션 가이드").classes("text-xs font-bold text-slate-800 mb-2")
@@ -232,7 +291,7 @@ class CanvasPanelController:
                     ("ROE (자기자본이익률)", quote.get("roe", "-"), METRIC_TOOLTIPS["ROE"]),
                     ("부채비율", quote.get("debtRatio", "-"), METRIC_TOOLTIPS["부채비율"]),
                 ]
-                with ui.grid(columns=2).classes("w-full gap-2.5"):
+                with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5"):
                     for v_label, v_val, v_tip in val_items:
                         with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-1"):
                             with ui.row().classes("items-center justify-between w-full"):
@@ -246,17 +305,17 @@ class CanvasPanelController:
         self,
         company: Dict[str, Any],
         quote: Optional[Dict[str, Any]],
-        res: Dict[str, Any],
+        active_data: Dict[str, Any],
     ) -> None:
-        annual_list = res.get("annualFinancials") or res.get("financials") or []
-        quarter_list = res.get("quarterlyFinancials") or []
+        annual_list = active_data.get("annualFinancials") or []
+        quarter_list = active_data.get("quarterlyFinancials") or []
 
         raw_list = quarter_list if (self.fin_mode == "quarter" and quarter_list) else annual_list
         display_list = raw_list[-self.fin_count:] if raw_list else []
         unit_label = display_list[0].get("unit", "조 원") if display_list else "조 원"
 
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
-            with ui.row().classes("w-full items-center justify-between mb-3"):
+            with ui.row().classes("w-full items-center justify-between mb-3 flex-wrap gap-2"):
                 ui.label(f"{company.get('name', '-')} 매출액 · 영업이익 추이 (단위: {unit_label})").classes(
                     "text-xs font-bold text-slate-800"
                 )
@@ -303,7 +362,7 @@ class CanvasPanelController:
                         "bottom": 0,
                         "textStyle": {"color": "#334155", "fontSize": 11, "fontWeight": "bold"},
                     },
-                    "grid": {"left": "10%", "right": "6%", "top": "14%", "bottom": "18%"},
+                    "grid": {"left": "12%", "right": "6%", "top": "14%", "bottom": "18%"},
                     "xAxis": {
                         "type": "category",
                         "data": periods,
@@ -354,7 +413,6 @@ class CanvasPanelController:
             else:
                 ui.label("표시할 재무 추이 데이터가 없습니다.").classes("text-xs text-slate-400 py-8 text-center w-full")
 
-        # Financial Summary Table
         if display_list:
             with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
                 ui.label(f"K-IFRS 연결 손익계산서 요약 (단위: {unit_label}, %)").classes("text-xs font-bold text-slate-800 mb-2")
@@ -370,15 +428,21 @@ class CanvasPanelController:
                         "period": f.get("period", "-"),
                         "revenue": f.get("revenueFormatted") or f"{f.get('revenue', 0):,.2f}",
                         "operatingProfit": f.get("operatingProfitFormatted") or f"{f.get('operatingProfit', 0):,.2f}",
-                        "netIncome": f.get("netIncomeFormatted") or f"{f.get('netIncome', 0):,.2f}",
+                        "netIncome": f.get("netIncomeFormatted")
+                        or ("미공시" if f.get("netIncome") is None else f"{f.get('netIncome', 0):,.2f}"),
                         "operatingMargin": f"{f.get('operatingMargin', 0)}%",
                     }
                     for f in display_list
                 ]
                 ui.table(columns=columns, rows=rows, row_key="period").props("flat bordered dense").classes("w-full text-xs")
 
-    def _render_news_tab(self, company: Dict[str, Any], res: Dict[str, Any]) -> None:
-        news_list: List[Dict[str, Any]] = res.get("news") or []
+    def _render_news_tab(
+        self,
+        company: Dict[str, Any],
+        active_data: Dict[str, Any],
+        res: Dict[str, Any],
+    ) -> None:
+        news_list: List[Dict[str, Any]] = active_data.get("news") or res.get("news") or []
         sources_list: List[Dict[str, Any]] = res.get("sources") or []
         src_map = {s["sourceId"]: s for s in sources_list if s.get("sourceId")}
 

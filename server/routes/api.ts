@@ -1,9 +1,10 @@
-﻿import { Router, Request, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { ChatRequestSchema } from '../contracts/schemas.js';
 import { processChatMessage } from '../orchestration/chatOrchestrator.js';
 import { resultRepository } from '../storage/resultRepository.js';
+import { conversationRepository } from '../db/repositories/conversationRepository.js';
 import { COMPANIES, THEMES } from '../adapters/themeCatalog.js';
 import { getGroqModel, isGroqConfigured } from '../llm/groqClient.js';
 import { HealthResponse } from '../../src/types/index.js';

@@ -1,14 +1,16 @@
 """
 Groq Cloud LPU Inference Client (`openai/gpt-oss-20b` primary, `llama-3.3-70b-versatile` & `llama-3.1-8b-instant` fallback).
 - Passes multi-turn conversation history (`history[-6:]`) so follow-up questions flow naturally.
-- Feeds live Naver Finance / KRX / DART real-time market & K-IFRS financial evidence into the prompt.
+- Feeds live Naver Finance / KRX / DART real-time market & K-IFRS financial evidence into the prompt,
+  including pre-calculated multi-year period transitions (`2023 → 2024`, `2024 → 2025`, `2023 → 2025`) and PER distortion warnings.
+- Enforces strict evidence grounding: no invented operational causes, no buy/sell advice, and no period mix-ups.
 """
 from __future__ import annotations
 import json
 import os
 import urllib.request
 from typing import Any, Dict, List, Optional
-from backend.adapters.catalog import THEMES
+from backend.adapters.catalog import THEMES, COMPANIES_LIST
 
 try:
     import httpx
@@ -16,20 +18,26 @@ try:
 except ImportError:
     HAS_HTTPX = False
 
-SYSTEM_PROMPT = """당신은 대화형 금융 AI 리서치 어시스턴트 '테마주 인사이트'입니다.
-이 시스템은 네이버 증권 · KRX 한국거래소 실시간 시세 API 및 금융감독원 전자공시(DART) K-IFRS 연결 재무제표·실시간 언론사 뉴스 API와 직접 연동되어 동작합니다.
+SYSTEM_PROMPT = """당신은 한국어 대화형 금융 리서치 어시스턴트입니다.
+아래 [엄격 준수 원칙 (Invariants)]을 예외 없이 지키세요.
 
-[핵심 응답 원칙 (Invariants)]
-1. [핵심 결론 우선]: 모호한 서두 없이 첫 문장에서 사용자의 질문에 직접 답하세요.
-2. [실제 데이터 기반 자연스러운 대화]:
-   - 사용자가 인사("안녕", "반가워")나 시스템/데이터 출처 질문("실제 데이터야?", "모크 데이터만 써?")을 하면, 현재 네이버 금융·KRX 실시간 주가/밸류에이션(PER·PBR·ROE·시가총액) 및 DART 연결 재무제표(삼성전자, SK하이닉스, 한미반도체, 두산로보틱스, 레인보우로보틱스, LG에너지솔루션, 삼성SDI, 포스코퓨처엠, HD현대일렉트릭, LS ELECTRIC 및 국내 상장 종목 전체)가 실시간 연동되어 있음을 친절히 안내하고, 궁금한 종목이나 4대 핵심 테마(AI 반도체, 로봇·자동화, 2차전지, 전력 인프라)를 질문해 보도록 자연스럽게 유도하세요.
-   - 특정 상장 기업 분석·비교·평가 질문에는 아래 [근거 데이터(Evidence)]에 제공된 실시간 주가, 시가총액, PER/PBR/ROE, 연도별/분기별 매출액·영업이익·영업이익률, 실제 언론사 뉴스를 정확히 인용하여 답변하세요.
-3. [가독성 포맷]:
-   - 첫 문장에 핵심 결론을 제시한 뒤, 줄바꿈 후 '• 핵심 키워드: 구체적 설명' 형태로 2~4개의 핵심 포인트를 명쾌하게 정리하세요.
+[엄격 준수 원칙 (Invariants)]
+1. [핵심 결론 우선 및 홍보 문구 금지]:
+   - 첫 문장에서 사용자의 질문에 직접 답하세요.
+   - 개념 질문(PER, PBR, ROE, EPS, BPS 등)에는 해당 지표의 정의·산출식·해석 시 유의점만 간결하게 답하고, 서비스 홍보나 기능 소개 문구를 붙이지 마세요.
+2. [기간별 수치 귀속 엄수 (Period Binding)]:
+   - [근거 데이터]에 제공된 연도/분기(예: 2023→2024, 2024→2025, 2023→2025 누적)의 증감률과 금액을 다른 기간의 수치와 절대 섞거나 합산·날조하지 마세요.
+   - 제공된 [연도별 구간 전환 지표]의 숫자를 그대로 인용하세요.
+3. [근거 없는 원인 창작 및 기사 과장 금지]:
+   - 재무 수치 변화 이유("왜 그렇게 변했어?")를 설명할 때, 제공된 근거 데이터에 명시되지 않은 세부 사업부 원인(예: 근거에 없는 '공급망 최적화', '파운드리 수주', '원가 절감')을 단정적으로 창작하지 마세요.
+   - 재무표로 확인되는 외형 성장·영업레버리지(영업이익률 변화)와 실제 뉴스 제목/요약에 있는 사실만 구분해 서술하고, 세부 원가·부문별 내역은 사업보고서 주석 확인이 필요하다고 정직하게 안내하세요.
+   - 뉴스 요약(snippet)은 원문 전체가 아니므로 기사에 없는 내용을 추론하지 마세요.
+4. [밸류에이션 왜곡 주의 및 매수·매도 자문 금지]:
+   - 일시적 순이익 급감이나 적자로 인해 PER이 비정상적으로 높거나(80배 이상) N/A인 경우, 단순 '과대평가'로 단정하지 말고 저점 순이익(EPS)에 따른 착시 가능성과 PBR·영업이익 추이를 함께 설명하세요.
+   - 절대 '매수 권장', '매도 권장', '보수적 매수', '매도 후 추적' 등 직접적인 투자 자문·매매 권고 표현을 사용하지 마세요. 대신 강점(기회 요인)과 리스크(점검 지표)를 균형 있게 제시하세요.
+5. [가독성 포맷]:
+   - 첫 문장에 핵심 결론을 제시한 뒤, 줄바꿈 후 '• 항목명: 설명' 형태로 정리하세요.
    - 절대 별표(**), 샵(#), 언더바(__), 백틱(`) 등 마크다운 강조 기호를 출력하지 마세요.
-4. [정직한 근거와 완결성]:
-   - 제공된 근거 데이터에 없는 허위 수치나 가짜 URL을 지어내지 마세요.
-   - 우측 상세 캔버스를 열지 않아도 채팅 답변만으로 핵심 수치와 판단 근거가 완결되어야 합니다.
 """
 
 
@@ -43,11 +51,25 @@ def build_evidence_prompt(
     lines.append(f"[사용자 질문]: {user_message}")
     lines.append(f"[질문 의도(Intent)]: {intent}")
 
-    theme_overview = " / ".join(f"{t['name']}({t['description']})" for t in THEMES)
-    lines.append(f"[실시간 연동 4대 핵심 테마]: {theme_overview}")
-    lines.append(
-        "[데이터 연동 상태]: 네이버 금융 · KRX 한국거래소 실시간 시세 + DART 연결 재무제표 + 실시간 언론사 뉴스 API 정상 연동 중 (실제 상장 종목 실시간 조회 가능)"
-    )
+    if intent == "concept":
+        lines.append(
+            "[지시사항]: 요청된 금융 지표의 정의, 계산 공식, 해석 시 유의점(업종 비교 필요성, 일시적 순이익 변동에 따른 왜곡 가능성 등)만 첫 문장부터 바로 설명하세요. 불필요한 시스템 소개를 넣지 마세요."
+        )
+        return "\n".join(lines)
+
+    if intent == "broad_theme":
+        lines.append("\n[4대 핵심 테마 및 대표 상장사 매핑 (반드시 아래 소속 테마 매핑만 사용하세요)]:")
+        for t in THEMES:
+            t_comps = [
+                f"{c['name']}({c.get('ticker', '-')}, {c.get('roleTag', '')})"
+                for c in COMPANIES_LIST
+                if c.get("themeId") == t["id"] and not c.get("isVirtual")
+            ]
+            lines.append(f"- {t['name']}: {t['description']} | 대표 상장사: {', '.join(t_comps)}")
+        lines.append(
+            "[지시사항]: 각 기업의 소속 테마를 절대 다른 테마와 섞지 말고(예: HD현대일렉트릭·LS ELECTRIC은 전력 인프라, 두산로보틱스·레인보우로보틱스는 로봇·자동화), 4대 테마별 핵심 동력과 대표 종목을 명확히 정리하세요."
+        )
+        return "\n".join(lines)
 
     theme = evidence.get("theme")
     if theme:
@@ -56,10 +78,14 @@ def build_evidence_prompt(
     companies = evidence.get("companies") or []
     if companies:
         lines.append("\n[분석 대상 종목 정보]:")
-        for c in companies[:5]:
+        for c in companies[:4]:
             lines.append(
-                f"- {c['name']} (종목코드: {c.get('ticker', '-')}, {c.get('roleTag', '')}): "
-                f"{c.get('summary', '')} / 핵심지표: {c.get('financialHighlight', '')}"
+                f"- {c['name']} (종목코드: {c.get('ticker', '-')}, 핵심사업: {c.get('roleTag', '')}): "
+                f"사업내용={c.get('summary', '')} / 테마편입이유={c.get('SelectReason', '')}"
+            )
+        if intent == "explore":
+            lines.append(
+                f"[테마 탐색 지시사항]: 위 {len(companies[:4])}개 대표 기업({', '.join(c['name'] for c in companies[:4])}) 모두에 대해 '어떤 사업을 하는 기업인지'와 '왜 이 테마에 속하는지'를 본문에서 빠짐없이 설명하세요."
             )
 
     live_quotes = evidence.get("liveQuotes") or {}
@@ -73,26 +99,36 @@ def build_evidence_prompt(
                 f"EPS {quote.get('eps', '-')}, BPS {quote.get('bps', '-')}, "
                 f"ROE {quote['roe']}, 부채비율 {quote['debtRatio']}, 외국인소진율 {quote['foreignRate']}"
             )
+            if quote.get("perWarning"):
+                lines.append(f"  * [밸류에이션 해석 주의]: {quote['perWarning']}")
 
     fin_summary = evidence.get("financialSummary")
     if fin_summary and companies:
         c0 = companies[0]
         lines.append(
-            f"\n[{c0['name']} 핵심 실적 요약]: {fin_summary['trendSummary']} "
-            f"(전기 대비 매출 증감률 {'+' if fin_summary['revenueGrowthRate'] > 0 else ''}{fin_summary['revenueGrowthRate']}%, "
-            f"영업이익 흐름: {fin_summary.get('opProfitStatusText', '-')})"
+            f"\n[{c0['name']} 최근 결산 핵심 요약]: {fin_summary['trendSummary']}"
         )
+        transitions = fin_summary.get("periodTransitions") or []
+        if transitions:
+            lines.append(f"[{c0['name']} 연도별 구간 전환 지표 (기간 혼동 절대 금지)]:")
+            for tr in transitions:
+                lines.append(f"  * [구간 {tr['label']}]: {tr['summaryText']}")
+        multi_tr = fin_summary.get("multiYearTransition")
+        if multi_tr:
+            lines.append(f"  * [다년도 누적 구간 {multi_tr['label']}]: {multi_tr['summaryText']}")
 
     financials = evidence.get("financials") or []
     if financials and companies:
         c0 = companies[0]
-        lines.append(f"\n[{c0['name']} 최근 결산 실적 추이]:")
+        lines.append(f"\n[{c0['name']} 연도별 결산 실적 원천 표]:")
         for f in financials:
             rev_str = f.get("revenueFormatted") or f"{f.get('revenue')}{f.get('unit', '조 원')}"
             op_str = f.get("operatingProfitFormatted") or f"{f.get('operatingProfit')}{f.get('unit', '조 원')}"
-            net_str = f.get("netIncomeFormatted") or f"{f.get('netIncome')}{f.get('unit', '조 원')}"
+            net_str = f.get("netIncomeFormatted") or (
+                "미공시" if f.get("netIncome") is None else f"{f.get('netIncome')}{f.get('unit', '조 원')}"
+            )
             lines.append(
-                f"- {f['period']}: 매출액 {rev_str}, 영업이익 {op_str}, 당기순이익 {net_str}, 영업이익률 {f['operatingMargin']}%"
+                f"- {f['period']} ({f.get('basis', 'CFS')}): 매출액 {rev_str}, 영업이익 {op_str}, 당기순이익 {net_str}, 영업이익률 {f['operatingMargin']}%"
             )
 
     peer_fin = evidence.get("peerFinancials") or []
@@ -100,30 +136,37 @@ def build_evidence_prompt(
     if peer_fin and peer_sum and len(companies) > 1:
         c1 = companies[1]
         lines.append(f"\n[{c1['name']} 핵심 실적 요약]: {peer_sum['trendSummary']}")
-        for f in peer_fin:
-            rev_str = f.get("revenueFormatted") or f"{f.get('revenue')}{f.get('unit', '조 원')}"
-            op_str = f.get("operatingProfitFormatted") or f"{f.get('operatingProfit')}{f.get('unit', '조 원')}"
-            lines.append(
-                f"- {f['period']}: 매출액 {rev_str}, 영업이익 {op_str}, 영업이익률 {f['operatingMargin']}%"
-            )
+        for tr in peer_sum.get("periodTransitions") or []:
+            lines.append(f"  * [{c1['name']} 구간 {tr['label']}]: {tr['summaryText']}")
 
     comparison = evidence.get("comparison")
     if comparison:
-        lines.append(f"\n[양사 핵심 비교 요약]: {comparison['summary']}")
+        lines.append(f"\n[양사 핵심 비교 요약 (비교가능여부={comparison.get('comparable', True)})]: {comparison['summary']}")
         for m in comparison.get("metrics") or []:
             lines.append(
                 f"- {m['metricName']}: {comparison['company1Name']}={m['comp1Value']} vs "
                 f"{comparison['company2Name']}={m['comp2Value']}"
             )
+        if intent == "compare":
+            lines.append(
+                "[비교 답변 지시사항]: 하단에 상세 비교표가 함께 표시되므로, 본문에서는 모든 숫자를 나열하지 말고 외형 규모·수익성(영업이익률)·밸류에이션 관점의 핵심 차이와 각 기업이 어떤 관점의 투자자에게 적합한지 3~4문장으로 간결하게 해설하세요."
+            )
 
     news = evidence.get("news") or []
     if news:
-        lines.append("\n[실시간 관련 뉴스 및 공시 요약]:")
+        lines.append("\n[실시간 관련 뉴스 제목 및 요약 스니펫 (원문 전체가 아니므로 과장 추론 금지)]:")
         for n in news[:4]:
             pub_str = f", {n['publisher']}" if n.get("publisher") else ""
             lines.append(f"- [{n['date']}{pub_str}] {n['title']}: {n['summary']}")
 
-    lines.append("\n위 실시간 데이터와 대화 맥락을 바탕으로 사용자의 질문에 자연스럽고 명확하게 한국어로 답변하세요.")
+    if intent == "summary":
+        lines.append(
+            "\n[요약 지시사항]: 직전 분석/비교 내용을 바탕으로 가장 중요한 핵심만 정확히 3줄('• 핵심 1...', '• 핵심 2...', '• 핵심 3...')로 간결하게 요약하세요."
+        )
+
+    lines.append(
+        "\n[최종 점검]: 1) 각 연도(2023→2024 vs 2024→2025) 수치를 절대 뒤섞지 말 것, 2) 근거에 없는 사업부 원인(공급망 최적화 등)을 지어내지 말 것, 3) 매수/매도 권고 표현을 쓰지 말 것."
+    )
     return "\n".join(lines)
 
 
@@ -133,7 +176,7 @@ async def generate_groq_response(
     topic_switched: bool,
     evidence: Dict[str, Any],
     history: Optional[List[Dict[str, str]]] = None,
-) -> Optional[Dict[str, str]]:
+) -> Optional[Dict[str, Any]]:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         return None
@@ -157,8 +200,8 @@ async def generate_groq_response(
         payload = {
             "model": model,
             "messages": chat_messages,
-            "temperature": 0.25,
-            "max_tokens": 950,
+            "temperature": 0.15,
+            "max_tokens": 900,
         }
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -167,7 +210,7 @@ async def generate_groq_response(
 
         try:
             if HAS_HTTPX:
-                async with httpx.AsyncClient(timeout=4.0) as client:
+                async with httpx.AsyncClient(timeout=4.5) as client:
                     resp = await client.post(
                         "https://api.groq.com/openai/v1/chat/completions",
                         headers=headers,
@@ -183,7 +226,7 @@ async def generate_groq_response(
                     headers=headers,
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=4.0) as r:
+                with urllib.request.urlopen(req, timeout=4.5) as r:
                     if r.status != 200:
                         continue
                     data = json.loads(r.read().decode("utf-8"))
@@ -195,7 +238,7 @@ async def generate_groq_response(
                 .strip()
             )
             if text:
-                return {"text": text, "model": model}
+                return {"text": text, "model": model, "mode": "groq"}
         except Exception:
             continue
 

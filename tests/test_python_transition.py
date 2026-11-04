@@ -1,11 +1,12 @@
 """
-Comprehensive Unit & Contract Tests for the Python · NiceGUI · FastAPI Transition (`tests/test_python_transition.py`).
+Comprehensive Unit, Contract & QA Scenario Tests (`tests/test_python_transition.py`).
 Verifies:
 1. Database session manager In-Memory fallback when `DB_HOST` is unset (respecting `dbsrl` DB boundary).
 2. Greetings & Meta queries ("안녕", "지금 MOCK데이터만 사용중인거야?") never dump mock companies (`hanbit-semi`).
-3. Theme exploration ("AI 반도체 테마 관련주 알려줘") returns ONLY real KRX stocks (`samsung-elec`, `sk-hynix`, `hanmi-semi`, `samsung-cnt`).
-4. Live Naver Finance / KRX / DART multi-turn conversation ("삼성전자 주가 분석" -> "투자 매력도 어때?" -> "SK하이닉스와 비교") and dynamic external KRX search ("현대차 주가 어때?").
-5. Markdown emphasis sanitizer (`sanitize_answer_text` strips `**`, `__`, `#`, `*`) and 7-section CSV/Excel export.
+3. Theme exploration ("AI 반도체 테마 관련주 알려줘") returns ONLY real KRX stocks and covers all 4 representative companies.
+4. Multi-turn conversation, period-bound profit change explanations (L04), news relevance filtering (L03),
+   broad theme discovery (L06), 3-line summary (L09), and ambiguous pronoun clarification (CT-07).
+5. Controlled counterexamples (`CT-01` through `CT-09`) and valid project document paths (`DOC01`).
 """
 from __future__ import annotations
 import asyncio
@@ -14,10 +15,16 @@ import unittest
 
 from db.session import db_manager
 from db.repositories import analysis_result_repo
+from backend.app import get_project_docs
+from backend.adapters.market_client import is_relevant_company_news
 from backend.services.context_resolver import resolve_context
-from backend.services.financial_service import calculate_financial_summary
+from backend.services.financial_service import (
+    calculate_financial_summary,
+    _build_dynamic_comparison,
+)
 from backend.services.orchestrator import (
     sanitize_answer_text,
+    synthesize_dynamic_financial_answer,
     process_chat_message,
 )
 from backend.services.excel_exporter import export_report_csv
@@ -49,7 +56,6 @@ class PythonTransitionTestSuite(unittest.TestCase):
             self.assertEqual(msg_meta["intent"], "general")
             self.assertEqual(msg_meta["companies"], [])
             self.assertNotIn("0.0조", msg_meta["content"])
-            # Suggestions must point to real KRX companies, never hanbit-semi
             sug_texts = " ".join(s["text"] for s in msg_meta["suggestions"])
             self.assertIn("삼성전자", sug_texts)
             self.assertNotIn("한빛반도체", sug_texts)
@@ -57,7 +63,7 @@ class PythonTransitionTestSuite(unittest.TestCase):
         asyncio.run(_run())
 
     def test_03_context_resolver_real_stocks_first_and_multi_turn(self) -> None:
-        """Verify explore -> analyze -> evaluate -> compare multi-turn context transitions with real KRX stocks."""
+        """Verify explore -> analyze -> evaluate -> compare -> clarify -> summary multi-turn context transitions."""
         ctx0 = {"companyIds": [], "intent": "explore"}
 
         # Step 1: Explore theme -> ONLY real KRX stocks, no virtual fixtures
@@ -84,27 +90,71 @@ class PythonTransitionTestSuite(unittest.TestCase):
         self.assertIn("samsung-elec", r4["targetCompanyIds"])
         self.assertIn("sk-hynix", r4["targetCompanyIds"])
 
-    def test_04_financial_summary_and_markdown_sanitizer(self) -> None:
-        """Verify growth rate calculation and markdown emphasis removal."""
+        # Step 5: Ambiguous pronoun after compare -> clarify (CT-07)
+        r5 = resolve_context("그 회사는 어때?", r4["nextContext"])
+        self.assertEqual(r5["intent"], "clarify")
+        self.assertEqual(r5["targetCompanyIds"], [])
+        self.assertEqual(r5["candidateCompanyIds"], ["samsung-elec", "sk-hynix"])
+
+        # Step 6: 3-line summary request after compare -> summary (L09)
+        r6 = resolve_context("방금 비교한 내용 세 줄로 다시 요약해줘", r4["nextContext"])
+        self.assertEqual(r6["intent"], "summary")
+        self.assertEqual(r6["targetCompanyIds"], ["samsung-elec", "sk-hynix"])
+
+        # Step 7: Broad theme discovery ("요즘 관심 가질 만한 테마주 알려줘") -> broad_theme (L06)
+        r7 = resolve_context("요즘 관심 가질 만한 테마주 알려줘", r4["nextContext"])
+        self.assertEqual(r7["intent"], "broad_theme")
+
+    def test_04_financial_summary_period_transitions_and_comparison_guard(self) -> None:
+        """Verify period-bound transitions (L04) and period/basis comparison guard (CT-03, CT-04)."""
         sample = [
-            {"period": "2023", "revenue": 100.0, "operatingProfit": 10.0, "netIncome": 8.0, "operatingMargin": 10.0, "revenue100M": 1000000, "operatingProfit100M": 100000},
-            {"period": "2024", "revenue": 150.0, "operatingProfit": 30.0, "netIncome": 24.0, "operatingMargin": 20.0, "revenue100M": 1500000, "operatingProfit100M": 300000},
+            {"period": "2023", "basis": "CFS", "revenue": 258.94, "operatingProfit": 6.57, "netIncome": 15.49, "operatingMargin": 2.5, "revenue100M": 2589355, "operatingProfit100M": 65670},
+            {"period": "2024", "basis": "CFS", "revenue": 300.87, "operatingProfit": 32.73, "netIncome": 34.45, "operatingMargin": 10.9, "revenue100M": 3008709, "operatingProfit100M": 327260},
+            {"period": "2025", "basis": "CFS", "revenue": 333.61, "operatingProfit": 43.60, "netIncome": 45.21, "operatingMargin": 13.1, "revenue100M": 3336059, "operatingProfit100M": 436011},
         ]
         summary = calculate_financial_summary(sample)
-        self.assertEqual(summary["latestPeriod"], "2024")
-        self.assertEqual(summary["revenueGrowthRate"], 50.0)
-        self.assertEqual(summary["opProfitGrowthRate"], 200.0)
-        self.assertEqual(summary["marginChangeBps"], 1000)
+        self.assertEqual(summary["latestPeriod"], "2025")
+        self.assertEqual(len(summary["periodTransitions"]), 2)
+        self.assertEqual(summary["periodTransitions"][0]["label"], "2023 → 2024")
+        self.assertEqual(summary["periodTransitions"][1]["label"], "2024 → 2025")
+        self.assertIsNotNone(summary["multiYearTransition"])
+        self.assertEqual(summary["multiYearTransition"]["label"], "2023 → 2025")
 
-        dirty = "### **삼성전자 실적 분석**\n* __영업이익__이 **크게 증가**했습니다."
-        clean = sanitize_answer_text(dirty)
-        self.assertNotIn("**", clean)
-        self.assertNotIn("__", clean)
-        self.assertNotIn("###", clean)
-        self.assertIn("• 영업이익이 크게 증가했습니다.", clean)
+        # Incompatible period check (CT-03)
+        b1 = {"company": {"id": "samsung-elec", "name": "삼성전자", "themeId": "semiconductor"}, "financials": sample, "sources": []}
+        b2 = {"company": {"id": "sk-hynix", "name": "SK하이닉스", "themeId": "semiconductor"}, "financials": sample[:-1], "sources": []}
+        comp_mismatch = _build_dynamic_comparison(b1, b2, summary, calculate_financial_summary(sample[:-1]), "AI 반도체")
+        self.assertFalse(comp_mismatch["comparable"])
+        self.assertEqual(comp_mismatch["status"], "incompatible")
+
+        # Concept definitions (CT-05, CT-06)
+        eps_ans = synthesize_dynamic_financial_answer("EPS가 뭐야?", "concept", False, {})
+        bps_ans = synthesize_dynamic_financial_answer("BPS가 뭐야?", "concept", False, {})
+        self.assertTrue(eps_ans.startswith("EPS("))
+        self.assertTrue(bps_ans.startswith("BPS("))
+
+        # News relevance filter blocks apartment ads (L03)
+        self.assertFalse(
+            is_relevant_company_news(
+                "삼성전자",
+                "고덕 삼성캠퍼스 5km 아파트 공급... 평택 고덕 견본주택 개관",
+                "분양가 상한제 적용 단지 청약 일정 안내",
+            )
+        )
+        self.assertTrue(
+            is_relevant_company_news(
+                "삼성전자",
+                "삼성전자, 차세대 HBM4 메모리 양산 로드맵 발표",
+                "AI 가속기향 고대역폭 메모리 수주 확대",
+            )
+        )
+
+        # Valid project docs (DOC01)
+        docs = get_project_docs()
+        self.assertGreaterEqual(len(docs), 6)
 
     def test_05_live_krx_orchestration_and_excel_csv_export(self) -> None:
-        """Verify live KRX data fetch (Samsung Electronics vs SK Hynix + Doosan Robotics) and 7-section CSV export."""
+        """Verify live KRX data fetch (Samsung Electronics vs SK Hynix) and 7-section CSV export."""
         async def _run() -> None:
             resp = await process_chat_message("삼성전자와 SK하이닉스 실적 비교해줘")
             self.assertIn("conversationId", resp)

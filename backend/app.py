@@ -34,25 +34,70 @@ except ImportError:
 
 def get_project_docs() -> List[Dict[str, str]]:
     root = Path(__file__).resolve().parent.parent
-    doc_files = [
-        ("README", "README.md", "프로젝트 개요 및 실행 가이드"),
-        ("TRANSITION_PLAN", "docs/05-nicegui-fastapi-transition-plan.md", "Python · NiceGUI · FastAPI 아키텍처 전환 이행 계획서"),
-        ("AGENTS", "AGENTS.md", "AI 에이전트 불변 규칙 및 협업 경계 (AGENTS.md)"),
-        ("PRD", "docs/01-prd.md", "01. 제품 요구사항 정의서 (PRD)"),
-        ("UX", "docs/02-ux-ia-flow.md", "02. 대화형 UX · IA · 캔버스 흐름 설계"),
-        ("ARCH", "docs/03-architecture-api-data.md", "03. 시스템 아키텍처 · API · 데이터 설계"),
-        ("TEST", "docs/04-test-plan-verification.md", "04. 테스트 전략 및 검증 보고서"),
+    doc_candidates = [
+        ("README", ["README.md", "docs/README.md"], "프로젝트 개요 및 실행 가이드"),
+        (
+            "TRANSITION_PLAN",
+            [
+                "docs/05-nicegui-fastapi-transition-plan.md",
+                "docs/기획_설계_전환계획/05-nicegui-fastapi-transition-plan.md",
+            ],
+            "Python · NiceGUI · FastAPI 아키텍처 전환 이행 계획서",
+        ),
+        ("AGENTS", ["AGENTS.md"], "AI 에이전트 불변 규칙 및 협업 경계 (AGENTS.md)"),
+        (
+            "PRD",
+            [
+                "docs/00-prd-and-specs/01-종합_설계서_PRD.md",
+                "docs/기획_설계_전환계획/01-종합_설계서_PRD.md",
+            ],
+            "01. 종합 제품 요구사항 정의서 (PRD)",
+        ),
+        (
+            "SPEC",
+            [
+                "docs/00-prd-and-specs/02-통합_구현명세서_v2.md",
+                "docs/기획_설계_전환계획/02-통합_구현명세서_v2.md",
+            ],
+            "02. 통합 구현 명세서 v2",
+        ),
+        (
+            "UX_FLOW",
+            [
+                "docs/00-prd-and-specs/04-사용자_흐름_설계서.md",
+                "docs/기획_설계_전환계획/04-사용자_흐름_설계서.md",
+            ],
+            "03. 대화형 UX · IA · 캔버스 흐름 설계서",
+        ),
+        (
+            "ARCH",
+            [
+                "docs/00-prd-and-specs/05-기술스택_아키텍처_요약서.md",
+                "docs/01-architecture/system-architecture.md",
+            ],
+            "04. 기술 스택 및 시스템 아키텍처 설계",
+        ),
+        (
+            "QA_REPORT",
+            [
+                "docs/검수/2026-11-04_시나리오검수/실제답변_UIUX_시나리오검수_보고서.md",
+                "docs/00-prd-and-specs/03-멀티턴_대화_수용테스트집.md",
+            ],
+            "05. 실제 답변 · UI/UX 시나리오 검수 및 수용 테스트",
+        ),
     ]
     result = []
-    for doc_id, rel_path, title in doc_files:
-        full_path = root / rel_path
-        if full_path.exists():
-            result.append({
-                "id": doc_id,
-                "title": title,
-                "path": rel_path,
-                "content": full_path.read_text(encoding="utf-8", errors="ignore"),
-            })
+    for doc_id, rel_paths, title in doc_candidates:
+        for rel_path in rel_paths:
+            full_path = root / rel_path
+            if full_path.exists():
+                result.append({
+                    "id": doc_id,
+                    "title": title,
+                    "path": rel_path,
+                    "content": full_path.read_text(encoding="utf-8", errors="ignore"),
+                })
+                break
     return result
 
 

@@ -1188,6 +1188,7 @@ def _make_period_rows(rows_100m: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "operatingProfitFormatted": _fmt_100m(op_100m),
             "netIncomeFormatted": _fmt_100m(net_100m),
             "unit": unit_label,
+            "basis": str(r.get("basis", "CFS")),
         })
     return out
 
@@ -1255,7 +1256,8 @@ def get_normalized_financials(company_id: str) -> List[Dict[str, Any]]:
 
     raw_items = COMPANY_FINANCIALS.get(company_id) or []
     if not raw_items:
-        return _make_period_rows(DEFAULT_PERIOD_FINANCIALS_100M["samsung-elec"])
+        # CT-02 Fix: Never return another company's (e.g., Samsung Electronics) financials when a company has no catalog fixtures!
+        return []
 
     by_period: Dict[str, Dict[str, Any]] = {}
     for item in raw_items:

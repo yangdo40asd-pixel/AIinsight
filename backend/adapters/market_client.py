@@ -1,11 +1,11 @@
 """
-Live Market Data Client (Naver Finance Mobile API / OpenDART / KRX normalized adapter).
-- Fetches `/basic`, `/integration` (totalInfos: 시가총액, PER, PBR, EPS, BPS, 외국인소진율),
-  `/finance/annual`, `/finance/quarter`, `/news/stock`, and `/chart/domestic/item/.../day`.
-- Fixes `isConsensus` ('N' vs 'Y') parsing so multi-year (2023~2025/2026E) and multi-quarter
-  financial trends and YoY growth rates are calculated 100% accurately.
-- Supports dynamic KRX stock search via `https://ac.stock.naver.com/ac?q=...&target=stock`
-  so ANY listed KOSPI/KOSDAQ company can be queried in real time.
+Live Market Data Client (Naver Finance Mobile API / KRX / DART aggregated adapter).
+- Fixes CT-01: When net income (`당기순이익`) is missing in source data, preserves `netIncome: None`
+  instead of fabricating `operatingProfit * 0.78`.
+- Fixes L03 (News Relevance Filter): Filters out unrelated real-estate/apartment advertisements
+  ("아파트 공급", "분양", "견본주택" 등) and tags news relevance so irrelevant articles are not
+  misinterpreted as corporate facility expansion.
+- Clearly labels source provenance ("네이버 금융 집계 시세·K-IFRS 재무" vs "언론사 뉴스 요약").
 """
 from __future__ import annotations
 import json
@@ -123,6 +123,13 @@ COMPANY_NAME_MAP: Dict[str, str] = {
     "hyundai-rotem": "현대로템",
 }
 
+# Noise keywords to filter out real-estate ads or unrelated articles that merely mention a campus/brand name
+IRRELEVANT_NEWS_KEYWORDS: List[str] = [
+    "아파트", "분양", "견본주택", "모델하우스", "오피스텔", "청약", "입주자",
+    "전세", "월세", "재건축", "재개발", "주상복합", "생활형숙박시설", "타운하우스",
+    "부고", "인사", "오늘의 운세", "로또",
+]
+
 _MARKET_CACHE: Dict[str, Dict[str, Any]] = {}
 CACHE_TTL_SECONDS = 300.0  # 5 minutes
 
@@ -160,7 +167,7 @@ def is_real_stock(company_id_or_name: str) -> bool:
 
 
 def _parse_num(val: Optional[str]) -> Optional[float]:
-    if val is None or val == "-" or val == "":
+    if val is None or val == "-" or val == "" or val == "N/A":
         return None
     cleaned = str(val).replace(",", "").replace("%", "").replace("원", "").replace("배", "").strip()
     try:
@@ -222,12 +229,28 @@ def search_krx_stock_sync(keyword: str) -> Optional[Dict[str, str]]:
     return None
 
 
+def is_relevant_company_news(title: str, body: str, company_name: str) -> bool:
+    """Filters out unrelated real estate ads or generic noise that only tangentially mention a brand/campus."""
+    combined = f"{title} {body}".lower()
+    if any(noise in combined for noise in IRRELEVANT_NEWS_KEYWORDS):
+        return False
+    # Prefer articles that mention the company name or core corporate/financial events
+    cname_lower = (company_name or "").lower()
+    business_Terms = [
+        "실적", "매출", "영업이익", "영업손실", "수주", "공시", "계약", "투자", "개발",
+        "양산", "공급", "점유율", "목표가", "투자의견", "주가", "배당", "자사주", "합병",
+        "HBM", "반도체", "배터리", "로봇", "변압기", "전력", "수출",
+    ]
+    if cname_lower and cname_lower in combined:
+        return True
+    return any(term.lower() in combined for term in business_Terms)
+
+
 def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
     if not isinstance(finance_data, dict) or not isinstance(finance_data.get("financeInfo"), dict):
         return {"financials": [], "metrics": {}, "unitLabel": "조 원"}
     info = finance_data["financeInfo"]
     raw_titles = info.get("trTitleList") or []
-    # Include confirmed periods ('N') plus consensus ('Y') if actual rows exist
     titles = [t for t in raw_titles if t.get("isConsensus") != "Y"]
     if len(titles) < 3 and raw_titles:
         titles = raw_titles
@@ -272,14 +295,15 @@ def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
                 if opm is not None
                 else (round((op_100m / rev_100m) * 1000) / 10 if rev_100m != 0 else 0.0)
             )
-            net_val_100m = net_100m if net_100m is not None else round(op_100m * 0.78, 1)
+            # CT-01 Fix: Never fabricate netIncome when net_100m is None! Keep None explicitly.
             raw_items.append({
                 "period": period,
                 "rev100M": rev_100m,
                 "op100M": op_100m,
-                "net100M": net_val_100m,
+                "net100M": net_100m,
                 "operatingMargin": operating_margin,
                 "isConsensus": is_cons,
+                "basis": "CFS",
             })
 
         if not is_cons:
@@ -290,7 +314,6 @@ def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
             if opm is not None:
                 latest_opm = opm
 
-    # Determine appropriate unit: if max revenue >= 5,000억 (0.5조), use 조 원; otherwise use 억 원
     max_rev_100m = max((abs(x["rev100M"]) for x in raw_items), default=0.0)
     use_trillion = max_rev_100m >= 5000.0
     unit_label = "조 원" if use_trillion else "억 원"
@@ -303,11 +326,11 @@ def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
         if use_trillion:
             rev_val = round((rev_100m / 10000.0) * 100) / 100
             op_val = round((op_100m / 10000.0) * 100) / 100
-            net_val = round((net_100m / 10000.0) * 100) / 100
+            net_val = round((net_100m / 10000.0) * 100) / 100 if net_100m is not None else None
         else:
             rev_val = round(rev_100m, 1)
             op_val = round(op_100m, 1)
-            net_val = round(net_100m, 1)
+            net_val = round(net_100m, 1) if net_100m is not None else None
 
         financials.append({
             "period": item["period"],
@@ -320,8 +343,10 @@ def _parse_financial_sheet(finance_data: Any) -> Dict[str, Any]:
             "netIncome100M": net_100m,
             "revenueFormatted": format_krw_100m(rev_100m),
             "operatingProfitFormatted": format_krw_100m(op_100m),
-            "netIncomeFormatted": format_krw_100m(net_100m),
+            "netIncomeFormatted": format_krw_100m(net_100m) if net_100m is not None else "미공시",
             "unit": unit_label,
+            "basis": item.get("basis", "CFS"),
+            "isConsensus": item.get("isConsensus", False),
         })
 
     return {
@@ -346,7 +371,11 @@ def _build_live_snapshot(
     current_price = str(basic_data.get("closePrice", "-"))
     change_price = str(basic_data.get("compareToPreviousClosePrice", "0"))
     raw_ratio = str(basic_data.get("fluctuationsRatio", "0"))
-    change_rate = f"+{raw_ratio}%" if not raw_ratio.startswith("-") and raw_ratio != "0" and not raw_ratio.startswith("+") else f"{raw_ratio}%"
+    change_rate = (
+        f"+{raw_ratio}%"
+        if not raw_ratio.startswith("-") and raw_ratio != "0" and not raw_ratio.startswith("+")
+        else f"{raw_ratio}%"
+    )
     today_str = datetime.now().strftime("%Y.%m.%d")
 
     market_cap = "-"
@@ -447,35 +476,37 @@ def _build_live_snapshot(
         },
     ]
     if financials:
-        latest_f = financials[-1]
-        cited_facts.append({
-            "label": f"최근 실적 ({latest_f['period']})",
-            "value": f"매출 {latest_f['revenueFormatted']}, 영업이익 {latest_f['operatingProfitFormatted']} (영업이익률 {latest_f['operatingMargin']}%)",
-        })
+        for f_row in financials[-3:]:
+            cited_facts.append({
+                "label": f"{f_row['period']} 연결 실적",
+                "value": f"매출 {f_row['revenueFormatted']}, 영업손익 {f_row['operatingProfitFormatted']} (이익률 {f_row['operatingMargin']}%)",
+            })
 
     news: List[Dict[str, Any]] = []
     sources: List[Dict[str, Any]] = [
         {
             "sourceId": f"src-live-naver-fin-{ticker}",
-            "title": f"{company_name}({ticker}) 실시간 시세 및 K-IFRS 연결 재무제표",
-            "publisher": "네이버 금융 · 금융감독원 전자공시(DART) 실시간 연동",
+            "title": f"{company_name}({ticker}) K-IFRS 재무제표 및 시세",
+            "shortLabel": f"{company_name} · 재무/시세 ({today_str})",
+            "companyName": company_name,
+            "publisher": "네이버 금융 집계 (KRX 시세 · FnGuide/DART 연결재무)",
             "date": today_str,
             "type": "financial_statement",
             "url": f"https://finance.naver.com/item/main.naver?code={ticker}",
             "citedFacts": cited_facts,
-            "formula": "PER = 현재 주가 ÷ 주당순이익(EPS), PBR = 현재 주가 ÷ 주당순자산(BPS), 영업이익률(%) = (영업이익 ÷ 매출액) × 100",
-            "snippet": corp_summary or f"{company_name}({ticker})의 실시간 KRX 거래소 시세 및 최근 결산/분기 K-IFRS 연결 재무제표 데이터입니다.",
+            "formula": "매출·영업이익 증감률(%) = ((당기 - 전기) ÷ |전기|) × 100, 영업이익률(%) = (영업이익 ÷ 매출액) × 100",
+            "snippet": corp_summary or f"{company_name}({ticker})의 네이버 금융 집계 거래소 시세 및 최근 결산/분기 연결 재무제표입니다.",
         }
     ]
 
     if isinstance(news_data, list):
-        top_clusters = news_data[:5]
-        for idx, cluster in enumerate(top_clusters):
+        for idx, cluster in enumerate(news_data):
+            if len(news) >= 4:
+                break
             items = cluster.get("items") or []
             item = items[0] if items else (cluster if isinstance(cluster, dict) and cluster.get("title") else None)
             if not item:
                 continue
-            src_id = f"src-live-news-{ticker}-{idx + 1}"
             raw_dt = str(item.get("datetime", ""))
             date_str = f"{raw_dt[0:4]}.{raw_dt[4:6]}.{raw_dt[6:8]}" if len(raw_dt) >= 8 else today_str
             title = (
@@ -490,6 +521,11 @@ def _build_live_snapshot(
                 .replace("&#39;", "'")
                 .replace("&amp;", "&")
             )
+            # L03 Fix: Skip unrelated real-estate/apartment advertisements or tangential noise
+            if not is_relevant_company_news(title, body, company_name):
+                continue
+
+            src_id = f"src-live-news-{ticker}-{len(news) + 1}"
             office_id = item.get("officeId", "")
             article_id = item.get("articleId", "")
             article_url = (
@@ -498,30 +534,48 @@ def _build_live_snapshot(
                 else f"https://finance.naver.com/item/news.naver?code={ticker}"
             )
             office_name = item.get("officeName", "언론사")
+            short_title = title[:18] + "…" if len(title) > 18 else title
 
             news.append({
-                "id": f"news-live-{ticker}-{idx + 1}",
+                "id": f"news-live-{ticker}-{len(news) + 1}",
                 "title": title,
                 "date": date_str,
                 "sourceId": src_id,
                 "summary": body,
                 "publisher": office_name,
                 "articleUrl": article_url,
+                "companyName": company_name,
             })
 
             sources.append({
                 "sourceId": src_id,
                 "title": title,
-                "publisher": office_name,
+                "shortLabel": f"{company_name} 뉴스 · {office_name} ({date_str})",
+                "companyName": company_name,
+                "publisher": f"{office_name} (뉴스 요약)",
                 "date": date_str,
                 "type": "news",
                 "url": article_url,
                 "citedFacts": [
                     {"label": "보도 일자 / 언론사", "value": f"{date_str} / {office_name}"},
-                    {"label": "관련 종목", "value": f"{company_name} ({ticker})"},
+                    {"label": "기사 제목", "value": short_title},
+                    {"label": "주의사항", "value": "뉴스 검색 요약본(snippet)이며 원문 전체나 확정 공시가 아닐 수 있습니다."},
                 ],
                 "snippet": body,
             })
+
+    # Detect PER distortion (e.g., PER > 100 or negative ROE/deficit)
+    per_num = _parse_num(per)
+    per_warning = None
+    if per_num is not None and per_num >= 80:
+        per_warning = (
+            f"현재 PER({per})은 최근 순이익 급감(또는 일시적 비용 반영)에 따른 분모(EPS) 축소 영향으로 높게 산출된 수치이므로, "
+            "단순 배수만으로 과대평가를 단정하지 말고 영업이익 회복 추이와 PBR을 함께 비교해야 합니다."
+        )
+    elif per in ("-", "N/A") or (latest_roe is not None and latest_roe < 0):
+        per_warning = (
+            "최근 당기순손실(적자) 구간으로 인해 PER 산출이 제한되므로, 매출 성장률과 적자 축소(BEP 전환) 추이를 중심으로 살펴봐야 합니다."
+        )
 
     return {
         "ticker": ticker,
@@ -541,6 +595,7 @@ def _build_live_snapshot(
         "roe": f"{latest_roe}%" if latest_roe is not None else "-",
         "debtRatio": f"{latest_debt}%" if latest_debt is not None else "-",
         "operatingMarginLatest": f"{latest_opm}%" if latest_opm is not None else "-",
+        "perWarning": per_warning,
         "unitLabel": unit_label,
         "financials": financials,
         "annualFinancials": annual_financials,
@@ -571,7 +626,7 @@ async def fetch_live_market_data(company_id: str, company_name: str = "") -> Opt
     integration_url = f"https://m.stock.naver.com/api/stock/{ticker}/integration"
     annual_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/annual"
     quarter_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/quarter"
-    news_url = f"https://m.stock.naver.com/api/news/stock/{ticker}?pageSize=5&page=1"
+    news_url = f"https://m.stock.naver.com/api/news/stock/{ticker}?pageSize=8&page=1"
     api_chart_url = f"https://api.stock.naver.com/chart/domestic/item/{ticker}/day?startDateTime={start_str}0000&endDateTime={end_str}2359"
     price_url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=60&page=1"
 

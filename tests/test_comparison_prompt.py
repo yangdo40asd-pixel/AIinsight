@@ -136,7 +136,11 @@ class ComparisonPromptTests(unittest.TestCase):
             "2024년 연간 실적에서 삼성전자는 매출 규모가 크고, SK하이닉스는 수익성 지표가 높게 나타났습니다.\n\n"
             "실적 흐름: 삼성전자의 매출액은 300.87조 원으로 SK하이닉스(66.19조 원)보다 약 4.5배 많습니다."
         )
-        bad_reasons = validate_generated_answer(bad_draft, prompt_view)
+        # An old snapshot without derived evidence must still reject self-
+        # calculated quantities, even when the arithmetic seems plausible.
+        legacy_view = deepcopy(prompt_view)
+        legacy_view['comparison'].pop('derivedFacts', None)
+        bad_reasons = validate_generated_answer(bad_draft, legacy_view)
         self.assertIn('unsupported_quantity:4.5배', bad_reasons)
 
         good_draft = (

@@ -1,0 +1,48 @@
+- main:
+  - generic: 합성 표시 검수 · 실제 조회/AI 답변 아님 · 추가 외부 호출 없음
+  - generic: SK하이닉스
+  - generic: "000660"
+  - generic: HBM 선도 — 글로벌 HBM3E 및 고용량 서버 D램 시장을 주도하는 선도 메모리 기업.
+  - button "엑셀 다운로드":
+    - img: download
+    - generic: 엑셀 다운로드
+  - button "캔버스닫기":
+    - img: close
+  - button "주가 · 밸류에이션":
+    - img: show_chart
+    - generic: 주가 · 밸류에이션
+  - button "실적 · 재무 추이":
+    - img: bar_chart
+    - generic: 실적 · 재무 추이
+  - button "뉴스 · 공시 근거":
+    - img: newspaper
+    - generic: 뉴스 · 공시 근거
+  - generic: 1,262,000원
+  - generic: 전일대비 미확인 (등락률 미확인)
+  - generic: "조회 시각: 2026.11.05 22:17"
+  - generic: 일별 주가 추이 (네이버 증권 조회)
+  - button "1개월":
+    - generic: 1개월
+  - button "3개월":
+    - generic: 3개월
+  - button "1년":
+    - generic: 1년
+  - button "전체":
+    - generic: 전체
+  - generic: 핵심 투자지표 및 밸류에이션 가이드
+  - generic: 시가총액
+  - generic: 921조 8,814억
+  - generic: 외국인 지분율
+  - generic: 48.46%
+  - generic: PER (주가수익비율)
+  - generic: help_outline
+  - generic: 5.63배
+  - generic: PBR (주가순자산비율)
+  - generic: help_outline
+  - generic: 3.42배
+  - generic: ROE (자기자본이익률)
+  - generic: help_outline
+  - generic: 44.15%
+  - generic: 부채비율
+  - generic: help_outline
+  - generic: 45.95%

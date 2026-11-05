@@ -88,8 +88,8 @@ def normalize_financial_rows_unit(
         op_100m = _to_100m(r, 'operatingProfit')
         net_100m = _to_100m(r, 'netIncome')
 
-        rev_norm = round((rev_100m or 0.0) / divisor, 2) if rev_100m is not None else 0.0
-        op_norm = round((op_100m or 0.0) / divisor, 2) if op_100m is not None else 0.0
+        rev_norm = round(rev_100m / divisor, 2) if rev_100m is not None else None
+        op_norm = round(op_100m / divisor, 2) if op_100m is not None else None
         net_norm = round(net_100m / divisor, 2) if net_100m is not None else None
 
         item['normalizedUnit'] = target_unit
@@ -282,6 +282,16 @@ def build_financial_chart_options(
                 "splitLine": {"lineStyle": {"color": "#cbd5e1", "type": "dashed"}},
             },
             "series": series,
+            # In a narrow canvas four legend entries need their own area;
+            # period labels must never be covered by a wrapped legend.
+            "media": [{
+                "query": {"maxWidth": 420},
+                "option": {
+                    "legend": {"orient": "vertical", "left": "center", "bottom": 0, "itemGap": 6},
+                    "grid": {"left": "16%", "right": "6%", "top": "12%", "bottom": 150},
+                    "xAxis": {"axisLabel": {"rotate": 25, "fontSize": 10, "interval": 0, "hideOverlap": False}},
+                },
+            }],
         },
     }
 

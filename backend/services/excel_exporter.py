@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from backend.services.result_data import resolve_company_view
 from backend.services.basis_presentation import basis_label, basis_source_label
+from backend.adapters.market_client import quote_change_fields
 
 try:
     import openpyxl
@@ -44,12 +45,13 @@ def build_report_rows(result: Dict[str, Any], company_id: Optional[str] = None) 
     rows.append(["[2. 실시간 시세 및 밸류에이션 스냅샷]"])
     if quote:
         quote_avail = bool(quote.get("quoteAvailable", quote.get("currentPrice") not in (None, "", "-", "0")))
+        changes = quote_change_fields(quote)
         rows.append(["종목명(종목코드)", "현재가", "전일대비", "등락률", "시가총액", "PER", "PBR", "ROE", "부채비율", "외국인소진율"])
         rows.append([
             f"{quote.get('companyName', comp_name)} ({quote.get('ticker', '-')})",
             f"{quote.get('currentPrice')}원" if quote_avail else "현재가 미확인",
-            f"{quote.get('changePrice')}원" if quote_avail else "미확인",
-            str(quote.get("changeRate", "-")) if quote_avail else "미확인",
+            f"{changes['changePrice']}원" if quote_avail and changes['changePrice'] is not None else "미확인",
+            str(changes['changeRate']) if quote_avail and changes['changeRate'] is not None else "미확인",
             str(quote.get("marketCap", "-")),
             str(quote.get("per", "-")),
             str(quote.get("pbr", "-")),

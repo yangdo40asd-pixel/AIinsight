@@ -398,7 +398,7 @@ class ChatViewController:
             table_view = (
                 build_comparison_table_view(
                     comparison,
-                    message=str((result_obj or {}).get("question") or msg.get("content") or ""),
+                    message=str((result_obj or {}).get("question") or msg.get("question") or ""),
                     live_quotes=live_quotes,
                     companies=companies,
                 )
@@ -414,13 +414,15 @@ class ChatViewController:
                         )
                     if table_view.get("basisCaption"):
                         ui.label(table_view["basisCaption"]).classes("text-[11px] text-slate-500")
+                    if table_view.get("quoteCaption"):
+                        ui.label(table_view["quoteCaption"]).classes("text-xs text-slate-600")
 
                     with ui.element("div").classes(
                         "w-full grid grid-cols-12 items-center py-1.5 px-2 bg-slate-100 rounded-md border-b border-slate-200 text-[11px] font-bold text-slate-700 gap-2"
                     ):
                         ui.label(table_view["columns"][0]).classes("col-span-4 text-left text-slate-600")
-                        ui.label(table_view["columns"][1]).classes("col-span-4 text-right truncate")
-                        ui.label(table_view["columns"][2]).classes("col-span-4 text-right truncate")
+                        ui.label(table_view["columns"][1]).classes("col-span-4 text-right min-w-0 break-words")
+                        ui.label(table_view["columns"][2]).classes("col-span-4 text-right min-w-0 break-words")
 
                     for r in table_view["rows"]:
                         with ui.element("div").classes(
@@ -430,10 +432,10 @@ class ChatViewController:
                                 "col-span-4 text-left text-slate-600 font-medium break-keep"
                             )
                             ui.label(str(r.get("comp1Value", "-"))).classes(
-                                "col-span-4 text-right font-semibold text-slate-900 tabular-nums"
+                                "col-span-4 text-right min-w-0 break-all font-semibold text-slate-900 tabular-nums"
                             )
                             ui.label(str(r.get("comp2Value", "-"))).classes(
-                                "col-span-4 text-right font-semibold text-slate-900 tabular-nums"
+                                "col-span-4 text-right min-w-0 break-all font-semibold text-slate-900 tabular-nums"
                             )
 
             # Sources Bar with Distinct Per-Company/Document Labels & Turn-Scope Distinction (UI01 / P08-V5)

@@ -1,0 +1,76 @@
+- main:
+  - generic: 합성 표시 검수 · 실제 조회/AI 답변 아님 · 추가 외부 호출 없음
+  - generic: SK하이닉스
+  - generic: "000660"
+  - generic: HBM 선도 — 글로벌 HBM3E 및 고용량 서버 D램 시장을 주도하는 선도 메모리 기업.
+  - button "엑셀 다운로드":
+    - img: download
+    - generic: 엑셀 다운로드
+  - button "캔버스닫기":
+    - img: close
+  - button "주가 · 밸류에이션":
+    - img: show_chart
+    - generic: 주가 · 밸류에이션
+  - button "실적 · 재무 추이":
+    - img: bar_chart
+    - generic: 실적 · 재무 추이
+  - button "뉴스 · 공시 근거":
+    - img: newspaper
+    - generic: 뉴스 · 공시 근거
+  - generic: "SK하이닉스 매출액 · 영업이익 추이 (단위: 조 원)"
+  - button "연간 결산":
+    - generic: 연간 결산
+  - button "분기 실적":
+    - generic: 분기 실적
+  - button "최근 3기":
+    - generic: 최근 3기
+  - button "최근 4기":
+    - generic: 최근 4기
+  - button "추정치(E) 포함":
+    - generic: 추정치(E) 포함
+  - generic: ※ 점선 테두리 막대는 증권사 컨센서스 추정치((E) 예상)이며 확정 결산 실적이 아닙니다.
+  - generic: "손익계산서 요약 · 기간별 기준 확인 (단위: 조 원, %)"
+  - table:
+    - rowgroup:
+      - row "기간 구분 회계 기준 매출액(조 원) 영업이익(조 원) 당기순이익(조 원) 영업이익률(%)":
+        - columnheader "기간"
+        - columnheader "구분"
+        - columnheader "회계 기준"
+        - columnheader "매출액(조 원)"
+        - columnheader "영업이익(조 원)"
+        - columnheader "당기순이익(조 원)"
+        - columnheader "영업이익률(%)"
+    - rowgroup:
+      - row "2023.12 확정 연결(CFS) 미확인 미확인 -9.14 -23.59%":
+        - cell "2023.12"
+        - cell "확정"
+        - cell "연결(CFS)"
+        - cell "미확인"
+        - cell "미확인"
+        - cell "-9.14"
+        - cell "-23.59%"
+      - row "2024.12 확정 연결(CFS) 미확인 미확인 19.80 35.45%":
+        - cell "2024.12"
+        - cell "확정"
+        - cell "연결(CFS)"
+        - cell "미확인"
+        - cell "미확인"
+        - cell "19.80"
+        - cell "35.45%"
+      - row "2025.12 확정 연결(CFS) 미확인 미확인 42.95 48.59%":
+        - cell "2025.12"
+        - cell "확정"
+        - cell "연결(CFS)"
+        - cell "미확인"
+        - cell "미확인"
+        - cell "42.95"
+        - cell "48.59%"
+      - row "2026.12(E) 예상(E) 미확인 미확인 미확인 255.65 77.97%":
+        - cell "2026.12(E)"
+        - cell "예상(E)"
+        - cell "미확인"
+        - cell "미확인"
+        - cell "미확인"
+        - cell "255.65"
+        - cell "77.97%"
+  - generic: "기준 근거 · 2023.12: src-dart-basis-000660-2025 / 2024.12: src-dart-basis-000660-2025 / 2025.12: src-dart-basis-000660-2025 / 2026.12(E): 미확인"

@@ -129,6 +129,7 @@ def build_comparison_table_view(
     comp1_name = str(comparison.get('company1Name') or '기업 1').strip()
     comp2_name = str(comparison.get('company2Name') or '기업 2').strip()
     selection = comparison.get('selection') if isinstance(comparison.get('selection'), dict) else {}
+    message = message or str(selection.get('requestMessage') or '')
 
     if selection:
         to_period = str(selection.get('toPeriod') or '미확인')
@@ -138,15 +139,16 @@ def build_comparison_table_view(
         basis_text = basis_label(selection.get('basis'))
         row1 = selection.get('company1Row') if isinstance(selection.get('company1Row'), dict) else {}
         row2 = selection.get('company2Row') if isinstance(selection.get('company2Row'), dict) else {}
-        unit_text = str(selection.get('unit') or row1.get('unit') or row2.get('unit') or selection.get('currency') or '단위 미확인')
-        scope_caption = f"선택 기간: {period_text} · {period_type_text} · 회계 기준: {basis_text} · 단위: {unit_text}"
+        unit_text = selection.get('unit') or row1.get('unit') or row2.get('unit')
+        unit_caption = f"단위: {unit_text}" if unit_text else f"통화: {selection.get('currency') or '미확인'} · 금액 단위는 각 셀 표기"
+        scope_caption = f"선택 기간: {period_text} · {period_type_text} · 회계 기준: {basis_text} · {unit_caption}"
         basis_caption = (
             basis_sources_caption([row1, row2])
             if (row1 and row2)
             else ""
         )
     else:
-        scope_caption = "선택 기간: 최신 비교 기준 · 회계 기준: 공시 기준 · 단위: 원화"
+        scope_caption = "선택 기간·회계 기준·통화: 저장 자료에서 확인 필요"
         basis_caption = ""
 
     wants_quote = bool(_QUOTE_METRIC_KEYWORDS.search(message or ''))
@@ -162,21 +164,22 @@ def build_comparison_table_view(
         if m_name == '핵심 비교 결론':
             continue
 
-        is_bundled_quote = m_name in {'시가총액 · 외국인 지분율', 'PER / PBR / ROE'}
-        is_single_quote = m_name in {'시가총액', '외국인 지분율', 'PER', 'PBR', 'ROE', '현재가', '부채비율'}
-
-        if (is_bundled_quote or is_single_quote) and has_structured_selection and not wants_quote:
+        is_quote = bool(_QUOTE_METRIC_KEYWORDS.search(m_name)) or '부채비율' in m_name
+        if is_quote and has_structured_selection and not wants_quote:
             continue
 
         c1_val = _strip_company_prefix(m.get('comp1Value', '-'), comp1_name)
         c2_val = _strip_company_prefix(m.get('comp2Value', '-'), comp2_name)
 
         if m_name == '시가총액 · 외국인 지분율':
+            # Older saved results used "market cap (외인 percentage)".
+            c1_val = re.sub(r'\s*\(외인\s+([^)]*)\)$', r' / 외국인 \1', c1_val)
+            c2_val = re.sub(r'\s*\(외인\s+([^)]*)\)$', r' / 외국인 \1', c2_val)
             split_rows = _split_slash_or_dot_values(c1_val, c2_val, ['시가총액', '외국인 지분율'])
             if split_rows:
                 rows.extend(split_rows)
                 continue
-        elif m_name == 'PER / PBR / ROE':
+        elif all(name in m_name.upper() for name in ('PER', 'PBR', 'ROE')):
             split_rows = _split_slash_or_dot_values(c1_val, c2_val, ['PER', 'PBR', 'ROE'])
             if split_rows:
                 rows.extend(split_rows)
@@ -196,6 +199,9 @@ def build_comparison_table_view(
         'columns': ['지표', comp1_name, comp2_name],
         'scopeCaption': scope_caption,
         'basisCaption': basis_caption,
+        'quoteCaption': ('시세·투자지표는 재무 비교 기간과 별도입니다. ' + ' / '.join(
+            f"{company.get('name', '-')}: 조회 시각 {(live_quotes or {}).get(company.get('id'), {}).get('fetchedAt') or '미확인'}"
+            for company in (companies or [])[:2])) if any(_QUOTE_METRIC_KEYWORDS.search(r['metricName']) for r in rows) else '',
         'summary': str(comparison.get('summary') or '').strip(),
         'rows': rows,
     }

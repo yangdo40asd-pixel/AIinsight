@@ -1,0 +1,270 @@
+[
+  {
+    "documentWidth": 768,
+    "rows": [
+      {
+        "cells": [
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 68,
+            "right": 271.328125,
+            "scrollWidth": 203,
+            "text": "지표",
+            "weight": "700"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.372 0.044 257.287)",
+            "left": 279.328125,
+            "right": 482.65625,
+            "scrollWidth": 203,
+            "text": "SK하이닉스",
+            "weight": "700"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.372 0.044 257.287)",
+            "left": 490.65625,
+            "right": 693.984375,
+            "scrollWidth": 203,
+            "text": "삼성전자",
+            "weight": "700"
+          }
+        ],
+        "right": 702
+      },
+      {
+        "cells": [
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 68,
+            "right": 271.328125,
+            "scrollWidth": 203,
+            "text": "최근 매출액 (2024.12 기준)",
+            "weight": "500"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 279.328125,
+            "right": 482.65625,
+            "scrollWidth": 203,
+            "text": "66.19조 원",
+            "weight": "600"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 490.65625,
+            "right": 693.984375,
+            "scrollWidth": 203,
+            "text": "300.9조 원",
+            "weight": "600"
+          }
+        ],
+        "right": 702
+      },
+      {
+        "cells": [
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 68,
+            "right": 271.328125,
+            "scrollWidth": 203,
+            "text": "최근 영업이익 (각 비교 기간 명시)",
+            "weight": "500"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 279.328125,
+            "right": 482.65625,
+            "scrollWidth": 203,
+            "text": "23.47조 원",
+            "weight": "600"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 490.65625,
+            "right": 693.984375,
+            "scrollWidth": 203,
+            "text": "32.73조 원",
+            "weight": "600"
+          }
+        ],
+        "right": 702
+      },
+      {
+        "cells": [
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 68,
+            "right": 271.328125,
+            "scrollWidth": 203,
+            "text": "영업이익률 (수익성)",
+            "weight": "500"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 279.328125,
+            "right": 482.65625,
+            "scrollWidth": 203,
+            "text": "35.45%",
+            "weight": "600"
+          },
+          {
+            "clientWidth": 203,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 490.65625,
+            "right": 693.984375,
+            "scrollWidth": 203,
+            "text": "10.88%",
+            "weight": "600"
+          }
+        ],
+        "right": 702
+      }
+    ],
+    "width": 768
+  },
+  {
+    "documentWidth": 390,
+    "rows": [
+      {
+        "cells": [
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 56,
+            "right": 141.328125,
+            "scrollWidth": 85,
+            "text": "지표",
+            "weight": "700"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.372 0.044 257.287)",
+            "left": 149.328125,
+            "right": 234.65625,
+            "scrollWidth": 85,
+            "text": "SK하이닉스",
+            "weight": "700"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.372 0.044 257.287)",
+            "left": 242.65625,
+            "right": 327.984375,
+            "scrollWidth": 85,
+            "text": "삼성전자",
+            "weight": "700"
+          }
+        ],
+        "right": 336
+      },
+      {
+        "cells": [
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 56,
+            "right": 141.328125,
+            "scrollWidth": 85,
+            "text": "최근 매출액 (2024.12 기준)",
+            "weight": "500"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 149.328125,
+            "right": 234.65625,
+            "scrollWidth": 85,
+            "text": "66.19조 원",
+            "weight": "600"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 242.65625,
+            "right": 327.984375,
+            "scrollWidth": 85,
+            "text": "300.9조 원",
+            "weight": "600"
+          }
+        ],
+        "right": 336
+      },
+      {
+        "cells": [
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 56,
+            "right": 141.328125,
+            "scrollWidth": 85,
+            "text": "최근 영업이익 (각 비교 기간 명시)",
+            "weight": "500"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 149.328125,
+            "right": 234.65625,
+            "scrollWidth": 85,
+            "text": "23.47조 원",
+            "weight": "600"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 242.65625,
+            "right": 327.984375,
+            "scrollWidth": 85,
+            "text": "32.73조 원",
+            "weight": "600"
+          }
+        ],
+        "right": 336
+      },
+      {
+        "cells": [
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.446 0.043 257.281)",
+            "left": 56,
+            "right": 141.328125,
+            "scrollWidth": 85,
+            "text": "영업이익률 (수익성)",
+            "weight": "500"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 149.328125,
+            "right": 234.65625,
+            "scrollWidth": 85,
+            "text": "35.45%",
+            "weight": "600"
+          },
+          {
+            "clientWidth": 85,
+            "color": "oklch(0.208 0.042 265.755)",
+            "left": 242.65625,
+            "right": 327.984375,
+            "scrollWidth": 85,
+            "text": "10.88%",
+            "weight": "600"
+          }
+        ],
+        "right": 336
+      }
+    ],
+    "width": 390
+  }
+]

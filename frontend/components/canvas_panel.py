@@ -22,6 +22,7 @@ from backend.services.result_data import (
     select_chart_financial_rows,
 )
 from backend.services.basis_presentation import basis_label, basis_sources_caption
+from backend.adapters.market_client import quote_change_fields
 
 METRIC_TOOLTIPS: Dict[str, str] = {
     "PER": "PER(주가수익비율) = 현재 주가 ÷ 주당순이익(EPS). 기업이 벌어들인 순이익 대비 주가가 몇 배에 거래되는지 나타내며, 일시적 순이익 급감 시에는 왜곡될 수 있으므로 동종 업종 평균 및 영업이익 추이와 함께 비교해야 합니다.",
@@ -198,10 +199,11 @@ class CanvasPanelController:
                     with ui.row().classes("items-baseline gap-2.5"):
                         if quote_available:
                             ui.label(f"{quote.get('currentPrice', '-')}원").classes("text-2xl font-extrabold text-slate-900")
-                            rate_str = str(quote.get("changeRate", "0%"))
-                            is_up = not rate_str.startswith("-") and rate_str != "0%"
-                            rate_cls = "text-xs font-bold text-rose-600" if is_up else "text-xs font-bold text-blue-600"
-                            ui.label(f"전일대비 {quote.get('changePrice', '0')}원 ({rate_str})").classes(rate_cls)
+                            changes = quote_change_fields(quote)
+                            amount_text = f"{changes['changePrice']}원" if changes['changePrice'] is not None else "미확인"
+                            rate_text = str(changes['changeRate']) if changes['changeRate'] is not None else "등락률 미확인"
+                            direction_color = {1: "text-rose-600", -1: "text-blue-600"}.get(changes['direction'], "text-slate-500")
+                            ui.label(f"전일대비 {amount_text} ({rate_text})").classes(f"text-xs font-bold {direction_color}")
                         else:
                             ui.label("현재가 미확인").classes("text-lg font-bold text-slate-700")
                             ui.label("시세 일부 미수집 · 확인된 재무·공시 지표를 함께 제공합니다").classes(
@@ -373,7 +375,7 @@ class CanvasPanelController:
                     ui.label(
                         "※ 점선 테두리 막대는 증권사 컨센서스 추정치((E) 예상)이며 확정 결산 실적이 아닙니다."
                     ).classes("text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 mb-2 w-full")
-                ui.echart(chart_bundle["echartOptions"]).classes("w-full h-64")
+                ui.echart(chart_bundle["echartOptions"]).classes("w-full h-[400px] sm:h-80")
             else:
                 ui.label("표시할 재무 추이 데이터가 없습니다.").classes("text-xs text-slate-400 py-8 text-center w-full")
 
@@ -396,8 +398,8 @@ class CanvasPanelController:
                         "period": f.get("period", "-"),
                         "kind": "예상(E)" if f.get("isForecast") else "확정",
                         "basis": basis_label(f.get('basis')),
-                        "revenue": f"{f.get('normalizedRevenue', 0):,.2f}",
-                        "operatingProfit": f"{f.get('normalizedOperatingProfit', 0):,.2f}",
+                        "revenue": "미확인" if f.get('normalizedRevenue') is None else f"{f['normalizedRevenue']:,.2f}",
+                        "operatingProfit": "미확인" if f.get('normalizedOperatingProfit') is None else f"{f['normalizedOperatingProfit']:,.2f}",
                         "netIncome": (
                             "미공시"
                             if f.get("normalizedNetIncome") is None

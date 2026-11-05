@@ -180,6 +180,40 @@ def _parse_num(val: Optional[str]) -> Optional[float]:
         return None
 
 
+def quote_change_fields(quote: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate daily changes independently of a successfully collected price.
+
+    Keep provider display values (including a genuine zero) and use a neutral
+    direction whenever either change field is missing or not a finite number.
+    """
+    amount = _parse_num(quote.get("changePrice"))
+    rate = _parse_num(quote.get("changeRate"))
+    direction = 0 if amount is None or rate is None else (1 if rate > 0 else -1 if rate < 0 else 0)
+    return {
+        "changePrice": quote.get("changePrice") if amount is not None else None,
+        "changeRate": quote.get("changeRate") if rate is not None else None,
+        "direction": direction,
+    }
+
+
+def _price_history_row(day: Any, date: str) -> Optional[Dict[str, Any]]:
+    """Ignore unusable closes without replacing missing OHLC values by zero."""
+    if not isinstance(day, dict):
+        return None
+    close = _parse_num(day.get("closePrice"))
+    if close is None:
+        return None
+    volume = _parse_num(day.get("accumulatedTradingVolume"))
+    return {
+        "date": date,
+        "closePrice": close,
+        "openPrice": _parse_num(day.get("openPrice")),
+        "highPrice": _parse_num(day.get("highPrice")),
+        "lowPrice": _parse_num(day.get("lowPrice")),
+        "volume": int(volume) if volume is not None else None,
+    }
+
+
 def _reported_amount_precision_100m(value: Any) -> Optional[float]:
     """Report the provider's displayed increment without rounding its value."""
     if _parse_num(value) is None:
@@ -486,32 +520,25 @@ def _build_live_snapshot(
     price_history: List[Dict[str, Any]] = []
     if isinstance(chart_data, list) and len(chart_data) > 0:
         for d in chart_data[-250:]:
+            if not isinstance(d, dict):
+                continue
             raw_date = str(d.get("localDate", ""))
             formatted_date = (
                 f"{raw_date[0:4]}.{raw_date[4:6]}.{raw_date[6:8]}"
                 if len(raw_date) == 8
                 else raw_date
             )
-            price_history.append({
-                "date": formatted_date,
-                "closePrice": float(d.get("closePrice") or 0),
-                "openPrice": float(d.get("openPrice") or 0),
-                "highPrice": float(d.get("highPrice") or 0),
-                "lowPrice": float(d.get("lowPrice") or 0),
-                "volume": int(d.get("accumulatedTradingVolume") or 0),
-            })
-    elif isinstance(price_list_data, list):
+            row = _price_history_row(d, formatted_date)
+            if row is not None:
+                price_history.append(row)
+    if not price_history and isinstance(price_list_data, list):
         reversed_days = list(reversed(price_list_data[:30]))
         for d in reversed_days:
-            price_num = _parse_num(d.get("closePrice")) or 0.0
-            price_history.append({
-                "date": str(d.get("localTradedAt", "")).replace("-", "."),
-                "closePrice": price_num,
-                "openPrice": _parse_num(d.get("openPrice")) or price_num,
-                "highPrice": _parse_num(d.get("highPrice")) or price_num,
-                "lowPrice": _parse_num(d.get("lowPrice")) or price_num,
-                "volume": int(d.get("accumulatedTradingVolume") or 0),
-            })
+            if not isinstance(d, dict):
+                continue
+            row = _price_history_row(d, str(d.get("localTradedAt", "")).replace("-", "."))
+            if row is not None:
+                price_history.append(row)
 
     cited_facts = [
         {"label": "현재가 / 등락률", "value": f"{current_price}원 ({change_rate})" if _parse_num(current_price) is not None else "현재가 미확인"},

@@ -409,6 +409,41 @@ def _comparison_values(row: Dict[str, Any]) -> tuple:
     return (*amounts, Decimal(str(margin)) if margin is not None else None)
 
 
+def _comparison_ratio_facts(bundle1: Dict[str, Any], bundle2: Dict[str, Any],
+                            row1: Dict[str, Any], row2: Dict[str, Any], selection: Dict[str, Any]) -> list[dict]:
+    """Derive positive monetary ratios from the selected, identical report basis."""
+    required = (selection.get('toPeriod'), selection.get('basis'), selection.get('periodType'), selection.get('currency'))
+    if (required[1] not in {'CFS', 'OFS'} or required[2] not in {'annual', 'quarter'}
+            or not re.fullmatch(r'[A-Z]{3}', str(required[3]))
+            or any(_comparison_key(row) != required or not _is_confirmed(row) for row in (row1, row2))):
+        return []
+    entries = []
+    for index, (bundle, row) in enumerate(((bundle1, row1), (bundle2, row2))):
+        company_id = bundle['company']['id']
+        if row.get('companyId') not in (None, '', company_id):
+            return []
+        entries.append((company_id, row, bundle.get('financials') or [], 'financials' if index == 0 else 'peerFinancials'))
+    facts = []
+    for position, metric in enumerate(('revenue', 'operatingProfit')):
+        amounts = [_comparison_values(entry[1])[position] for entry in entries]
+        if any(amount is None or not amount.is_finite() or amount <= 0 for amount in amounts):
+            continue
+        sources = []
+        for entry, amount in zip(entries, amounts):
+            _, row, rows, field = entry
+            column = metric + '100M' if row.get(metric + '100M') is not None else metric
+            sources.append(dict(amount100M=str(amount), sourceId=row.get('sourceId'),
+                                fieldPath=f'$.{field}[{rows.index(row)}].{column}',
+                                basisSourceId=(row.get('basisEvidence') or {}).get('sourceId')))
+        for numerator, denominator in ((0, 1), (1, 0)):
+            facts.append(dict(kind='company_amount_ratio', numeratorCompanyId=entries[numerator][0],
+                              denominatorCompanyId=entries[denominator][0], metric=metric,
+                              period=required[0], basis=required[1], periodType=required[2], currency=required[3],
+                              value=str(amounts[numerator] / amounts[denominator]),
+                              numerator=sources[numerator], denominator=sources[denominator]))
+    return facts
+
+
 def _select_comparison_periods(rows1: List[Dict[str, Any]], rows2: List[Dict[str, Any]],
                                request_message: str) -> tuple:
     requested = requested_periods(request_message)
@@ -571,6 +606,7 @@ def _build_dynamic_comparison(
         "comparable": True,
         "selection": selection,
         "financialSummaries": {c1['id']: sum1, c2['id']: sum2},
+        "derivedFacts": _comparison_ratio_facts(bundle1, bundle2, selected1[-1], selected2[-1], selection),
         "growthComparable": growth_comparable,
         "growthMismatchReason": None if growth_comparable else ("단일 요청 기간이므로 증감률 비교 미요청" if len(selection['requested']) == 1
                                                                 else "동일한 시작 기간의 공통 확정 자료 또는 비교 기준값 부족"),

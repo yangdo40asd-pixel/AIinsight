@@ -224,10 +224,24 @@ def build_evidence_prompt(
                 f"{comparison['company2Name']}={m['comp2Value']}"
             )
         if intent == "compare":
+            for fact in comparison.get('derivedFacts') or []:
+                if fact.get('kind') != 'company_amount_ratio':
+                    continue
+                names = {c.get('id'): c.get('name') for c in companies}
+                metric = {'revenue': '매출액', 'operatingProfit': '영업이익'}.get(fact.get('metric'))
+                if metric and fact.get('value'):
+                    lines.append(
+                        f"[계산 서비스의 검증된 금액 배수] {fact.get('period')} / {fact.get('basis')}: "
+                        f"{names.get(fact.get('numeratorCompanyId'))} {metric} ÷ "
+                        f"{names.get(fact.get('denominatorCompanyId'))} {metric} = {fact['value']}배. "
+                        "같은 기간 금액의 규모 비율이며 성장률·PER가 아닙니다. 필요할 때만 방향·지표·기간을 그대로 사용하고 소수 자릿수를 반올림할 수 있습니다."
+                    )
             lines.append(
                 "[비교 답변 지시사항]: 선택된 동일 기간의 규모·수익성 차이와 그 의미를 먼저 설명하세요. "
                 "프롬프트에 제시된 매출액, 영업이익, 영업이익률, (다기간인 경우) 증감률 수치만 사용하고, "
                 "프롬프트에 없는 배수(예: 몇 배, X.X배), 비율, 격차 수치나 미확인 사업 원인을 새로 계산하거나 지어내지 마세요. "
+                "검증된 금액 배수를 인용할 때는 한 문장에 지표 하나만 다루고, 분자 기업·지표와 분모 기업·지표를 모두 명시하세요. "
+                "매출과 영업이익을 한 배수로 묶거나, 기업명을 생략해 다른 기업의 값처럼 읽히게 쓰지 마세요. "
                 "단순 실적 비교 질문에서 사용자가 원인을 묻지 않았다면 '사업상 원인은 확인되지 않는다'는 문구를 불필요하게 반복하지 마세요. "
                 "표의 모든 수치를 반복하지 말고, 요청하지 않은 투자자 적합성·투자 우열·주가 전망을 새로 만들지 마세요. "
                 "밸류에이션은 사용자가 요청했고 같은 기준이 확인된 범위에서만 설명하세요."

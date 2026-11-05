@@ -1,0 +1,137 @@
+[
+  {
+    "phase": "resume",
+    "modelCalls": 1,
+    "naverCalls": 21,
+    "dartCalls": 3,
+    "turns": [
+      {
+        "question": "SK하이닉스와 삼성전자의 2024년 실적을 비교해줘.",
+        "elapsed": 5.993,
+        "answer": "반도체 대표 종목인 SK하이닉스와 삼성전자의 2024.12 동일 결산 기준 비교 결과, 매출 외형 규모에서는 삼성전자(300.9조 원)가 앞서며, 영업이익률(수익성) 측면에서는 SK하이닉스(35.45%)가 우위를 보이고 있습니다.",
+        "companies": [
+          "sk-hynix",
+          "samsung-elec"
+        ],
+        "selection": {
+          "fromPeriod": null,
+          "toPeriod": "2024.12",
+          "basis": "CFS",
+          "periodType": "annual",
+          "currency": "KRW",
+          "requested": [
+            "2024"
+          ],
+          "requestMessage": "SK하이닉스와 삼성전자의 2024년 실적을 비교해줘."
+        },
+        "generationMeta": {
+          "mode": "rule_based",
+          "model": "deterministic-financial-engine",
+          "reason": "validation_rejected",
+          "validationErrors": [
+            "unsupported_quantity:4.5배",
+            "company_quantity_mismatch:sk-hynix:4.5배"
+          ],
+          "providerStatus": null,
+          "providerErrors": [],
+          "retryAfter": null
+        }
+      },
+      {
+        "question": "SK하이닉스와 삼성전자 2024년 내용을 요약해줘",
+        "elapsed": 0.056,
+        "answer": "2024.12 연간·연결 기준으로 보면 매출 규모는 삼성전자가 더 크고 영업이익률은 SK하이닉스가 더 높습니다.\n매출은 SK하이닉스 66.19조 원, 삼성전자 300.9조 원이며 영업이익률은 SK하이닉스 35.45%, 삼성전자 10.88%입니다.",
+        "companies": [
+          "sk-hynix",
+          "samsung-elec"
+        ],
+        "selection": {
+          "fromPeriod": null,
+          "toPeriod": "2024.12",
+          "basis": "CFS",
+          "periodType": "annual",
+          "currency": "KRW",
+          "requested": [
+            "2024"
+          ],
+          "requestMessage": "SK하이닉스와 삼성전자의 2024년 실적을 비교해줘."
+        },
+        "generationMeta": {
+          "mode": "rule_based",
+          "model": "deterministic-financial-engine"
+        }
+      },
+      {
+        "question": "2025년 내용을 요약해줘",
+        "elapsed": 1.531,
+        "answer": "2025.12 기준 매출액 97.15조 원(2024.12 대비 +46.8%), 영업이익 47.21조 원(2024.12 대비 +101.2%, 영업이익률 48.59%)",
+        "companies": [
+          "sk-hynix"
+        ],
+        "selection": null,
+        "generationMeta": {
+          "mode": "rule_based",
+          "model": "deterministic-financial-engine"
+        }
+      }
+    ],
+    "drafts": [
+      {
+        "model": "openai/gpt-oss-20b",
+        "status": 200,
+        "draft": "실적 흐름  \nSK하이닉스는 2024.12 기준 매출액 66.19조 원, 영업이익 23.47조 원, 영업이익률 35.45%를 기록했습니다.  \n삼성전자는 같은 기간 매출액 300.9조 원, 영업이익 32.73조 원, 영업이익률 10.88%를 보였습니다.  \n\n수익성  \nSK하이닉스가 영업이익률 35.45%로 삼성전자 10.88%보다 크게 우위에 있습니다.  \n\n규모  \n삼성전자의 매출액 300.9조 원이 SK하이닉스 66.19조 원보다 약 4.5배 큰 규모를 보입니다."
+      }
+    ]
+  },
+  {
+    "phase": "resume_after",
+    "modelCalls": 1,
+    "naverCalls": 14,
+    "dartCalls": 3,
+    "turns": [
+      {
+        "question": "SK하이닉스와 삼성전자의 2024년 실적을 비교해줘.",
+        "elapsed": 5.882,
+        "answer": "반도체 대표 종목인 SK하이닉스와 삼성전자의 2024.12 동일 결산 기준 비교 결과, 매출 외형 규모에서는 삼성전자(300.9조 원)가 앞서며, 영업이익률(수익성) 측면에서는 SK하이닉스(35.45%)가 우위를 보이고 있습니다.",
+        "companies": [
+          "sk-hynix",
+          "samsung-elec"
+        ],
+        "selection": {
+          "fromPeriod": null,
+          "toPeriod": "2024.12",
+          "basis": "CFS",
+          "periodType": "annual",
+          "currency": "KRW",
+          "requested": [
+            "2024"
+          ],
+          "requestMessage": "SK하이닉스와 삼성전자의 2024년 실적을 비교해줘."
+        },
+        "generationMeta": {
+          "mode": "rule_based",
+          "model": "deterministic-financial-engine",
+          "reason": "validation_rejected",
+          "validationErrors": [
+            "unsupported_quantity:4.5배",
+            "unsupported_quantity:1.4배",
+            "company_quantity_mismatch:sk-hynix:4.5배",
+            "company_quantity_mismatch:sk-hynix:300.9조 ",
+            "company_quantity_mismatch:sk-hynix:32.73조 ",
+            "company_quantity_mismatch:sk-hynix:1.4배"
+          ],
+          "providerStatus": null,
+          "providerErrors": [],
+          "retryAfter": null
+        }
+      }
+    ],
+    "drafts": [
+      {
+        "model": "openai/gpt-oss-20b",
+        "status": 200,
+        "draft": "실적 규모에서 삼성전자가 SK하이닉스보다 약 4.5배 큰 매출(300.9조 vs 66.19조)과 영업이익(32.73조 vs 23.47조)을 기록했습니다.  \n영업이익률 측면에서는 SK하이닉스가 35.45%로 삼성전자의 10.88%보다 현저히 높은 수익성을 보였습니다.  \n\n실적 규모  \n삼성전자의 매출액은 SK하이닉스의 약 4.5배에 달하며, 영업이익도 SK하이닉스보다 약 1.4배 높습니다.  \n\n영업이익률  \nSK하이닉스의 영업이익률이 35.45%로 삼성전자의 10.88%보다 크게 우위에 있습니다."
+      }
+    ]
+  }
+]

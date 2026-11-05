@@ -12,6 +12,7 @@ import re
 from typing import Any, Iterable
 from backend.llm.causal_evidence import review_operating_causes
 from backend.llm.valuation_evidence import review_valuation_claims
+from backend.llm.ratio_evidence import comparison_ratio_value
 
 NUMBER = r"[-+−]?\d[\d,]*(?:\.\d+)?"
 QUANTITY = re.compile(
@@ -229,6 +230,7 @@ class _QuantityBinding:
     year: str | None
     interval: tuple[str, str] | None
     displayed: str
+    sentence: str
 
 
 _LIST_JOIN = re.compile(r"\s*(?:와|과|및|,|·|/|그리고)\s*")
@@ -316,7 +318,7 @@ def _quantity_bindings(text: str, companies: list[dict[str, Any]]) -> Iterable[_
                     if amount_transition:
                         year = amount_interval[position]
                     yield _QuantityBinding(claim, owner, metric, year, interval,
-                                           sentence[claim.start:claim.end])
+                                           sentence[claim.start:claim.end], sentence)
                 index = stop
 
 
@@ -326,6 +328,10 @@ def _bound_quantity_findings(text: str, evidence: dict[str, Any]) -> list[str]:
     findings = []
     for binding in _quantity_bindings(text, companies):
         claim, owner = binding.quantity, binding.owner
+        if claim.dimension == '배':
+            applies, value = comparison_ratio_value(binding.sentence, claim.start, claim.end, evidence)
+            if applies and value is not None and _same_quantity(claim, Quantity('배', value, Decimal(0))):
+                continue
         if owner is None and len(owners) == 1:
             owner = next(iter(owners))
         if owner not in owners:
@@ -399,7 +405,14 @@ def validate_generated_answer(text: str, evidence: dict[str, Any]) -> list[str]:
     expected = _evidence_quantities(evidence)
     findings = []
     for claim in quantities(text):
-        if not any(_same_quantity(claim, fact) for fact in expected):
+        approved_ratio = False
+        if claim.dimension == '배':
+            applies, value = comparison_ratio_value(text, claim.start, claim.end, evidence)
+            if applies:
+                approved_ratio = value is not None and _same_quantity(claim, Quantity('배', value, Decimal(0)))
+                if not approved_ratio:
+                    findings.append('company_ratio_mismatch:' + text[claim.start:claim.end].strip())
+        if not approved_ratio and not any(_same_quantity(claim, fact) for fact in expected):
             findings.append("unsupported_quantity:" + text[claim.start:claim.end].strip())
     findings.extend(_growth_findings(text, evidence))
     findings.extend(_bound_quantity_findings(text, evidence))

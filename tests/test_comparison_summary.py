@@ -102,8 +102,13 @@ class ComparisonSummaryTests(unittest.TestCase):
 
     def test_equal_values_are_not_reported_as_a_positional_winner(self):
         data = fixture()
-        summaries = data['comparison']['financialSummaries']
-        summaries['saerom-memo'] = deepcopy(summaries['hanbit-semi'])
+        data['peerFinancials'] = deepcopy(data['financials'])
+        ca, cb = data['companies']
+        data['comparison'] = _build_dynamic_comparison(
+            dict(company=ca, financials=data['financials'], sources=[]),
+            dict(company=cb, financials=data['peerFinancials'], sources=[]),
+            calculate_financial_summary(data['financials']), calculate_financial_summary(data['peerFinancials']),
+            '반도체')
         answer = summarize_previous_answer('세 줄로 요약해줘', data)
         self.assertIn('매출 규모는 같고', answer)
         self.assertIn('영업이익률도 같습니다', answer)

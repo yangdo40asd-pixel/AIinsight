@@ -441,7 +441,13 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     if existing_ids:
         # Summary follow-up ("세 줄로 다시 요약해줘", "한 줄로 요약해줘") preserves active companies (L09)
         if is_summary_keyword:
-            target_ids = list(existing_ids[:2]) if current_context.get("intent") == "compare" else [existing_ids[0]]
+            # Explicitly naming two companies in a summary sets intent=summary.
+            # Keep that pair on later summary turns as well; an exploration
+            # candidate list must not become a comparison just because it has two entries.
+            comparison_context = current_context.get("intent") == "compare" or (
+                current_context.get("intent") == "summary" and len(existing_ids) == 2
+            )
+            target_ids = list(existing_ids[:2]) if comparison_context else [existing_ids[0]]
             return {
                 "nextContext": next_context,
                 "intent": "summary",

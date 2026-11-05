@@ -8,11 +8,15 @@ Groq Cloud LPU Inference Client (`openai/gpt-oss-20b` primary, `llama-3.3-70b-ve
 from __future__ import annotations
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
 from backend.adapters.catalog import THEMES, COMPANIES_LIST
 from backend.llm.answer_validation import validate_generated_answer
+from backend.llm.causal_evidence import supported_profit_causes
+from backend.services.response_scope import is_forecast_row, select_response_evidence
+from backend.services.answer_policy import explain_profit_change
 
 try:
     import httpx
@@ -32,17 +36,34 @@ SYSTEM_PROMPT = """당신은 한국어 대화형 금융 리서치 어시스턴�
    - 제공된 [연도별 구간 전환 지표]의 숫자를 그대로 인용하세요.
    - 사용자가 별도의 기간 범위나 상세 내역을 요청하지 않았다면, 최근 비교 가능한 두 기간의 핵심 변화와 그 의미를 먼저 설명하세요. 모든 과거 기간과 모든 지표를 나열하지 말고 질문에서 요청한 깊이에 맞추세요.
 3. [근거 없는 원인 창작 및 기사 과장 금지]:
+   - 기업 식별·카탈로그 배경·이전 대화는 현재 실적 원인의 증거가 아닙니다. [기간이 확인된 사업상 원인]의 기업·기간·출처 범위 안에서만 사업 원인을 설명하세요.
    - 재무 수치 변화 이유("왜 그렇게 변했어?")를 설명할 때, 제공된 근거 데이터에 명시되지 않은 세부 사업부 원인(예: 근거에 없는 '공급망 최적화', '파운드리 수주', '원가 절감')을 단정적으로 창작하지 마세요.
-   - 재무표로 확인되는 외형 성장·영업레버리지(영업이익률 변화)와 실제 뉴스 제목/요약에 있는 사실만 구분해 서술하고, 세부 원가·부문별 내역은 사업보고서 주석 확인이 필요하다고 정직하게 안내하세요.
+   - 재무표에서 확인되는 매출·영업이익·이익률 변화와 수집 자료로 확인된 사업상 원인을 구분해 설명하세요. 이익률 변화만으로 특정 경영 원인을 단정하지 말고, 확인 가능한 재무적 의미는 충분히 설명하세요. 추가 확인의 한계는 질문에 필요한 범위에서만 말하세요.
    - 뉴스 요약(snippet)은 원문 전체가 아니므로 기사에 없는 내용을 추론하지 마세요.
 4. [밸류에이션 왜곡 주의 및 매수·매도 자문 금지]:
    - PER의 높고 낮음만으로 '과대평가'나 '저평가'를 단정하지 마세요. 이익 산정 기간·일회성 요인·동일 기준 비교 자료를 확인하고, EPS 저점 영향 역시 근거가 있을 때만 원인으로 설명하세요.
    - PER·PBR 숫자만으로 '안정적인 수준', '합리적인 가격', '매력적인 가격'이라고 평가하지 마세요. 시계열 또는 비교 기준이 없으면 확인된 수치와 그 뜻만 설명하세요.
-   - 절대 '매수 권장', '매도 권장', '보수적 매수', '매도 후 추적' 등 직접적인 투자 자문·매매 권고 표현을 사용하지 마세요. 대신 강점(기회 요인)과 리스크(점검 지표)를 균형 있게 제시하세요.
+   - 절대 '매수 권장', '매도 권장', '보수적 매수', '매도 후 추적' 등 직접적인 투자 자문·매매 권고 표현을 사용하지 마세요. 사용자가 평가를 요청한 경우에만 근거 있는 강점과 위험을 함께 설명하고, 실적·뉴스 등 다른 질문에 이 구성을 강제하지 마세요.
 5. [가독성 포맷]:
-   - 첫 문장에 핵심 결론을 제시한 뒤, 줄바꿈 후 '• 항목명: 설명' 형태로 정리하세요.
+   - 첫 문장에 핵심 결론을 제시하세요. 다음 설명은 질문에 필요한 역할만 '실적 흐름', '최근 소식', '밸류에이션', '시세', '사업상 원인' 같은 제목 한 줄과 그 아래 문단으로 구분하고, 역할 사이에는 빈 줄을 두세요.
+   - 기업 종합 분석의 첫 결론은 변화의 방향과 의미를 설명하고, 금액·증감률의 묶음은 실적 설명에 한 번만 두세요. 특정 수치를 직접 묻는 질문에는 요청한 수치를 먼저 답하세요.
+   - 모든 제목이나 고정 카드 수를 채우지 마세요. 하나의 질문에는 필요한 부분만 충분히 설명하고, 같은 숫자를 결론과 세부 문단에서 의미 없이 반복하지 마세요.
    - 절대 별표(**), 샵(#), 언더바(__), 백틱(`) 등 마크다운 강조 기호를 출력하지 마세요.
 """
+
+
+def _selected_quote_text(quote: Dict[str, Any], fields: List[str]) -> str:
+    labels = {'currentPrice': '현재가', 'changePrice': '전일대비', 'changeRate': '등락률',
+              'marketCap': '시가총액', 'per': 'PER', 'pbr': 'PBR', 'eps': 'EPS', 'bps': 'BPS',
+              'roe': 'ROE', 'debtRatio': '부채비율', 'foreignRate': '외국인소진율'}
+    values = []
+    for key in fields:
+        value = quote.get(key)
+        if key not in labels or value in (None, '', '-'):
+            continue
+        unit = '원' if key in {'currentPrice', 'changePrice', 'eps', 'bps'} else ''
+        values.append(f'{labels[key]} {value}{unit}')
+    return ', '.join(values)
 
 
 def build_evidence_prompt(
@@ -51,9 +72,17 @@ def build_evidence_prompt(
     topic_switched: bool,
     evidence: Dict[str, Any],
 ) -> str:
+    # Direct prompt inspection follows the same verified comparison selection
+    # as the normal provider path; already scoped views are not selected twice.
+    if (intent == 'compare' and not evidence.get('_responseScope')
+            and (evidence.get('comparison') or {}).get('selection')):
+        evidence = select_response_evidence(user_message, intent, evidence)
     lines: List[str] = []
     lines.append(f"[사용자 질문]: {user_message}")
     lines.append(f"[질문 의도(Intent)]: {intent}")
+    scope = evidence.get('_responseScope')
+    if scope:
+        lines.append('[답변 자료 범위]: 이 질문에 선택된 기간과 자료만 설명하세요. 저장된 전체 자료를 다시 나열하지 마세요.')
 
     if intent == "concept":
         lines.append(
@@ -77,17 +106,21 @@ def build_evidence_prompt(
 
     theme = evidence.get("theme")
     if theme:
-        lines.append(f"\n[현재 선택된 테마]: {theme['name']} — {theme.get('whyRelevant') or theme['description']}")
+        lines.append(f"\n[현재 선택된 테마 — 분류 정보]: {theme['name']}")
+        if intent == 'explore':
+            lines.append(f"[산업 범위 — 카탈로그 배경]: {theme.get('description', '')}")
 
     companies = evidence.get("companies") or []
     if companies:
-        lines.append("\n[분석 대상 종목 정보]:")
+        lines.append("\n[분석 대상 식별 정보 — 실적 원인의 근거가 아님]:")
         for c in companies[:4]:
             lines.append(
-                f"- {c['name']} (종목코드: {c.get('ticker', '-')}, 핵심사업: {c.get('roleTag', '')}): "
-                f"사업내용={c.get('summary', '')} / 테마편입이유={c.get('SelectReason', '')}"
+                f"- {c['name']} (종목코드: {c.get('ticker', '-')})"
             )
         if intent == "explore":
+            lines.append("[사업 배경 — 카탈로그 설명이며 최근 사건·실적 원인의 확인 자료가 아님]:")
+            for c in companies[:4]:
+                lines.append(f"- {c['name']}: {c.get('summary', '')} / 테마 배경={c.get('SelectReason', '')}")
             lines.append(
                 f"[테마 탐색 지시사항]: 위 {len(companies[:4])}개 대표 기업({', '.join(c['name'] for c in companies[:4])}) 모두에 대해 '어떤 사업을 하는 기업인지'와 '왜 이 테마에 속하는지'를 본문에서 빠짐없이 설명하세요."
             )
@@ -96,14 +129,18 @@ def build_evidence_prompt(
     if live_quotes:
         lines.append("\n[네이버 증권에서 조회된 시세 및 밸류에이션 집계]:")
         for quote in live_quotes.values():
-            lines.append(
-                f"- {quote['companyName']}({quote['ticker']}) [조회시각: {quote['fetchedAt']}]: "
-                f"현재가 {quote['currentPrice']}원 (전일대비 {quote['changePrice']}원, {quote['changeRate']}), "
-                f"시가총액 {quote['marketCap']}, PER {quote['per']}, PBR {quote['pbr']}, "
-                f"EPS {quote.get('eps', '-')}, BPS {quote.get('bps', '-')}, "
-                f"ROE {quote['roe']}, 부채비율 {quote['debtRatio']}, 외국인소진율 {quote['foreignRate']}"
-            )
-            if quote.get("perWarning"):
+            prefix = f"- {quote['companyName']}({quote['ticker']}) [조회시각: {quote['fetchedAt']}]: "
+            if scope is not None:
+                values = _selected_quote_text(quote, scope.get('quoteFields') or [])
+                lines.append(prefix + (values or '요청한 지표의 확인된 값이 없습니다.'))
+            else:
+                lines.append(
+                    prefix + f"현재가 {quote['currentPrice']}원 (전일대비 {quote['changePrice']}원, {quote['changeRate']}), "
+                    f"시가총액 {quote['marketCap']}, PER {quote['per']}, PBR {quote['pbr']}, "
+                    f"EPS {quote.get('eps', '-')}, BPS {quote.get('bps', '-')}, "
+                    f"ROE {quote['roe']}, 부채비율 {quote['debtRatio']}, 외국인소진율 {quote['foreignRate']}"
+                )
+            if quote.get("perWarning") and (scope is None or 'perWarning' in scope.get('quoteFields', [])):
                 lines.append(f"  * [밸류에이션 해석 주의]: {quote['perWarning']}")
 
     fin_summary = evidence.get("financialSummary")
@@ -112,6 +149,9 @@ def build_evidence_prompt(
         lines.append(
             f"\n[{c0['name']} 최근 결산 핵심 요약]: {fin_summary['trendSummary']}"
         )
+        if len(companies) == 1 and fin_summary.get('periodTransitions'):
+            interpretation = '\n'.join(explain_profit_change(evidence, user_message).split('\n\n')[:2])
+            lines.append(f"[재무표에서 계산해 확인한 변화의 의미 — 경영 원인 추정이 아님]: {interpretation}")
         transitions = fin_summary.get("periodTransitions") or []
         if transitions:
             lines.append(f"[{c0['name']} 연도별 구간 전환 지표 (기간 혼동 절대 금지)]:")
@@ -125,15 +165,20 @@ def build_evidence_prompt(
     if financials and companies:
         c0 = companies[0]
         lines.append(f"\n[{c0['name']} 연도별 결산 실적 원천 표]:")
+        lines.append('회계 기준 UNKNOWN은 미확인입니다. 일반 IFRS 표기나 기업 이름으로 연결/별도를 추정하지 마세요.')
         for f in financials:
             rev_str = f.get("revenueFormatted") or f"{f.get('revenue')}{f.get('unit', '조 원')}"
             op_str = f.get("operatingProfitFormatted") or f"{f.get('operatingProfit')}{f.get('unit', '조 원')}"
             net_str = f.get("netIncomeFormatted") or (
                 "미공시" if f.get("netIncome") is None else f"{f.get('netIncome')}{f.get('unit', '조 원')}"
             )
+            estimate_label = ' [예상·추정]' if is_forecast_row(f) else ''
             lines.append(
-                f"- {f['period']} ({f.get('basis') or 'UNKNOWN'}): 매출액 {rev_str}, 영업이익 {op_str}, 당기순이익 {net_str}, 영업이익률 {f['operatingMargin']}%"
+                f"- {f['period']} ({f.get('basis') or 'UNKNOWN'}){estimate_label}: 매출액 {rev_str}, 영업이익 {op_str}, 당기순이익 {net_str}, 영업이익률 {f['operatingMargin']}%"
             )
+            proof = f.get('basisEvidence') or {}
+            if proof.get('status') == 'confirmed' and proof.get('sourceId'):
+                lines.append(f"  기준 확인 근거: {proof['sourceId']} / 해당 기간 {f['period']}")
 
     peer_fin = evidence.get("peerFinancials") or []
     peer_sum = evidence.get("peerFinancialSummary")
@@ -144,24 +189,44 @@ def build_evidence_prompt(
             lines.append(f"  * [{c1['name']} 구간 {tr['label']}]: {tr['summaryText']}")
 
     comparison = evidence.get("comparison")
-    if comparison:
+    comparison_in_scope = not scope or not (scope.get('newsOnly') or scope.get('quoteOnly'))
+    selection = (comparison or {}).get('selection') if (comparison or {}).get('comparable') else None
+    if selection and comparison_in_scope:
+        period_label = (f"{selection['fromPeriod']} → {selection['toPeriod']}" if selection.get('fromPeriod')
+                        else str(selection.get('toPeriod')))
+        lines.append(f"\n[검증된 양사 비교 범위]: 기간={period_label} / 회계 기준={selection.get('basis')} / 자료 종류={selection.get('periodType')} / 통화={selection.get('currency')}")
+        if not selection.get('fromPeriod'):
+            lines.append('단일 기간의 수준 비교입니다. 요청하지 않은 전년 대비 성장률을 추가하지 마세요.')
+    if comparison and comparison_in_scope and scope and scope.get('requestedPeriods') and not selection:
+        lines.append(f"\n[양사 비교 검사]: 비교가능여부={comparison.get('comparable', True)} / {comparison.get('mismatchReason') or '원본 비교 기준 유지'}. 이 질문의 기간 수치는 위에 선택된 양사 자료만 사용하세요.")
+    elif comparison and comparison_in_scope:
         lines.append(f"\n[양사 핵심 비교 요약 (비교가능여부={comparison.get('comparable', True)})]: {comparison['summary']}")
         for m in comparison.get("metrics") or []:
+            if scope and not scope.get('quoteFields') and re.search(r'주가|시가총액|외국인|밸류에이션|PER|PBR|ROE', m['metricName'], re.I):
+                continue
             lines.append(
                 f"- {m['metricName']}: {comparison['company1Name']}={m['comp1Value']} vs "
                 f"{comparison['company2Name']}={m['comp2Value']}"
             )
         if intent == "compare":
             lines.append(
-                "[비교 답변 지시사항]: 하단에 상세 비교표가 함께 표시되므로, 본문에서는 모든 숫자를 나열하지 말고 외형 규모·수익성(영업이익률)·밸류에이션 관점의 핵심 차이와 각 기업이 어떤 관점의 투자자에게 적합한지 3~4문장으로 간결하게 해설하세요."
+                "[비교 답변 지시사항]: 선택된 동일 기간의 규모·수익성 차이와 그 의미를 먼저 설명하세요. 표의 모든 수치를 반복하지 말고, 요청하지 않은 투자자 적합성·투자 우열·주가 전망을 새로 만들지 마세요. 밸류에이션은 사용자가 요청했고 같은 기준이 확인된 범위에서만 설명하세요."
             )
 
     news = evidence.get("news") or []
     if news:
-        lines.append("\n[실시간 관련 뉴스 제목 및 요약 스니펫 (원문 전체가 아니므로 과장 추론 금지)]:")
+        lines.append("\n[수집된 기사 제목·요약 — 원문 전체·공식 공시로 취급하지 않음]:")
         for n in news[:4]:
             pub_str = f", {n['publisher']}" if n.get("publisher") else ""
-            lines.append(f"- [{n['date']}{pub_str}] {n['title']}: {n['summary']}")
+            lines.append(f"- [출처 {n.get('sourceId', '미확인')} / 기업 {n.get('companyName', '미확인')} / 기사 발행 {n['date']}{pub_str}] {n['title']}: {n['summary']}")
+
+    if not scope or not (scope.get('newsOnly') or scope.get('quoteOnly')):
+        causes = supported_profit_causes(evidence, user_message)
+        lines.append("\n[기간이 확인된 사업상 원인 — 해당 기업·기간·출처의 확인 범위만 사용]:")
+        for cause in causes:
+            lines.append(f"- 기업={cause['companyId']} / 실적기간={cause['period']} / 자료종류={cause['sourceKind']} / 출처={cause['sourceId']}: {cause['text']}")
+        if not causes:
+            lines.append("해당 기간에 연결할 수 있는 사업상 원인이 확인되지 않았습니다. 확인된 재무 변화와 그 의미를 설명하되, 배경 소개·새로운 투자 계획을 과거 실적 원인으로 만들지 마세요. 이 내부 안내문을 답변에 그대로 복사하지 마세요.")
 
     if intent == "summary":
         lines.append(
@@ -169,7 +234,7 @@ def build_evidence_prompt(
         )
 
     lines.append(
-        "\n[최종 점검]: 1) 각 연도(2023→2024 vs 2024→2025) 수치를 절대 뒤섞지 말 것, 2) 근거에 없는 사업부 원인(공급망 최적화 등)을 지어내지 말 것, 3) 매수/매도 권고 표현을 쓰지 말 것."
+        "\n[최종 점검]: 1) 선택된 비교 기간의 수치를 다른 구간과 뒤섞지 말 것, 2) 근거에 없는 사업부 원인(공급망 최적화 등)을 지어내지 말 것, 3) 매수/매도 권고 표현을 쓰지 말 것."
     )
     return "\n".join(lines)
 
@@ -189,7 +254,8 @@ async def generate_groq_response(
     candidate_models = list(
         dict.fromkeys([primary_model, "llama-3.3-70b-versatile", "llama-3.1-8b-instant"])
     )
-    prompt = build_evidence_prompt(user_message, intent, topic_switched, evidence)
+    prompt_view = select_response_evidence(user_message, intent, evidence)
+    prompt = build_evidence_prompt(user_message, intent, topic_switched, prompt_view)
 
     chat_messages: List[Dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
     if history:

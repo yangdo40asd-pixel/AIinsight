@@ -4,6 +4,11 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 import re
 from typing import Any
+from backend.llm.causal_evidence import supported_profit_causes
+from backend.llm.answer_validation import validate_generated_answer
+from backend.services.answer_presentation import build_answer_sections, summary_candidates
+from backend.services.financial_periods import requested_periods, row_matches_period, period_type
+from backend.services.financial_service import calculate_interval_summary
 
 
 def _amount(row: dict[str, Any], metric: str) -> Decimal | None:
@@ -20,6 +25,39 @@ def _amount(row: dict[str, Any], metric: str) -> Decimal | None:
         return None
 
 
+def _selected_transition(summary: dict[str, Any], message: str,
+                         rows: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    transitions = list(summary.get('periodTransitions') or [])
+    requested = requested_periods(message)
+    rows = rows or []
+
+    def matches(period: Any, target: str) -> bool:
+        candidates = [row for row in rows if row.get('period') == period] or [{'period': period}]
+        return any(row_matches_period(row, target) and ('Q' in target or period_type(row) != 'quarter')
+                   for row in candidates)
+
+    if len(requested) >= 2:
+        choices = transitions + ([summary['multiYearTransition']] if summary.get('multiYearTransition') else [])
+        selected = next((transition for transition in choices
+                         if matches(transition.get('fromPeriod'), requested[-2])
+                         and matches(transition.get('toPeriod'), requested[-1])), None)
+        if selected:
+            return selected
+        starts = [row for row in rows if matches(row.get('period'), requested[-2])]
+        ends = [row for row in rows if matches(row.get('period'), requested[-1])]
+        if len(starts) == len(ends) == 1:
+            before, after = starts[0], ends[0]
+            if (before.get('basis', 'UNKNOWN') == after.get('basis', 'UNKNOWN')
+                    and period_type(before) == period_type(after)
+                    and before.get('currency', 'KRW') == after.get('currency', 'KRW')):
+                return calculate_interval_summary(before, after)['periodTransitions'][0]
+        return None
+    if requested:
+        return next((transition for transition in reversed(transitions)
+                     if matches(transition.get('toPeriod'), requested[-1])), None)
+    return transitions[-1] if transitions else None
+
+
 def explain_profit_change(evidence: dict[str, Any], message: str = '') -> str:
     companies = evidence.get('companies') or []
     name = companies[0]['name'] if companies else '이 기업'
@@ -29,13 +67,7 @@ def explain_profit_change(evidence: dict[str, Any], message: str = '') -> str:
             and '(E)' not in str(r.get('period', '')).upper()]
     rows.sort(key=lambda r: tuple(int(v) for v in re.findall(r'\d+', str(r.get('period', '')))))
     summary = evidence.get('financialSummary') or {}
-    transitions = list(summary.get('periodTransitions') or [])
-    years = re.findall(r'20\d{2}', message)
-    if len(years) >= 2:
-        choices = transitions + ([summary['multiYearTransition']] if summary.get('multiYearTransition') else [])
-        transition = next((t for t in choices if str(t.get('fromPeriod', ''))[:4] == years[-2] and str(t.get('toPeriod', ''))[:4] == years[-1]), None)
-    else:
-        transition = transitions[-1] if transitions else None
+    transition = _selected_transition(summary, message, rows)
     if len(rows) < 2 or not transition:
         return f'{name}의 영업이익 변화를 설명하려면 비교할 두 기간의 실적이 필요합니다.'
     before = next((r for r in rows if r['period'] == transition['fromPeriod']), None)
@@ -71,6 +103,9 @@ def explain_profit_change(evidence: dict[str, Any], message: str = '') -> str:
         paragraphs.append(explanation + '.')
     if detail and detail != '데이터 없음':
         paragraphs.append(detail)
+    for cause in supported_profit_causes(evidence, message):
+        attribution = '관련 보도에 따르면' if cause['sourceKind'] == 'news' else '회사 설명에 따르면'
+        paragraphs.append(f"{attribution} {cause['text']}")
     return '\n\n'.join(paragraphs)
 
 
@@ -88,16 +123,100 @@ def requested_summary_lines(message: str) -> int:
     return int(numeric.group(1)) if numeric else 3
 
 
+def _summary_number(summary: dict[str, Any], key: str) -> Decimal | None:
+    try:
+        value = Decimal(str(summary[key]))
+        return value if value.is_finite() else None
+    except (KeyError, InvalidOperation, ValueError):
+        return None
+
+
+def _profit_direction(summary: dict[str, Any]) -> str | None:
+    text = summary.get('opProfitStatusText')
+    known = {'흑자 전환': '영업손실에서 흑자로 전환했습니다', '적자 전환': '영업흑자에서 손실로 전환했습니다',
+             '적자 축소': '영업손실이 줄었습니다', '적자 확대': '영업손실이 커졌습니다', '적자 규모 동일': '영업손실이 같은 수준입니다'}
+    if text in known:
+        return known[text]
+    growth = _summary_number(summary, 'opProfitGrowthRate')
+    if growth is None:
+        return None
+    return '영업이익이 늘었습니다' if growth > 0 else '영업이익이 줄었습니다' if growth < 0 else '영업이익이 같은 수준입니다'
+
+
+def _comparison_summary(message: str, evidence: dict[str, Any], comparison: dict[str, Any]) -> str:
+    """Summarize the approved selection, never the primary company's latest row."""
+    if comparison.get('comparable') is False:
+        return comparison.get('summary') or '동일 기준의 비교 자료를 확인하지 못했습니다.'
+    selection = comparison.get('selection') or {}
+    summaries = comparison.get('financialSummaries') or {}
+    ids = [comparison.get('company1Id'), comparison.get('company2Id')]
+    names = [comparison.get('company1Name'), comparison.get('company2Name')]
+    if not selection or not all(company_id in summaries for company_id in ids):
+        # Older saved results have no selected summaries. Their comparison text
+        # remains authoritative; do not manufacture a primary-company interval.
+        prior = str(evidence.get('previousAnswer') or comparison.get('summary') or '').strip()
+        sections = evidence.get('previousSections') or build_answer_sections(prior, 'compare')
+        safe = [candidate for candidate in summary_candidates(prior, sections)
+                if not validate_generated_answer(candidate, evidence)]
+        return '\n'.join(safe[:requested_summary_lines(message)]) if safe else comparison.get('summary') or '비교 요약 자료가 없습니다.'
+    first, second = (summaries[company_id] for company_id in ids)
+    target, origin = selection.get('toPeriod'), selection.get('fromPeriod')
+    if (not target or any(summary.get('latestPeriod') != target for summary in (first, second))
+            or (origin and any(summary.get('prevPeriod') != origin for summary in (first, second)))):
+        return '선택된 비교 기간과 일치하는 두 기업의 요약 자료를 확인하지 못했습니다.'
+    names = [name or next((c.get('name') for c in evidence.get('companies') or [] if c.get('id') == company_id), company_id)
+             for name, company_id in zip(names, ids)]
+    revenues = [_summary_number(summary, 'latestRevenue100M') for summary in (first, second)]
+    margins = [_summary_number(summary, 'latestOperatingMargin') for summary in (first, second)]
+    basis = {'CFS': '연결', 'OFS': '별도'}.get(selection.get('basis'), '회계 기준 미확인')
+    kind = {'annual': '연간', 'quarter': '분기'}.get(selection.get('periodType'), '해당 기간')
+    scope = f'{target} {kind}·{basis} 기준'
+    differences = []
+    if all(value is not None for value in revenues):
+        differences.append(f'매출 규모는 {names[0] if revenues[0] > revenues[1] else names[1]}가 더 크고' if revenues[0] != revenues[1] else '두 기업의 매출 규모는 같고')
+    if all(value is not None for value in margins):
+        differences.append(f'영업이익률은 {names[0] if margins[0] > margins[1] else names[1]}가 더 높습니다' if margins[0] != margins[1] else '영업이익률도 같습니다')
+    candidates = [f"{scope}으로 보면 " + ' '.join(differences).replace('크고', '큽니다').replace('같고', '같습니다') + '.'
+                  if len(differences) == 1 else f"{scope}으로 보면 " + ' '.join(differences) + '.'] if differences else [comparison.get('summary') or f'{scope}의 두 기업을 비교했습니다.']
+    values = []
+    if all(summary.get('latestRevenueFormatted') for summary in (first, second)):
+        values.append('매출은 ' + ', '.join(f"{name} {summary['latestRevenueFormatted']}" for name, summary in zip(names, (first, second))))
+    if all(value is not None for value in margins):
+        values.append('영업이익률은 ' + ', '.join(f'{name} {format(value.normalize(), "f")}%' for name, value in zip(names, margins)))
+    if values:
+        candidates.append('이며 '.join(values) + '입니다.')
+    if origin and comparison.get('growthComparable'):
+        directions = [_profit_direction(summary) for summary in (first, second)]
+        if all(directions):
+            candidates.append(f'{origin} → {target} 구간에서 ' + ' '.join(f'{name}는 {direction}.' for name, direction in zip(names, directions)))
+    safe = [candidate for candidate in candidates if not validate_generated_answer(candidate, evidence)]
+    return '\n'.join(safe[:requested_summary_lines(message)]) if safe else comparison.get('summary') or '비교 요약 자료가 없습니다.'
+
+
 def summarize_previous_answer(message: str, evidence: dict[str, Any]) -> str:
+    comparison = evidence.get('comparison')
+    if isinstance(comparison, dict) and comparison:
+        return _comparison_summary(message, evidence, comparison)
     previous = str(evidence.get('previousAnswer') or '').strip()
     if previous:
-        candidates = re.split(r'\n+|(?<=[.!?])\s+', previous)
-        lines = []
-        for candidate in candidates:
-            candidate = candidate.strip().lstrip('•-* ').strip()
-            if candidate and candidate not in lines:
-                lines.append(candidate)
-        return '\n'.join(lines[:requested_summary_lines(message)])
+        sections = evidence.get('previousSections') or build_answer_sections(previous, 'analyze')
+        if any(section.get('role') == 'financials' for section in sections) and (evidence.get('financialSummary') or {}).get('periodTransitions'):
+            # Derive meaning from the same requested interval, not a repeated
+            # first numeric sentence or the latest unrelated interval.
+            computed = explain_profit_change(evidence, evidence.get('previousQuestion', '')).split('\n\n')
+            if len(computed) > 1:
+                sections = [dict(section, text=computed[1]) if section.get('role') == 'financials' else section
+                            for section in sections]
+                transition = _selected_transition(evidence['financialSummary'], evidence.get('previousQuestion', ''), evidence.get('financials') or []) or {}
+                before, after = transition.get('revenueFromFormatted'), transition.get('revenueToFormatted')
+                if before and after and before in previous and after in previous:
+                    sections.append({'role': 'context', 'text': f'같은 기간 매출은 {before}에서 {after}으로 변했습니다.'})
+        candidates = summary_candidates(previous, sections)
+        safe = [candidate for candidate in candidates if not validate_generated_answer(candidate, evidence)]
+        if safe:
+            return '\n'.join(safe[:requested_summary_lines(message)])
+        if (evidence.get('financialSummary') or {}).get('periodTransitions'):
+            return '\n'.join(summary_candidates(explain_profit_change(evidence), [])[:requested_summary_lines(message)])
     comparison = evidence.get('comparison')
     if comparison and not comparison.get('comparable', True):
         return comparison['summary']

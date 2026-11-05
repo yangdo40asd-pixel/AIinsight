@@ -120,12 +120,20 @@ class PythonTransitionTestSuite(unittest.TestCase):
         self.assertIsNotNone(summary["multiYearTransition"])
         self.assertEqual(summary["multiYearTransition"]["label"], "2023 → 2025")
 
-        # Incompatible period check (CT-03)
+        # P03-I2: unequal latest years can still share a confirmed 2024 period.
         b1 = {"company": {"id": "samsung-elec", "name": "삼성전자", "themeId": "semiconductor"}, "financials": sample, "sources": []}
         b2 = {"company": {"id": "sk-hynix", "name": "SK하이닉스", "themeId": "semiconductor"}, "financials": sample[:-1], "sources": []}
         comp_mismatch = _build_dynamic_comparison(b1, b2, summary, calculate_financial_summary(sample[:-1]), "AI 반도체")
-        self.assertFalse(comp_mismatch["comparable"])
-        self.assertEqual(comp_mismatch["status"], "incompatible")
+        self.assertTrue(comp_mismatch["comparable"])
+        self.assertEqual(comp_mismatch["selection"]["toPeriod"], "2024")
+        self.assertEqual(comp_mismatch["selection"]["fromPeriod"], "2023")
+        # CT-03 still rejects genuinely disjoint confirmed periods.
+        disjoint1 = dict(b1, financials=sample[-1:])
+        disjoint2 = dict(b2, financials=sample[:1])
+        incompatible = _build_dynamic_comparison(disjoint1, disjoint2, summary,
+                                                calculate_financial_summary(sample[:1]), "AI 반도체")
+        self.assertFalse(incompatible["comparable"])
+        self.assertEqual(incompatible["status"], "incompatible")
 
         # Concept definitions (CT-05, CT-06)
         eps_ans = synthesize_dynamic_financial_answer("EPS가 뭐야?", "concept", False, {})

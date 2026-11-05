@@ -7,6 +7,7 @@ Financial Analysis, Fact Calculation & Evidence Planning Service.
 - Rejects direct peer comparison when accounting periods or consolidation bases (`CFS` vs `OFS`) do not match (CT-03, CT-04).
 """
 from __future__ import annotations
+from decimal import Decimal
 import re
 from typing import Any, Dict, List, Optional
 from backend.adapters.catalog import (
@@ -21,6 +22,10 @@ from backend.adapters.market_client import (
     fetch_live_market_data,
     format_krw_100m,
     is_real_stock,
+)
+from backend.services.financial_periods import (
+    period_type as _period_type, period_order as _period_order,
+    requested_periods, row_matches_period,
 )
 
 
@@ -42,21 +47,9 @@ def _row_amount(row: Dict[str, Any], raw_key: str, display_key: str) -> float:
     return float(row.get(display_key) or 0.0) * units.get(row.get("unit", "조 원"), 1.0)
 
 
-def _period_type(row: Dict[str, Any]) -> str:
-    declared = row.get("periodType") or row.get("period_type")
-    if declared and declared != "unknown":
-        return str(declared).lower()
-    period = str(row.get("period", ""))
-    return "annual" if re.fullmatch(r"\d{4}", period) else ("quarter" if "Q" in period.upper() else "unknown")
-
-
 def _basis(row: Dict[str, Any]) -> str:
     value = str(row.get("basis") or "UNKNOWN").upper().strip()
     return value if value in {"CFS", "OFS"} else "UNKNOWN"
-
-
-def _period_order(row: Dict[str, Any]) -> tuple:
-    return tuple(int(part) for part in re.findall(r"\d+", str(row.get("period", ""))))
 
 
 def _compute_pair_transition(p_from: Dict[str, Any], p_to: Dict[str, Any]) -> Dict[str, Any]:
@@ -382,73 +375,134 @@ def _get_latest_confirmed_row(financials: List[Dict[str, Any]]) -> Optional[Dict
     return confirmed[-1] if confirmed else None
 
 
+def calculate_interval_summary(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """Summarise an explicit interval without sorting away the user's direction."""
+    transition = _compute_pair_transition(before, after)
+    result = calculate_financial_summary([after])
+    result.update(prevPeriod=before['period'], firstPeriod=before['period'],
+                  revenueGrowthRate=transition['revenueGrowthRate'],
+                  revenueGrowthAvailable=transition['revenueGrowthAvailable'],
+                  opProfitGrowthRate=transition['opProfitGrowthRate'],
+                  opProfitStatusText=transition['opProfitStatusText'],
+                  marginChangeBps=round(transition['marginChangePpt'] * 100),
+                  trendSummary=transition['summaryText'], periodTransitions=[transition], multiYearTransition=None)
+    return result
+
+
+def _comparison_key(row: Dict[str, Any]) -> tuple:
+    return (str(row.get('period', '')).strip(), _basis(row), _period_type(row), row.get('currency', 'KRW'))
+
+
+def _comparison_values(row: Dict[str, Any]) -> tuple:
+    """Exact comparable values; source IDs/display units do not identify facts."""
+    scale = {'조 원': Decimal(10000), '억원': Decimal(1), '억 원': Decimal(1), '원': Decimal('0.00000001')}
+    amounts = []
+    for field in ('revenue', 'operatingProfit', 'netIncome'):
+        raw, displayed = row.get(field + '100M'), row.get(field)
+        if raw is not None:
+            amounts.append(Decimal(str(raw).replace(',', '')))
+        elif displayed is not None:
+            amounts.append(Decimal(str(displayed).replace(',', '')) * scale.get(row.get('unit', '조 원'), Decimal(1)))
+        else:
+            amounts.append(None)
+    margin = row.get('operatingMargin')
+    return (*amounts, Decimal(str(margin)) if margin is not None else None)
+
+
+def _select_comparison_periods(rows1: List[Dict[str, Any]], rows2: List[Dict[str, Any]],
+                               request_message: str) -> tuple:
+    requested = requested_periods(request_message)
+    selection = dict(fromPeriod=None, toPeriod=None, basis=None, periodType=None, currency=None,
+                     requested=requested, requestMessage=request_message)
+    confirmed1 = [row for row in rows1 if _is_confirmed(row)]
+    confirmed2 = [row for row in rows2 if _is_confirmed(row)]
+    def eligible(row):
+        return (_basis(row) != 'UNKNOWN' and _period_type(row) in {'annual', 'quarter'}
+                and bool(requested_periods(str(row.get('period', ''))))
+                and bool(re.fullmatch(r'[A-Z]{3}', str(row.get('currency', 'KRW')))))
+
+    pairs = [(a, b) for a in confirmed1 for b in confirmed2
+             if _comparison_key(a) == _comparison_key(b) and eligible(a) and eligible(b)]
+
+    def matches(row, requested_period):
+        # A requested year is an annual request, not permission to substitute
+        # one of that year's quarters when the annual report is unavailable.
+        return row_matches_period(row, requested_period) and ('Q' in requested_period or _period_type(row) == 'annual')
+
+    candidates = [pair for pair in pairs if not requested or matches(pair[0], requested[-1])]
+    if not candidates:
+        reasons = []
+        if requested:
+            reasons.append(f"요청 기간({' → '.join(requested[-2:])})의 공통 확정 재무 자료 또는 동일 비교 기준 미확보")
+        latest1, latest2 = _get_latest_confirmed_row(confirmed1), _get_latest_confirmed_row(confirmed2)
+        if not latest1 or not latest2:
+            reasons.append('비교 대상 확정 재무 데이터 누락')
+        else:
+            if latest1.get('period') != latest2.get('period'):
+                reasons.append('공통으로 비교 가능한 결산 기준 기간 없음')
+            if 'UNKNOWN' in (_basis(latest1), _basis(latest2)):
+                reasons.append('연결/별도 회계 기준 미확인')
+            elif _basis(latest1) != _basis(latest2):
+                reasons.append('연결/별도 회계 기준 불일치')
+            if _period_type(latest1) != _period_type(latest2) or 'unknown' in (_period_type(latest1), _period_type(latest2)):
+                reasons.append('연간/분기 자료 구분 불일치 또는 미확인')
+            if latest1.get('currency', 'KRW') != latest2.get('currency', 'KRW'):
+                reasons.append('통화 기준 불일치')
+        return [], [], selection, ', '.join(reasons) or '공통 확정 기간 및 동일 비교 기준 자료 없음'
+    target = max(candidates, key=lambda pair: _period_order(pair[0]))
+    target_key = _comparison_key(target[0])
+    # Do not choose CFS over OFS (or annual over quarterly) by list position.
+    if len({_comparison_key(pair[0]) for pair in candidates if pair[0]['period'] == target[0]['period']}) > 1:
+        return [], [], selection, '동일 기간에 여러 비교 기준이 있어 연결/별도·기간 종류 선택 필요'
+    def conflicting_values(repeated):
+        return any(len({_comparison_values(pair[index]) for pair in repeated}) > 1 for index in (0, 1))
+
+    repeated_targets = [pair for pair in candidates if _comparison_key(pair[0]) == target_key]
+    if conflicting_values(repeated_targets):
+        return [], [], selection, f"종료 기간({target_key[0]})의 동일 기준 중복 재무 값 불일치"
+    selection.update(toPeriod=target_key[0], basis=target_key[1], periodType=target_key[2], currency=target_key[3])
+    starts = [pair for pair in pairs if _comparison_key(pair[0])[1:] == target_key[1:]
+              and ((len(requested) >= 2 and matches(pair[0], requested[-2]))
+                   or (not requested and _period_order(pair[0]) < _period_order(target[0])))]
+    if len(requested) >= 2 and not starts:
+        return [], [], selection, f"요청 시작 기간({requested[-2]})의 동일 기준 공통 확정 자료 미확보"
+    if starts:
+        before = max(starts, key=lambda pair: _period_order(pair[0]))
+        repeated_starts = [pair for pair in starts if _comparison_key(pair[0]) == _comparison_key(before[0])]
+        if conflicting_values(repeated_starts):
+            return [], [], selection, f"시작 기간({before[0]['period']})의 동일 기준 중복 재무 값 불일치"
+        selection['fromPeriod'] = before[0]['period']
+        return [before[0], target[0]], [before[1], target[1]], selection, None
+    return [target[0]], [target[1]], selection, None
+
+
 def _build_dynamic_comparison(
     bundle1: Dict[str, Any],
     bundle2: Dict[str, Any],
     sum1: Dict[str, Any],
     sum2: Dict[str, Any],
     theme_name: str,
+    request_message: str = '',
 ) -> Dict[str, Any]:
     c1, c2 = bundle1["company"], bundle2["company"]
     live1, live2 = bundle1.get("liveSnapshot"), bundle2.get("liveSnapshot")
 
-    f1_latest = _get_latest_confirmed_row(bundle1.get("financials") or [])
-    f2_latest = _get_latest_confirmed_row(bundle2.get("financials") or [])
-
-    # CT-03 & CT-04: Validate period & accounting basis compatibility before judging winners
-    if not f1_latest or not f2_latest:
+    selected1, selected2, selection, selection_error = _select_comparison_periods(
+        bundle1.get('financials') or [], bundle2.get('financials') or [], request_message)
+    if selection_error:
         return {
-            "themeId": c1.get("themeId"),
-            "company1Id": c1["id"],
-            "company2Id": c2["id"],
-            "company1Name": c1["name"],
-            "company2Name": c2["name"],
-            "comparable": False,
-            "status": "incompatible",
-            "mismatchReason": "비교 대상 재무 데이터 누락",
-            "summary": f"{c1['name']} 또는 {c2['name']}의 결산 재무 데이터를 확인할 수 없어 직접 비교 판정을 보류합니다.",
+            "themeId": c1.get("themeId"), "company1Id": c1['id'], "company2Id": c2['id'],
+            "company1Name": c1['name'], "company2Name": c2['name'],
+            "comparable": False, "growthComparable": False, "status": "incompatible",
+            "selection": selection, "mismatchReason": selection_error,
+            "summary": f"{c1['name']}와 {c2['name']}는 {selection_error}로 해당 기간의 직접 비교를 보류합니다.",
             "metrics": [],
-            "sourceIds": [s["sourceId"] for s in (bundle1.get("sources", []) + bundle2.get("sources", []))],
+            "sourceIds": [s['sourceId'] for s in bundle1.get('sources', []) + bundle2.get('sources', [])],
         }
-
-    period1 = str(f1_latest.get("period", "")).replace("(E)", "").strip()
-    period2 = str(f2_latest.get("period", "")).replace("(E)", "").strip()
-    basis1 = _basis(f1_latest)
-    basis2 = _basis(f2_latest)
-
-    mismatch_reasons: List[str] = []
-    if period1 != period2:
-        mismatch_reasons.append(f"결산 기준 기간 불일치({c1['name']} {period1} vs {c2['name']} {period2})")
-    if "UNKNOWN" in (basis1, basis2):
-        mismatch_reasons.append("연결/별도 회계 기준 미확인")
-    elif basis1 != basis2:
-        basis_label = {"CFS": "연결(CFS)", "OFS": "별도(OFS)"}
-        b1_str = basis_label.get(basis1, basis1)
-        b2_str = basis_label.get(basis2, basis2)
-        mismatch_reasons.append(f"회계 기준 불일치({c1['name']} {b1_str} vs {c2['name']} {b2_str})")
-    if _period_type(f1_latest) != _period_type(f2_latest) or "unknown" in (_period_type(f1_latest), _period_type(f2_latest)):
-        mismatch_reasons.append("연간/분기 자료 구분 불일치 또는 미확인")
-    if f1_latest.get("currency", "KRW") != f2_latest.get("currency", "KRW"):
-        mismatch_reasons.append("통화 기준 불일치")
-
-    if mismatch_reasons:
-        reason_str = ", ".join(mismatch_reasons)
-        return {
-            "themeId": c1.get("themeId"),
-            "company1Id": c1["id"],
-            "company2Id": c2["id"],
-            "company1Name": c1["name"],
-            "company2Name": c2["name"],
-            "comparable": False,
-            "status": "incompatible",
-            "mismatchReason": reason_str,
-            "summary": (
-                f"{c1['name']}와 {c2['name']}는 {reason_str}로 인해 동일 기준상의 직접 우열 비교가 부적합합니다. "
-                f"동일 결산 기간 및 회계 기준(연결/별도) 충족 시에만 직접 비교 판정을 수행합니다."
-            ),
-            "metrics": [],
-            "sourceIds": [s["sourceId"] for s in (bundle1.get("sources", []) + bundle2.get("sources", []))],
-        }
+    # Comparison quantities must be calculated from the selected common rows,
+    # never the independent latest summaries supplied by older callers.
+    sum1 = calculate_interval_summary(*selected1) if len(selected1) == 2 else calculate_financial_summary(selected1)
+    sum2 = calculate_interval_summary(*selected2) if len(selected2) == 2 else calculate_financial_summary(selected2)
 
     metrics: List[Dict[str, str]] = []
     if live1 and live2:
@@ -477,8 +531,10 @@ def _build_dynamic_comparison(
         },
         {
             "metricName": "최근 영업이익 (각 비교 기간 명시)",
-            "comp1Value": f"{sum1['latestOperatingProfitFormatted']} ({sum1.get('prevPeriod', '-')} 대비 {sum1['opProfitStatusText']})",
-            "comp2Value": f"{sum2['latestOperatingProfitFormatted']} ({sum2.get('prevPeriod', '-')} 대비 {sum2['opProfitStatusText']})",
+            "comp1Value": (f"{sum1['latestOperatingProfitFormatted']} ({sum1['prevPeriod']} 대비 {sum1['opProfitStatusText']})"
+                           if selection['fromPeriod'] else sum1['latestOperatingProfitFormatted']),
+            "comp2Value": (f"{sum2['latestOperatingProfitFormatted']} ({sum2['prevPeriod']} 대비 {sum2['opProfitStatusText']})"
+                           if selection['fromPeriod'] else sum2['latestOperatingProfitFormatted']),
             "winner": c1["id"] if sum1.get("latestOperatingProfit100M", 0) >= sum2.get("latestOperatingProfit100M", 0) else c2["id"],
         },
         {
@@ -511,8 +567,11 @@ def _build_dynamic_comparison(
         "company1Name": c1["name"],
         "company2Name": c2["name"],
         "comparable": True,
+        "selection": selection,
+        "financialSummaries": {c1['id']: sum1, c2['id']: sum2},
         "growthComparable": growth_comparable,
-        "growthMismatchReason": None if growth_comparable else "증감률의 시작 기간 불일치 또는 비교값 부족",
+        "growthMismatchReason": None if growth_comparable else ("단일 요청 기간이므로 증감률 비교 미요청" if len(selection['requested']) == 1
+                                                                else "동일한 시작 기간의 공통 확정 자료 또는 비교 기준값 부족"),
         "status": "ok",
         "summary": (
             f"{theme_name} 대표 종목인 {c1['name']}와 {c2['name']}의 {sum1['latestPeriod']} 동일 결산 기준 비교 결과, "
@@ -529,6 +588,7 @@ async def plan_evidence(
     target_theme_id: Optional[str] = None,
     target_company_ids: Optional[List[str]] = None,
     candidate_company_ids: Optional[List[str]] = None,
+    request_message: str = '',
 ) -> Dict[str, Any]:
     # 1. General chat, Concept explanation, Broad theme overview, or Clarification -> Do NOT attach virtual/mock companies
     if intent in ("general", "concept", "broad_theme", "clarify"):
@@ -609,7 +669,7 @@ async def plan_evidence(
         sum1 = calculate_financial_summary(b1["financials"])
         sum2 = calculate_financial_summary(b2["financials"])
         comp_theme = next((t for t in THEMES if t["id"] == b1["company"].get("themeId")), theme)
-        comparison = _build_dynamic_comparison(b1, b2, sum1, sum2, comp_theme["name"])
+        comparison = _build_dynamic_comparison(b1, b2, sum1, sum2, comp_theme["name"], request_message=request_message)
 
         seen_src = set()
         merged_sources = []

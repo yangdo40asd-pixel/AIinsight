@@ -1,0 +1,67 @@
+- banner:
+  - generic: AI
+  - generic: 테마주 인사이트 리서치
+  - generic: 기업·테마를 탐색하고 시세·재무·뉴스를 함께 살펴보세요.
+  - button "기술 문서":
+    - img: menu_book
+    - generic: 기술 문서
+  - button "+ 새 대화":
+    - generic: + 새 대화
+- main:
+  - generic: bookmark
+  - generic: "현재 분석 문맥: 반도체"
+  - generic: "· 관심 상장사: 삼성전자, SK하이닉스"
+  - generic: 조회 자료의 출처 확인
+  - generic: 삼성전자와 SK하이닉스의 2024년 실적을 비교해줘.
+  - generic: 기업 실적 비교
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 반도체 대표 종목인 삼성전자와 SK하이닉스의 2024.12 동일 결산 기준 비교 결과, 매출 외형 규모에서는 삼성전자(300.9조 원)가 앞서며, 영업이익률(수익성) 측면에서는 SK하이닉스(35.45%)가 우위를 보이고 있습니다.
+  - generic: 삼성전자 vs SK하이닉스 실시간 핵심 지표 비교표
+  - generic: 현재 주가 (등락률)
+  - generic: "삼성전자: 203,500원 (-6.65%)"
+  - generic: "SK하이닉스: 1,274,000원 (-8.74%)"
+  - generic: 시가총액 · 외국인 지분율
+  - generic: "삼성전자: 1,189조 7,177억 (외인 46.06%)"
+  - generic: "SK하이닉스: 930조 6,473억 (외인 48.46%)"
+  - generic: 밸류에이션 (PER / PBR / ROE)
+  - generic: "삼성전자: PER 9.13배 / PBR 2.36배 / ROE 10.85%"
+  - generic: "SK하이닉스: PER 5.68배 / PBR 3.45배 / ROE 44.15%"
+  - generic: 최근 매출액 (2024.12 기준)
+  - generic: "삼성전자: 300.9조 원"
+  - generic: "SK하이닉스: 66.19조 원"
+  - generic: 최근 영업이익 (각 비교 기간 명시)
+  - generic: "삼성전자: 32.73조 원"
+  - generic: "SK하이닉스: 23.47조 원"
+  - generic: 영업이익률 (수익성)
+  - generic: "삼성전자: 10.88%"
+  - generic: "SK하이닉스: 35.45%"
+  - generic: "근거 출처:"
+  - button "삼성전자 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 · 재무/시세 (2026.11.05)
+  - button "삼성전자 뉴스 · 연합뉴스TV (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 연합뉴스TV (2026.11.05)
+  - button "삼성전자 뉴스 · 여성신문 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 여성신문 (2026.11.05)
+  - button "삼성전자 뉴스 · 뉴시스 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 뉴시스 (2026.11.05)
+  - button "삼성전자 최근 핵심 뉴스와 투자 매력도 평가해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 최근 핵심 뉴스와 투자 매력도 평가해줘
+  - button "SK하이닉스 실시간 주가와 재무 추이 자세히 보여줘":
+    - img: chat_bubble_outline
+    - generic: SK하이닉스 실시간 주가와 재무 추이 자세히 보여줘
+  - button "방금 비교한 내용 세 줄로 요약해줘":
+    - img: chat_bubble_outline
+    - generic: 방금 비교한 내용 세 줄로 요약해줘
+  - textbox:
+    - /placeholder: "예: 삼성전자 현재 주가와 실적 분석해줘 / SK하이닉스와 삼성전자 비교해줘"
+  - button "질문하기":
+    - img: send
+    - generic: 질문하기

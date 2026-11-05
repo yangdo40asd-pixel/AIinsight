@@ -15,6 +15,43 @@ from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
 from backend.services.orchestrator import process_chat_message
 
 
+ANSWER_SECTION_TITLES = {
+    "financials": "실적 흐름",
+    "news": "최근 주요 소식",
+    "valuation": "지표 해석",
+    "context": "함께 볼 점",
+}
+
+
+def _display_answer_sections(msg: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Accept the explicit response contract; older/malformed results keep content.
+
+    The UI does not infer roles from prose. Reject a malformed contract as a
+    whole rather than silently hiding the part of an answer it cannot display.
+    """
+    raw_sections = msg.get("answerSections")
+    if not isinstance(raw_sections, list) or not raw_sections:
+        return []
+    sections = []
+    seen_text = set()
+    for raw in raw_sections:
+        if (not isinstance(raw, dict)
+                or raw.get("role") not in {"conclusion", *ANSWER_SECTION_TITLES}
+                or not isinstance(raw.get("text"), str)
+                or not raw["text"].strip()):
+            return []
+        text = raw["text"].strip()
+        if text in seen_text:
+            continue
+        seen_text.add(text)
+        sections.append({
+            "role": raw["role"],
+            "title": str(raw.get("title") or ANSWER_SECTION_TITLES.get(raw["role"], "")),
+            "text": text,
+        })
+    return sorted(sections, key=lambda section: section["role"] != "conclusion")
+
+
 class ChatViewController:
     def __init__(
         self,
@@ -74,6 +111,7 @@ class ChatViewController:
             "content": prompt,
         })
         self.render_stream()
+        self._scroll_to_latest()
 
         try:
             resp = await process_chat_message(
@@ -106,6 +144,23 @@ class ChatViewController:
             if generation == self._conversation_generation:
                 self.is_loading = False
                 self.render_stream()
+                self._scroll_to_latest()
+
+    def _scroll_to_latest(self) -> None:
+        """Move only the chat container after sending or completing a turn.
+
+        NiceGUI's documented client.run_javascript/getHtmlElement API targets
+        the bound column. A frame lets its rebuilt children finish layout.
+        Generic re-renders and source/canvas actions never request this move.
+        """
+        if not self.stream_box:
+            return
+        self.stream_box.client.run_javascript(
+            "requestAnimationFrame(() => {"
+            f"const stream = getHtmlElement({self.stream_box.id});"
+            "if (stream) stream.scrollTop = stream.scrollHeight;"
+            "});"
+        )
 
     def render_context_bar(self) -> None:
         if not self.context_bar:
@@ -213,6 +268,12 @@ class ChatViewController:
         suggestions = msg.get("suggestions") or []
         live_quotes = msg.get("liveQuotes") or {}
         fin_summary = msg.get("financialSummary")
+        answer_sections = _display_answer_sections(msg)
+        has_section_financial_details = any(
+            section["role"] in {"financials", "valuation"}
+            and any(character.isdigit() for character in section["text"])
+            for section in answer_sections
+        )
 
         intent_badge_map = {
             "general": ("금융 어시스턴트", "bg-teal-50 text-[#008e96] border-teal-200"),
@@ -247,16 +308,33 @@ class ChatViewController:
                         "text-xs font-bold text-[#008e96] border-teal-300 hover:bg-teal-50 px-3 py-1 rounded-lg"
                     )
 
-            # Main Sanitized Text Content
-            for paragraph in str(msg.get("content", "")).split("\n\n"):
-                if paragraph.strip():
-                    ui.label(paragraph.strip()).classes(
-                        "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
-                    )
+            # Sections are already grounded by the service. Keep legacy text
+            # rendering only when the optional contract is absent or invalid.
+            if answer_sections:
+                for section in answer_sections:
+                    if section["role"] == "conclusion":
+                        ui.label(section["text"]).classes(
+                            "text-base sm:text-lg font-semibold text-slate-900 leading-relaxed whitespace-pre-line"
+                        )
+                    else:
+                        with ui.column().classes(
+                            "w-full p-3 sm:p-4 rounded-xl bg-slate-50/60 border border-slate-200 gap-2"
+                        ):
+                            ui.label(section["title"]).classes("text-xs font-bold text-slate-700")
+                            ui.label(section["text"]).classes(
+                                "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
+                            )
+            else:
+                for paragraph in str(msg.get("content", "")).split("\n\n"):
+                    if paragraph.strip():
+                        ui.label(paragraph.strip()).classes(
+                            "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
+                        )
 
             # Single-Company Analyze / Evaluate: Compact Inline KPI Strip
             if (intent in ("analyze", "evaluate") and len(companies) == 1
-                    and (msg.get("generationMeta") or {}).get("reason") != "calculated_financial_change"):
+                    and (msg.get("generationMeta") or {}).get("reason") != "calculated_financial_change"
+                    and not has_section_financial_details):
                 c0 = companies[0]
                 q0 = live_quotes.get(c0["id"])
                 if q0 or (fin_summary and fin_summary.get("latestPeriod") != "-"):

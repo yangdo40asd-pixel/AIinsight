@@ -1,0 +1,91 @@
+[
+  {
+    "question": "삼성전자 분석해줘. 실적 흐름과 최근 소식을 함께 설명해줘.",
+    "elapsed": 2.915,
+    "generationMeta": {
+      "mode": "groq",
+      "model": "openai/gpt-oss-20b"
+    },
+    "resultId": "res-698cdda54f0e49da9f73f9f8bc927221",
+    "sectionRoles": [
+      "conclusion",
+      "financials",
+      "news"
+    ],
+    "content": "삼성전자는 2025년 12월 기준 매출이 10.9% 증가하고 영업이익이 33.2% 상승하며 영업이익률이 2.2%p 상승해 실적이 크게 개선되었습니다.  \n\n실적 흐름  \n2024년 12월 대비 2025년 12월에 매출액은 300.9조 원에서 333.6조 원으로 10.9% 증가했습니다. 영업이익은 32.73조 원에서 43.60조 원으로 33.2% 상승했고, 영업이익률은 10.88%에서 13.07%로 2.2%p 상승했습니다. 이러한 수치는 반도체 고성능 AI 연산 수요 확대와 메모리 공정 미세화가 수주 모멘텀을 지속시킨 결과로 해석될 수 있으나, 제공된 자료에서는 구체적인 사업부 원인을 확인할 수 없습니다.  \n\n최근 소식  \n2026년 11월 5일 아이뉴스24 보도에 따르면 삼성전자는 기존 양대 노조 출신 인사들이 모여 여섯 번째 노동조합 설립을 추진 중이라고 전했습니다. 현재 삼성전자 내부에는 이미 5개의 노조가 활동하고 있으며, 이번 노조 설립은 노조 운영과 교섭 방향에 대한 논의가 진행 중임을 시사합니다. 이 소식은 아직 재무 실적에 직접적인 영향을 미치지 않았으며, 향후 기업 운영에 어떤 변화를 가져올지는 추후 관찰이 필요합니다."
+  },
+  {
+    "question": "삼성전자 분석해줘. 실적 흐름과 최근 소식을 함께 설명해줘.",
+    "elapsed": 3.065,
+    "generationMeta": {
+      "mode": "rule_based",
+      "model": "deterministic-financial-engine",
+      "reason": "validation_rejected",
+      "validationErrors": [
+        "period_growth_mismatch:target:2024->2025:opProfitGrowthRate"
+      ],
+      "providerStatus": null,
+      "providerErrors": [],
+      "retryAfter": null
+    },
+    "resultId": "res-c9c7b8bee22d4f3881179a37e4e334f8",
+    "sectionRoles": [
+      "conclusion",
+      "financials",
+      "news"
+    ],
+    "content": "삼성전자는 2024.12 대비 2025.12에 영업이익이 늘었습니다.\n\n실적 흐름:\n매출은 늘었고 매출에서 영업이익으로 남는 비중은 10.88%에서 13.07%로 높아졌습니다.\n\n2024.12 → 2025.12: 매출액 300.9조 원 → 333.6조 원(+10.9%), 영업이익 32.73조 원 → 43.60조 원(+33.2%), 영업이익률 10.88% → 13.07%(+2.2%p)\n\n최근 소식:\n관련 보도 (2026.11.05): [단독] 삼성전자 '제 6노조' 설립 추진…기존 양대 노조 출신들 뭉쳤다\n삼성전자에 여섯 번째 노동조합 설립이 추진되고 있다. 기존 삼성그룹 초기업노동조합과 삼성전자노동조합 동행에서 활동해 온 인사들이 별도 노조 결성에 나섰다. 삼성전자 안에서 이미 5개 노조가 활동하고 있지만 노조 운영과 교섭 방향을 둘러싼..."
+  },
+  {
+    "question": "2023년 대비 2025년 영업이익이 왜 늘었어?",
+    "elapsed": 0.002,
+    "generationMeta": {
+      "mode": "rule_based",
+      "model": "deterministic-financial-engine",
+      "reason": "calculated_financial_change"
+    },
+    "resultId": "res-9d00fe8cc76a4495b0741c371ae611b7",
+    "sectionRoles": [
+      "conclusion",
+      "financials"
+    ],
+    "content": "삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.\n\n매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다.\n\n2023.12 → 2025.12: 매출액 258.9조 원 → 333.6조 원(+28.8%), 영업이익 6.57조 원 → 43.60조 원(+563.9%), 영업이익률 2.54% → 13.07%(+10.5%p)"
+  },
+  {
+    "question": "세 줄로 다시 요약해줘.",
+    "elapsed": 0.013,
+    "generationMeta": {
+      "mode": "rule_based",
+      "model": "deterministic-financial-engine"
+    },
+    "resultId": "res-0be1c124e78f45a7b1aaa8e03e09a648",
+    "sectionRoles": [],
+    "content": "삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.\n매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다.\n2023.12 → 2025.12: 매출액 258.9조 원 → 333.6조 원(+28.8%), 영업이익 6.57조 원 → 43.60조 원(+563.9%), 영업이익률 2.54% → 13.07%(+10.5%p)"
+  },
+  {
+    "question": "삼성전자 2023년 대비 2025년 영업이익이 왜 늘었어?",
+    "elapsed": 1.433,
+    "generationMeta": {
+      "mode": "rule_based",
+      "model": "deterministic-financial-engine",
+      "reason": "calculated_financial_change"
+    },
+    "resultId": "res-576f03f120e54b1aab099890c180ee3b",
+    "sectionRoles": [
+      "conclusion",
+      "financials"
+    ],
+    "content": "삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.\n\n매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다.\n\n2023.12 → 2025.12: 매출액 258.9조 원 → 333.6조 원(+28.8%), 영업이익 6.57조 원 → 43.60조 원(+563.9%), 영업이익률 2.54% → 13.07%(+10.5%p)"
+  },
+  {
+    "question": "세 줄로 다시 요약해줘.",
+    "elapsed": 0.015,
+    "generationMeta": {
+      "mode": "rule_based",
+      "model": "deterministic-financial-engine"
+    },
+    "resultId": "res-2bd01fc64ef840148be0b36a4d2d5242",
+    "sectionRoles": [],
+    "content": "삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.\n매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다.\n같은 기간 매출은 258.9조 원에서 333.6조 원으로 변했습니다."
+  }
+]

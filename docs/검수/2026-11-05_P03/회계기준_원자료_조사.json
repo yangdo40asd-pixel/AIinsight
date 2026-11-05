@@ -1,0 +1,190 @@
+{
+  "checkedAt": "2026-11-05T03:04:10.782506+00:00",
+  "method": "Four anonymous read-only Naver Finance API requests; no LLM",
+  "requests": [
+    {
+      "ticker": "005930",
+      "kind": "annual",
+      "url": "https://m.stock.naver.com/api/stock/005930/finance/annual",
+      "status": 200,
+      "file": "005930_annual_원자료.json",
+      "rootKeys": [
+        "itemCode",
+        "financePeriodType",
+        "financeInfo",
+        "corporationSummary"
+      ],
+      "financeInfoKeys": [
+        "itemCode",
+        "trTitleList",
+        "rowList"
+      ],
+      "periodHeaders": [
+        {
+          "isConsensus": "N",
+          "title": "2023.12.",
+          "key": "202312"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2024.12.",
+          "key": "202412"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2025.12.",
+          "key": "202512"
+        },
+        {
+          "isConsensus": "Y",
+          "title": "2026.12.",
+          "key": "202612"
+        }
+      ],
+      "basisLabels": []
+    },
+    {
+      "ticker": "005930",
+      "kind": "quarter",
+      "url": "https://m.stock.naver.com/api/stock/005930/finance/quarter",
+      "status": 200,
+      "file": "005930_quarter_원자료.json",
+      "rootKeys": [
+        "itemCode",
+        "financePeriodType",
+        "financeInfo",
+        "corporationSummary"
+      ],
+      "financeInfoKeys": [
+        "itemCode",
+        "trTitleList",
+        "rowList"
+      ],
+      "periodHeaders": [
+        {
+          "isConsensus": "N",
+          "title": "2025.06.",
+          "key": "202506"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2025.09.",
+          "key": "202509"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2025.12.",
+          "key": "202512"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2026.03.",
+          "key": "202603"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2026.06.",
+          "key": "202606"
+        },
+        {
+          "isConsensus": "Y",
+          "title": "2026.09.",
+          "key": "202609"
+        }
+      ],
+      "basisLabels": []
+    },
+    {
+      "ticker": "000660",
+      "kind": "annual",
+      "url": "https://m.stock.naver.com/api/stock/000660/finance/annual",
+      "status": 200,
+      "file": "000660_annual_원자료.json",
+      "rootKeys": [
+        "itemCode",
+        "financePeriodType",
+        "financeInfo",
+        "corporationSummary"
+      ],
+      "financeInfoKeys": [
+        "itemCode",
+        "trTitleList",
+        "rowList"
+      ],
+      "periodHeaders": [
+        {
+          "isConsensus": "N",
+          "title": "2023.12.",
+          "key": "202312"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2024.12.",
+          "key": "202412"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2025.12.",
+          "key": "202512"
+        },
+        {
+          "isConsensus": "Y",
+          "title": "2026.12.",
+          "key": "202612"
+        }
+      ],
+      "basisLabels": []
+    },
+    {
+      "ticker": "000660",
+      "kind": "quarter",
+      "url": "https://m.stock.naver.com/api/stock/000660/finance/quarter",
+      "status": 200,
+      "file": "000660_quarter_원자료.json",
+      "rootKeys": [
+        "itemCode",
+        "financePeriodType",
+        "financeInfo",
+        "corporationSummary"
+      ],
+      "financeInfoKeys": [
+        "itemCode",
+        "trTitleList",
+        "rowList"
+      ],
+      "periodHeaders": [
+        {
+          "isConsensus": "N",
+          "title": "2025.06.",
+          "key": "202506"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2025.09.",
+          "key": "202509"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2025.12.",
+          "key": "202512"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2026.03.",
+          "key": "202603"
+        },
+        {
+          "isConsensus": "N",
+          "title": "2026.06.",
+          "key": "202606"
+        },
+        {
+          "isConsensus": "Y",
+          "title": "2026.09.",
+          "key": "202609"
+        }
+      ],
+      "basisLabels": []
+    }
+  ]
+}

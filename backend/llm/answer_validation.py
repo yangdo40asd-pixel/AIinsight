@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import re
 from typing import Any, Iterable
+from backend.llm.causal_evidence import review_operating_causes
+from backend.llm.valuation_evidence import review_valuation_claims
 
 NUMBER = r"[-+−]?\d[\d,]*(?:\.\d+)?"
 QUANTITY = re.compile(
@@ -18,14 +20,9 @@ QUANTITY = re.compile(
 COMPOUND = re.compile(rf"(?P<large>{NUMBER})\s*조\s*(?P<small>{NUMBER})\s*억\s*원?")
 METRIC = re.compile(r"영업이익률|영업손익|영업손실|영업이익|당기순이익|매출액|매출|시가총액|현재가|주가|PER|PBR|EPS|BPS|ROE", re.I)
 YEARS = re.compile(r"20\d{2}")
-CAUSE = re.compile(r"때문|덕분|영향으로|견인|이끌|원인|기인")
-OPERATING_CAUSES = re.compile(
-    r"공급망\s*최적화|공정\s*미세화|자동화|원가\s*절감|비용\s*절감|"
-    r"생산\s*효율|생산량\s*확대|파운드리\s*수주|HBM\w*[^\n,.。]{0,18}비중\s*확대"
-)
 NUMERIC_EVIDENCE_FIELDS = (
     "financials", "annualFinancials", "quarterlyFinancials", "peerFinancials",
-    "financialSummary", "peerFinancialSummary", "liveQuotes", "news", "sources",
+    "financialSummary", "peerFinancialSummary", "liveQuotes", "news", "sources", "causalEvidence",
 )
 
 
@@ -76,6 +73,64 @@ def _strings(value: Any) -> Iterable[str]:
             yield from _strings(nested)
 
 
+def _selected_comparison_summaries(evidence: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Only an approved selection can extend the original numerical evidence.
+
+    Comparison prose/metrics are generated descriptions, not additional facts.
+    Keep each calculated summary bound to its company and selected interval.
+    """
+    comparison = evidence.get('comparison') or {}
+    if not isinstance(comparison, dict):
+        return {}
+    selection = comparison.get('selection') or {}
+    summaries = comparison.get('financialSummaries') or {}
+    if (comparison.get('comparable') is not True or not isinstance(selection, dict)
+            or not isinstance(summaries, dict) or not selection.get('toPeriod')
+            or selection.get('basis') not in {'CFS', 'OFS'}
+            or selection.get('periodType') not in {'annual', 'quarter'}
+            or not re.fullmatch(r'[A-Z]{3}', str(selection.get('currency', '')))):
+        return {}
+    result = {}
+    before, after = selection.get('fromPeriod'), selection['toPeriod']
+    for company in evidence.get('companies') or []:
+        summary = summaries.get(company['id'])
+        if not isinstance(summary, dict) or summary.get('latestPeriod') != after:
+            continue
+        transitions = [t for t in summary.get('periodTransitions') or []
+                       if isinstance(t, dict) and before is not None
+                       and t.get('fromPeriod') == before and t.get('toPeriod') == after]
+        if before is not None and (summary.get('prevPeriod') != before or not transitions):
+            continue
+        if before is None and summary.get('prevPeriod') not in (None, '-'):
+            continue
+        scoped = dict(summary, periodTransitions=transitions, multiYearTransition=None)
+        result[company['id']] = scoped
+    return result
+
+
+def _computed_summary_quantities(summary: dict[str, Any]) -> list[Quantity]:
+    """Read explicit calculation fields, never arbitrary summary text."""
+    result = []
+    for field in ('latestRevenue', 'latestOperatingProfit'):
+        raw, value = summary.get(field + '100M'), summary.get(field)
+        if raw is not None or value is not None:
+            scale = 10**12 if summary.get('unit', '조 원') == '조 원' else 10**8
+            result.append(Quantity('money', _decimal(raw) * 10**8 if raw is not None else _decimal(value) * scale, Decimal(0)))
+    ratio_fields = ['latestOperatingMargin']
+    if summary.get('prevPeriod') not in (None, '-'):
+        ratio_fields.extend(('revenueGrowthRate', 'opProfitGrowthRate'))
+    for field in ratio_fields:
+        if summary.get(field) is not None:
+            result.append(Quantity('%', _decimal(summary[field]), Decimal(0)))
+    for transition in summary.get('periodTransitions') or []:
+        for field in ('revenueGrowthRate', 'opProfitGrowthRate', 'marginFrom', 'marginTo'):
+            if transition.get(field) is not None:
+                result.append(Quantity('%', _decimal(transition[field]), Decimal(0)))
+        if transition.get('marginChangePpt') is not None:
+            result.append(Quantity('%p', _decimal(transition['marginChangePpt']), Decimal(0)))
+    return result
+
+
 def _evidence_quantities(evidence: dict[str, Any]) -> list[Quantity]:
     # Company catalogue descriptions and a previous generated answer are not
     # fresh numerical evidence. Only collected records and computed summaries
@@ -105,6 +160,8 @@ def _evidence_quantities(evidence: dict[str, Any]) -> list[Quantity]:
         for metric in ("revenueGrowthRate", "opProfitGrowthRate", "latestOperatingMargin"):
             if summary.get(metric) is not None:
                 expected.append(Quantity("%", _decimal(summary[metric]), Decimal(0)))
+    for summary in _selected_comparison_summaries(evidence).values():
+        expected.extend(_computed_summary_quantities(summary))
     return expected
 
 
@@ -135,6 +192,11 @@ def _annual_transitions(evidence: dict[str, Any]) -> dict[str, list[dict[str, An
         if summary.get("multiYearTransition"):
             ts.append(summary["multiYearTransition"])
         result[companies[i]["id"]] = ts
+    comparison = evidence.get('comparison') or {}
+    selection = comparison.get('selection') if isinstance(comparison, dict) else None
+    if isinstance(selection, dict) and selection.get('periodType') == 'annual':
+        for company_id, summary in _selected_comparison_summaries(evidence).items():
+            result.setdefault(company_id, []).extend(summary['periodTransitions'])
     return result
 
 
@@ -151,44 +213,146 @@ def _owner_evidence(evidence: dict[str, Any], index: int) -> dict[str, Any]:
     if index == 0:
         result["annualFinancials"] = evidence.get("annualFinancials") or []
         result["quarterlyFinancials"] = evidence.get("quarterlyFinancials") or []
+    selected = _selected_comparison_summaries(evidence).get(company['id'])
+    if selected is not None:
+        result['comparison'] = {'comparable': True,
+                                'selection': evidence['comparison']['selection'],
+                                'financialSummaries': {company['id']: selected}}
     return result
+
+
+@dataclass(frozen=True)
+class _QuantityBinding:
+    quantity: Quantity
+    owner: str | None
+    metric: str | None
+    year: str | None
+    interval: tuple[str, str] | None
+    displayed: str
+
+
+_LIST_JOIN = re.compile(r"\s*(?:와|과|및|,|·|/|그리고)\s*")
+_BASE_YEAR_SUFFIX = re.compile(r"(?:년(?:\s*\d{1,2}월)?|\.\d{1,2})?\s*(?:대비|보다|에\s*비해)")
+_AMOUNT_FROM_TO = re.compile(r"\s*(?:에서|부터|→|->|~|∼)\s*(?:약\s*)?")
+
+
+def _period_binding(prefix: str) -> tuple[str | None, tuple[str, str] | None]:
+    years = list(YEARS.finditer(prefix))
+    if not years:
+        return None, None
+    if len(years) == 1:
+        return years[-1].group(), None
+    first, second = years[-2:]
+    # In "2025년 매출은 2024년 대비 ...", the second year is the base.
+    # Do not sort years: an explicit 2025 -> 2024 interval has a direction too.
+    if _BASE_YEAR_SUFFIX.match(prefix[second.end():]):
+        return first.group(), (second.group(), first.group())
+    return second.group(), (first.group(), second.group())
+
+
+def _quantity_bindings(text: str, companies: list[dict[str, Any]]) -> Iterable[_QuantityBinding]:
+    """Bind only local metric lists and explicit annual comparison syntax.
+
+    Sentence boundaries reset years/metrics. Company context can continue across
+    sentences on the same line, as in "A의 실적입니다. 2025년 매출은 ...".
+    """
+    for line in text.splitlines():
+        starts = [0]
+        ends = []
+        for boundary in re.finditer(r"[。!?！？]|(?<!\d)\.(?=\s|$)", line):
+            ends.append(boundary.start())
+            starts.append(boundary.end())
+        ends.append(len(line))
+        for start, end in zip(starts, ends):
+            sentence = line[start:end]
+            claims = quantities(sentence)
+            company_mentions = sorted(
+                (m.start(), m.end(), c["id"])
+                for c in companies if c.get("name")
+                for m in re.finditer(re.escape(c["name"]), sentence)
+            )
+            index = 0
+            while index < len(claims):
+                stop = index + 1
+                while stop < len(claims):
+                    previous, current = claims[stop - 1], claims[stop]
+                    gap = sentence[previous.end:current.start]
+                    if (current.dimension != previous.dimension or METRIC.search(gap) or YEARS.search(gap)
+                            or any(previous.end <= left < current.start for left, _, _ in company_mentions)):
+                        break
+                    stop += 1
+                run = claims[index:stop]
+                prefix = sentence[:run[0].start]
+                metrics = list(METRIC.finditer(prefix))
+                metric_list = metrics[-1:]
+                for metric in reversed(metrics[:-1]):
+                    if not _LIST_JOIN.fullmatch(sentence[metric.end():metric_list[0].start()]):
+                        break
+                    metric_list.insert(0, metric)
+                # "매출과 영업이익은 (각각) A, B" has ordered metric owners.
+                parallel_metrics = len(metric_list) > 1 and len(metric_list) == len(run)
+                mentions = [m for m in company_mentions if m[0] < run[0].start]
+                owner_list = mentions[-1:]
+                for mention in reversed(mentions[:-1]):
+                    if not _LIST_JOIN.fullmatch(sentence[mention[1]:owner_list[0][0]]):
+                        break
+                    owner_list.insert(0, mention)
+                # A shared "A와 B의 매출은 각각 X, Y" is unambiguous by order.
+                parallel_owners = (len(owner_list) > 1 and len(owner_list) == len(run)
+                                   and "각각" in sentence[owner_list[-1][1]:run[0].start])
+                _, amount_interval = _period_binding(prefix)
+                # A comparison header may name both years before both amounts:
+                # "2024년 대비 2025년 매출은 X에서 Y로 ...".
+                amount_transition = (len(run) == 2 and run[0].dimension == "money"
+                                     and amount_interval is not None and not parallel_metrics and not parallel_owners
+                                     and _AMOUNT_FROM_TO.fullmatch(sentence[run[0].end:run[1].start]))
+                for position, claim in enumerate(run):
+                    claim_prefix = sentence[:claim.start]
+                    owner = (owner_list[position][2] if parallel_owners else
+                             _owner_at(line, start + claim.start, companies))
+                    metric = (metric_list[position].group() if parallel_metrics else
+                              metrics[-1].group() if metrics else None)
+                    year, interval = _period_binding(claim_prefix)
+                    if amount_transition:
+                        year = amount_interval[position]
+                    yield _QuantityBinding(claim, owner, metric, year, interval,
+                                           sentence[claim.start:claim.end])
+                index = stop
 
 
 def _bound_quantity_findings(text: str, evidence: dict[str, Any]) -> list[str]:
     companies = evidence.get("companies") or []
     owners = {c["id"]: _owner_evidence(evidence, i) for i, c in enumerate(companies)}
     findings = []
-    for line in text.splitlines():
-        for claim in quantities(line):
-            prefix = line[:claim.start]
-            owner = _owner_at(line, claim.start, companies)
-            if owner not in owners or "각각" in prefix:
-                continue  # Shared comparison clauses have no unambiguous owner.
-            scoped = owners[owner]
-            if not any(_same_quantity(claim, fact) for fact in _evidence_quantities(scoped)):
-                findings.append(f"company_quantity_mismatch:{owner}:" + line[claim.start:claim.end])
-                continue
-            metrics = list(METRIC.finditer(prefix))
-            years = YEARS.findall(prefix)
-            if claim.dimension != "money" or not metrics or not years:
-                continue
-            field = {"매출액": "revenue", "매출": "revenue", "영업이익": "operatingProfit",
-                     "영업손익": "operatingProfit", "당기순이익": "netIncome"}.get(metrics[-1].group())
-            if field is None:
-                continue
-            rows = []
-            for key in ("financials", "annualFinancials", "quarterlyFinancials"):
-                rows.extend(scoped.get(key) or [])
-            same_year = [r for r in rows if str(r.get("period", "")).startswith(years[-1])]
-            if same_year:
-                amounts = []
-                for row in same_year:
-                    raw, value = row.get(field + "100M"), row.get(field)
-                    if raw is not None or value is not None:
-                        scale = 10**12 if row.get("unit", "조 원") == "조 원" else 10**8
-                        amounts.append(Quantity("money", _decimal(raw) * 10**8 if raw is not None else _decimal(value) * scale, Decimal(0)))
-                if amounts and not any(_same_quantity(claim, v) for v in amounts):
-                    findings.append(f"period_metric_mismatch:{owner}:{years[-1]}:{field}")
+    for binding in _quantity_bindings(text, companies):
+        claim, owner = binding.quantity, binding.owner
+        if owner is None and len(owners) == 1:
+            owner = next(iter(owners))
+        if owner not in owners:
+            continue  # Do not assign an unnamed multi-company claim to an owner.
+        scoped = owners[owner]
+        if not any(_same_quantity(claim, fact) for fact in _evidence_quantities(scoped)):
+            findings.append(f"company_quantity_mismatch:{owner}:" + binding.displayed)
+            continue
+        if claim.dimension != "money" or not binding.year:
+            continue
+        field = {"매출액": "revenue", "매출": "revenue", "영업이익": "operatingProfit",
+                 "영업손익": "operatingProfit", "당기순이익": "netIncome"}.get(binding.metric)
+        if field is None:
+            continue
+        rows = []
+        for key in ("financials", "annualFinancials", "quarterlyFinancials"):
+            rows.extend(scoped.get(key) or [])
+        same_year = [r for r in rows if str(r.get("period", "")).startswith(binding.year)]
+        if same_year:
+            amounts = []
+            for row in same_year:
+                raw, value = row.get(field + "100M"), row.get(field)
+                if raw is not None or value is not None:
+                    scale = 10**12 if row.get("unit", "조 원") == "조 원" else 10**8
+                    amounts.append(Quantity("money", _decimal(raw) * 10**8 if raw is not None else _decimal(value) * scale, Decimal(0)))
+            if amounts and not any(_same_quantity(claim, v) for v in amounts):
+                findings.append(f"period_metric_mismatch:{owner}:{binding.year}:{field}")
     return findings
 
 
@@ -196,88 +360,34 @@ def _growth_findings(text: str, evidence: dict[str, Any]) -> list[str]:
     findings = []
     transitions = _annual_transitions(evidence)
     companies = evidence.get("companies") or []
-    for line in text.splitlines():
-        for q in quantities(line):
-            if q.dimension not in ("%", "%p"):
-                continue
-            prefix = line[:q.start]
-            metric_matches = list(METRIC.finditer(prefix))
-            years = YEARS.findall(prefix)
-            if len(years) < 2 or not metric_matches:
-                continue
-            metric = metric_matches[-1].group()
-            if metric not in ("영업이익률", "영업손익", "영업손실", "영업이익", "매출액", "매출"):
-                continue
-            if metric == "영업이익률" and q.dimension == "%":
-                continue  # A margin level is not a growth rate.
-            owner = _owner_at(line, q.start, companies)
-            groups = [transitions[owner]] if owner in transitions else list(transitions.values())
-            if len(groups) != 1:
-                continue  # Do not bind an ambiguous comparison to one company.
-            pair = tuple(years[-2:])
-            matched = [t for t in groups[0] if (str(t.get("fromPeriod", ""))[:4], str(t.get("toPeriod", ""))[:4]) == pair]
-            if not matched:
-                continue
-            field = ("marginChangePpt" if q.dimension == "%p" else
-                     "revenueGrowthRate" if metric.startswith("매출") else "opProfitGrowthRate")
-            expected = [t.get(field) for t in matched]
-            if not any(v is not None and _same_quantity(q, Quantity(q.dimension, _decimal(v), Decimal(0))) for v in expected):
-                findings.append(f"period_growth_mismatch:{owner or 'target'}:{pair[0]}->{pair[1]}:{field}")
+    for binding in _quantity_bindings(text, companies):
+        q, metric, pair, owner = binding.quantity, binding.metric, binding.interval, binding.owner
+        if q.dimension not in ("%", "%p") or pair is None:
+            continue
+        if metric not in ("영업이익률", "영업손익", "영업손실", "영업이익", "매출액", "매출"):
+            continue
+        if metric == "영업이익률" and q.dimension == "%":
+            continue  # A margin level is not a growth rate.
+        groups = [transitions[owner]] if owner in transitions else list(transitions.values())
+        if len(groups) != 1:
+            continue  # Do not bind an ambiguous comparison to one company.
+        matched = [t for t in groups[0] if (str(t.get("fromPeriod", ""))[:4], str(t.get("toPeriod", ""))[:4]) == pair]
+        if not matched:
+            continue
+        field = ("marginChangePpt" if q.dimension == "%p" else
+                 "revenueGrowthRate" if metric.startswith("매출") else "opProfitGrowthRate")
+        expected = [t.get(field) for t in matched]
+        if not any(v is not None and _same_quantity(q, Quantity(q.dimension, _decimal(v), Decimal(0))) for v in expected):
+            findings.append(f"period_growth_mismatch:{owner or 'target'}:{pair[0]}->{pair[1]}:{field}")
     return findings
 
 
 def _cause_findings(text: str, evidence: dict[str, Any]) -> list[str]:
-    findings = []
-    sources = evidence.get("news") or []
-    companies = evidence.get("companies") or []
-    for sentence in re.split(r"[\n。]|(?<=[다요])\.(?:\s|$)", text):
-        cause = OPERATING_CAUSES.search(sentence)
-        if not cause or not CAUSE.search(sentence):
-            continue
-        # Questions, explicitly unverified possibilities and stated limits do
-        # not assert a business cause. Keep these useful explanations available.
-        if re.search(r"확인.{0,12}(필요|어렵|않|못)|단정.{0,6}(않|못)|가능성|가설|수\s*있", sentence):
-            continue
-        owner = _owner_at(sentence, len(sentence), companies)
-        company = next((c for c in companies if c.get("id") == owner), None)
-        normalized_claim = re.sub(r"\s+", "", sentence).strip("• -")
-        supported = False
-        for source in sources:
-            if company and source.get("companyName") not in (None, "", company.get("name")):
-                continue
-            source_text = str(source.get("title", "")) + " " + str(source.get("summary", ""))
-            # Exact source statement is acceptable as a reported cause. Mere
-            # co-occurrence of 'HBM' or 'automation' is not evidence of causation.
-            if CAUSE.search(source_text) and normalized_claim in re.sub(r"\s+", "", source_text):
-                supported = True
-                break
-        if not supported:
-            findings.append("unsupported_operating_cause:" + re.sub(r"\s+", "", cause.group()))
-    return findings
+    return review_operating_causes(text, evidence)
 
 
 def _valuation_findings(text: str, evidence: dict[str, Any]) -> list[str]:
-    findings = []
-    for sentence in re.split(r"[\n。]|(?<=[다요])\.(?:\s|$)", text):
-        if re.search(r"단정.{0,10}(않|못|어렵)|판단.{0,10}(않|못|어렵)|아닙|아니|"
-                     r"뜻.{0,10}않|의미.{0,10}않|확인.{0,10}필요|(?:할|볼)\s*수\s*없", sentence):
-            continue
-        if re.search(r"(?:매수|매도).{0,12}(권장|추천)|보수적\s*매수|매도\s*후\s*추적", sentence):
-            findings.append("trade_recommendation")
-        # The current evidence contract has price ratios, not independently
-        # established fair values or industry-average benchmarks. Describing
-        # a lower multiple remains allowed; declaring mispricing does not.
-        if re.search(r"(?:저평가|고평가|과대평가|투자\s*매력도가?\s*높)", sentence):
-            findings.append("unsupported_valuation_conclusion")
-        if re.search(r"(?:PER|PBR).{0,30}평균\s*수준", sentence, re.I):
-            findings.append("unsupported_valuation_average")
-        if re.search(
-            r"(?:PER|PBR|주가수익비율|주가순자산비율).{0,90}"
-            r"(?:안정적(?:인)?\s*수준|합리적(?:인)?\s*가격|매력적(?:인)?\s*가격)",
-            sentence, re.I,
-        ):
-            findings.append("unsupported_valuation_assessment")
-    return findings
+    return review_valuation_claims(text, evidence)
 
 
 def validate_generated_answer(text: str, evidence: dict[str, Any]) -> list[str]:

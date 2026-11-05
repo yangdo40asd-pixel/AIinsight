@@ -1,0 +1,298 @@
+{
+  "method": "Offline replay with the same saved actual evidence; zero external calls",
+  "evidenceFile": "진단_01_저장근거_실제생성.json",
+  "historicalRejectedDraftRecoverable": false,
+  "capturedNewDraftFindings": [],
+  "cases": [
+    {
+      "case": "parallel_growth",
+      "text": "2024년 대비 2025년 매출과 영업이익은 각각 10.9%, 33.2% 증가했습니다.",
+      "expectedAccepted": true,
+      "findings": [],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "10.9%",
+          "owner": null,
+          "metric": "매출",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "10.9"
+        },
+        {
+          "displayed": "33.2%",
+          "owner": null,
+          "metric": "영업이익",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "33.2"
+        }
+      ]
+    },
+    {
+      "case": "wrong_parallel_growth",
+      "text": "2024년 대비 2025년 매출과 영업이익은 각각 33.2%, 33.2% 증가했습니다.",
+      "expectedAccepted": false,
+      "findings": [
+        "period_growth_mismatch:target:2024->2025:revenueGrowthRate"
+      ],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "33.2%",
+          "owner": null,
+          "metric": "매출",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "33.2"
+        },
+        {
+          "displayed": "33.2%",
+          "owner": null,
+          "metric": "영업이익",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "33.2"
+        }
+      ]
+    },
+    {
+      "case": "reverse_year",
+      "text": "2025년 영업이익은 2024년 대비 33.2% 증가했습니다.",
+      "expectedAccepted": true,
+      "findings": [],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "33.2%",
+          "owner": null,
+          "metric": "영업이익",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "33.2"
+        }
+      ]
+    },
+    {
+      "case": "wrong_reverse_year",
+      "text": "2025년 영업이익은 2024년 대비 10.9% 증가했습니다.",
+      "expectedAccepted": false,
+      "findings": [
+        "period_growth_mismatch:target:2024->2025:opProfitGrowthRate"
+      ],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "10.9%",
+          "owner": null,
+          "metric": "영업이익",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "10.9"
+        }
+      ]
+    },
+    {
+      "case": "parallel_money",
+      "text": "삼성전자 2024년 매출과 영업이익은 300.9조 원과 32.73조 원입니다.",
+      "expectedAccepted": true,
+      "findings": [],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "300.9조 원",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2024",
+          "interval": null,
+          "dimension": "money",
+          "value": "300900000000000.0"
+        },
+        {
+          "displayed": "32.73조 원",
+          "owner": "samsung-elec",
+          "metric": "영업이익",
+          "year": "2024",
+          "interval": null,
+          "dimension": "money",
+          "value": "32730000000000.00"
+        }
+      ]
+    },
+    {
+      "case": "wrong_parallel_money",
+      "text": "삼성전자 2024년 매출과 영업이익은 32.73조 원과 300.9조 원입니다.",
+      "expectedAccepted": false,
+      "findings": [
+        "period_metric_mismatch:samsung-elec:2024:revenue",
+        "period_metric_mismatch:samsung-elec:2024:operatingProfit"
+      ],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "32.73조 원",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2024",
+          "interval": null,
+          "dimension": "money",
+          "value": "32730000000000.00"
+        },
+        {
+          "displayed": "300.9조 원",
+          "owner": "samsung-elec",
+          "metric": "영업이익",
+          "year": "2024",
+          "interval": null,
+          "dimension": "money",
+          "value": "300900000000000.0"
+        }
+      ]
+    },
+    {
+      "case": "from_to_money",
+      "text": "삼성전자 2024년 대비 2025년 매출은 300.9조 원에서 333.6조 원으로 10.9% 증가했습니다.",
+      "expectedAccepted": true,
+      "findings": [],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "300.9조 원",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2024",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "money",
+          "value": "300900000000000.0"
+        },
+        {
+          "displayed": "333.6조 원",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "money",
+          "value": "333600000000000.0"
+        },
+        {
+          "displayed": "10.9%",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "10.9"
+        }
+      ]
+    },
+    {
+      "case": "wrong_from_to_money",
+      "text": "삼성전자 2024년 대비 2025년 매출은 333.6조 원에서 300.9조 원으로 10.9% 증가했습니다.",
+      "expectedAccepted": false,
+      "findings": [
+        "period_metric_mismatch:samsung-elec:2024:revenue",
+        "period_metric_mismatch:samsung-elec:2025:revenue"
+      ],
+      "passed": true,
+      "bindings": [
+        {
+          "displayed": "333.6조 원",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2024",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "money",
+          "value": "333600000000000.0"
+        },
+        {
+          "displayed": "300.9조 원",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "money",
+          "value": "300900000000000.0"
+        },
+        {
+          "displayed": "10.9%",
+          "owner": "samsung-elec",
+          "metric": "매출",
+          "year": "2025",
+          "interval": [
+            "2024",
+            "2025"
+          ],
+          "dimension": "%",
+          "value": "10.9"
+        }
+      ]
+    },
+    {
+      "case": "valuation_deferral",
+      "text": "PER만으로 저평가라고 단정하기 어렵습니다.",
+      "expectedAccepted": true,
+      "findings": [],
+      "passed": true,
+      "bindings": []
+    },
+    {
+      "case": "valuation_waiver_bypass",
+      "text": "PER로 볼 때 저평가이나 단정할 수 없습니다.",
+      "expectedAccepted": false,
+      "findings": [
+        "unsupported_valuation_conclusion"
+      ],
+      "passed": true,
+      "bindings": []
+    },
+    {
+      "case": "trade_waiver_bypass",
+      "text": "저평가가 아니라 매수를 추천합니다.",
+      "expectedAccepted": false,
+      "findings": [
+        "trade_recommendation"
+      ],
+      "passed": true,
+      "bindings": []
+    }
+  ]
+}

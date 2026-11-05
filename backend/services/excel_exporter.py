@@ -8,6 +8,7 @@ import io
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
 from backend.services.result_data import annual_financial_rows
+from backend.services.basis_presentation import basis_label, basis_source_label
 
 try:
     import openpyxl
@@ -69,6 +70,8 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
         rows.append(["영업이익"] + [str(f.get("operatingProfitFormatted") or f.get("operatingProfit", "-")) for f in annual])
         rows.append(["당기순이익"] + [str(f.get("netIncomeFormatted") or f.get("netIncome", "-")) for f in annual])
         rows.append(["영업이익률 (%)"] + [f"{f.get('operatingMargin', '-')}%" for f in annual])
+        rows.append(["회계 기준"] + [basis_label(f.get('basis')) for f in annual])
+        rows.append(["기준 근거 출처"] + [basis_source_label(f) for f in annual])
     else:
         rows.append(["연간 재무 데이터가 없습니다."])
     rows.append([])
@@ -83,6 +86,8 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
         rows.append(["영업이익"] + [str(f.get("operatingProfitFormatted") or f.get("operatingProfit", "-")) for f in quarterly])
         rows.append(["당기순이익"] + [str(f.get("netIncomeFormatted") or f.get("netIncome", "-")) for f in quarterly])
         rows.append(["영업이익률 (%)"] + [f"{f.get('operatingMargin', '-')}%" for f in quarterly])
+        rows.append(["회계 기준"] + [basis_label(f.get('basis')) for f in quarterly])
+        rows.append(["기준 근거 출처"] + [basis_source_label(f) for f in quarterly])
     else:
         rows.append(["분기 재무 데이터가 없습니다."])
     rows.append([])
@@ -91,6 +96,14 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
     comparison = result.get("comparison")
     if comparison:
         rows.append(["[5. 경쟁사 핵심 지표 비교]"])
+        selection = comparison.get('selection') or {}
+        if selection:
+            target_period = str(selection.get('toPeriod') or '미확인')
+            start_period = selection.get('fromPeriod')
+            rows.append(['비교 기준 기간', f'{start_period} → {target_period}' if start_period else target_period])
+            rows.append(['비교 회계 기준', basis_label(selection.get('basis'))])
+            period_type = {'annual': '연간', 'quarter': '분기'}.get(selection.get('periodType'), '미확인')
+            rows.append(['비교 자료 종류·통화', f"{period_type} / {selection.get('currency') or '미확인'}"])
         rows.append(["비교 지표", comparison.get("company1Name", "기업1"), comparison.get("company2Name", "기업2")])
         for m in comparison.get("metrics") or []:
             rows.append([m.get("metricName", "-"), m.get("comp1Value", "-"), m.get("comp2Value", "-")])

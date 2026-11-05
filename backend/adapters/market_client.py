@@ -15,7 +15,10 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
+from backend.adapters.financial_basis import resolve_financial_basis
+from backend.adapters.dart_basis import apply_dart_basis, fetch_annual_basis
 
 try:
     import httpx
@@ -177,6 +180,19 @@ def _parse_num(val: Optional[str]) -> Optional[float]:
         return None
 
 
+def _reported_amount_precision_100m(value: Any) -> Optional[float]:
+    """Report the provider's displayed increment without rounding its value."""
+    if _parse_num(value) is None:
+        return None
+    cleaned = str(value).replace(',', '').replace('%', '').replace('원', '').replace('배', '').strip()
+    try:
+        number = Decimal(cleaned)
+        precision = float(Decimal(1).scaleb(number.as_tuple().exponent))
+        return precision if math.isfinite(precision) and precision > 0 else None
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
+
+
 def _fetch_json_sync(url: str, timeout: float = 3.5) -> Optional[Any]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -249,7 +265,8 @@ def is_relevant_company_news(title: str, body: str, company_name: str) -> bool:
     return not any(noise in combined for noise in ("오늘의 운세", "로또"))
 
 
-def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None) -> Dict[str, Any]:
+def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
+                           source_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if not isinstance(finance_data, dict) or not isinstance(finance_data.get("financeInfo"), dict):
         return {"financials": [], "metrics": {}, "unitLabel": "조 원"}
     info = finance_data["financeInfo"]
@@ -281,18 +298,19 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None)
     latest_debt: Optional[float] = None
     latest_opm: Optional[float] = None
 
-    raw_basis = info.get("basis") or finance_data.get("basis") or info.get("accountingStandard") or finance_data.get("accountingStandard")
-    basis_aliases = {"CFS": "CFS", "연결": "CFS", "IFRS연결": "CFS", "OFS": "OFS", "별도": "OFS", "IFRS별도": "OFS"}
-    basis = basis_aliases.get(re.sub(r"[\s()]", "", str(raw_basis or "")).upper(), "UNKNOWN")
-    for t in titles:
+    for column_index, t in enumerate(titles):
         key = t.get("key")
         is_cons = t.get("isConsensus") == "Y"
         raw_period = str(t.get("title", "")).strip().rstrip(".")
         period = f"{raw_period}(E)" if is_cons and not raw_period.endswith("(E)") else raw_period
+        resolved_basis = resolve_financial_basis(finance_data, t, source_context, column_index)
+        basis_evidence = resolved_basis['basisEvidence']
+        basis_evidence.update(period=period, periodType=period_type or 'unknown')
 
-        rev_100m = _parse_num(rev_row.get("columns", {}).get(key, {}).get("value")) if rev_row else None
-        op_100m = _parse_num(op_row.get("columns", {}).get(key, {}).get("value")) if op_row else None
-        net_100m = _parse_num(net_row.get("columns", {}).get(key, {}).get("value")) if net_row else None
+        raw_revenue = rev_row.get("columns", {}).get(key, {}).get("value") if rev_row else None
+        raw_profit = op_row.get("columns", {}).get(key, {}).get("value") if op_row else None
+        raw_net = net_row.get("columns", {}).get(key, {}).get("value") if net_row else None
+        rev_100m, op_100m, net_100m = (_parse_num(value) for value in (raw_revenue, raw_profit, raw_net))
         opm = _parse_num(opm_row.get("columns", {}).get(key, {}).get("value")) if opm_row else None
         roe = _parse_num(roe_row.get("columns", {}).get(key, {}).get("value")) if roe_row else None
         debt = _parse_num(debt_row.get("columns", {}).get(key, {}).get("value")) if debt_row else None
@@ -311,7 +329,13 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None)
                 "net100M": net_100m,
                 "operatingMargin": operating_margin,
                 "isConsensus": is_cons,
-                "basis": basis,
+                "basis": resolved_basis['basis'],
+                "basisEvidence": basis_evidence,
+                "amountPrecision100M": {
+                    'revenue': _reported_amount_precision_100m(raw_revenue),
+                    'operatingProfit': _reported_amount_precision_100m(raw_profit),
+                    'netIncome': _reported_amount_precision_100m(raw_net),
+                },
             })
 
         if not is_cons:
@@ -354,6 +378,10 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None)
             "netIncomeFormatted": format_krw_100m(net_100m) if net_100m is not None else "자료 없음",
             "unit": unit_label,
             "basis": item["basis"],
+            "companyId": (source_context or {}).get('companyId'),
+            "sourceId": (source_context or {}).get('sourceId'),
+            "basisEvidence": item['basisEvidence'],
+            "amountPrecision100M": item['amountPrecision100M'],
             "isConsensus": item.get("isConsensus", False),
             "kind": "consensus" if item.get("isConsensus") else "actual",
             "periodType": period_type or "unknown",
@@ -429,8 +457,12 @@ def _build_live_snapshot(
             str(cs.get(k, "")).strip() for k in ("comment1", "comment2", "comment3") if cs.get(k)
         ).strip()
 
-    annual_parsed = _parse_financial_sheet(annual_data, "annual")
-    quarter_parsed = _parse_financial_sheet(quarter_data, "quarter")
+    financial_source_id = f"src-live-naver-fin-{ticker}"
+    annual_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/annual"
+    quarter_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/quarter"
+    source_context = {'companyId': company_id, 'ticker': ticker, 'sourceId': financial_source_id}
+    annual_parsed = _parse_financial_sheet(annual_data, "annual", dict(source_context, url=annual_url))
+    quarter_parsed = _parse_financial_sheet(quarter_data, "quarter", dict(source_context, url=quarter_url))
 
     annual_financials = annual_parsed["financials"]
     quarterly_financials = quarter_parsed["financials"]
@@ -499,7 +531,8 @@ def _build_live_snapshot(
     news: List[Dict[str, Any]] = []
     sources: List[Dict[str, Any]] = [
         {
-            "sourceId": f"src-live-naver-fin-{ticker}",
+            "sourceId": financial_source_id,
+            "companyId": company_id,
             "title": f"{company_name}({ticker}) 네이버 집계 재무 및 시세",
             "shortLabel": f"{company_name} · 재무/시세 ({today_str})",
             "companyName": company_name,
@@ -507,6 +540,7 @@ def _build_live_snapshot(
             "date": today_str,
             "type": "financial_statement",
             "url": f"https://finance.naver.com/item/main.naver?code={ticker}",
+            "dataEndpoints": {'annual': annual_url, 'quarter': quarter_url},
             "citedFacts": cited_facts,
             "formula": "매출·영업이익 증감률(%) = ((당기 - 전기) ÷ |전기|) × 100, 영업이익률(%) = (영업이익 ÷ 매출액) × 100",
             "snippet": corp_summary or f"{company_name}({ticker})의 네이버 금융 집계 시세 및 재무 자료입니다. 회계 기준은 각 재무 행의 확인 상태를 따릅니다.",
@@ -631,6 +665,45 @@ def _build_live_snapshot(
     }
 
 
+async def _enrich_annual_basis(snapshot: Dict[str, Any]) -> None:
+    """Attach optional, amount-matched basis evidence without replacing prices/figures.
+
+    No quarterly or estimated row is promoted to a confirmed annual record. A
+    missing key, unavailable DART report or nonmatching amounts leaves UNKNOWN.
+    """
+    annual = snapshot.get('annualFinancials') or []
+    eligible = [row for row in annual
+                if row.get('basis') == 'UNKNOWN' and row.get('periodType') == 'annual'
+                and not row.get('isConsensus') and row.get('kind') == 'actual'
+                and (row.get('basisEvidence') or {}).get('status') != 'conflict'
+                and re.fullmatch(r'20\d{2}(?:[./-]12)?', str(row.get('period', '')))
+                and all(row.get(metric + '100M') is not None
+                        and (row.get('amountPrecision100M') or {}).get(metric) is not None
+                        for metric in ('revenue', 'operatingProfit', 'netIncome'))]
+    if not eligible:
+        return
+    year = max(int(row['period'][:4]) for row in eligible)
+    report = await fetch_annual_basis(snapshot['ticker'], year)
+    if not report:
+        return
+    matched = apply_dart_basis(annual, report['data'], snapshot['ticker'], snapshot['companyId'],
+                              report['corpCode'], report['sourceId'])
+    selected = apply_dart_basis(snapshot.get('financials') or [], report['data'], snapshot['ticker'],
+                               snapshot['companyId'], report['corpCode'], report['sourceId'])
+    snapshot['annualFinancials'] = matched['financials']
+    # The primary series contains confirmed annual rows when available. Keep
+    # its values/order independently: duplicate period/source keys must never
+    # replace one original financial row with another row's amounts.
+    snapshot['financials'] = selected['financials']
+    existing = {source.get('sourceId') for source in snapshot.get('sources') or []}
+    for source in matched['sources'] + selected['sources']:
+        if source['sourceId'] not in existing:
+            source['companyName'] = snapshot.get('companyName')
+            source['shortLabel'] = f"{snapshot.get('companyName', snapshot['ticker'])} · OpenDART 회계 기준"
+            snapshot.setdefault('sources', []).append(source)
+            existing.add(source['sourceId'])
+
+
 async def fetch_live_market_data(company_id: str, company_name: str = "") -> Optional[Dict[str, Any]]:
     ticker = get_ticker_for_company(company_id) or get_ticker_for_company(company_name)
     if not ticker:
@@ -676,6 +749,7 @@ async def fetch_live_market_data(company_id: str, company_name: str = "") -> Opt
     if not any((snapshot["quoteAvailable"], has_valuation, snapshot["annualFinancials"],
                 snapshot["quarterlyFinancials"], snapshot["news"], snapshot["priceHistory"])):
         return None
+    await _enrich_annual_basis(snapshot)
     # Partial data remains useful, but a missing current price should be retried
     # sooner than an otherwise complete five-minute market snapshot.
     ttl = CACHE_TTL_SECONDS if snapshot["quoteAvailable"] else min(CACHE_TTL_SECONDS, 30.0)

@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 from nicegui import ui
 from backend.services.result_data import annual_financial_rows
+from backend.services.basis_presentation import basis_label, basis_sources_caption
 
 METRIC_TOOLTIPS: Dict[str, str] = {
     "PER": "PER(주가수익비율) = 현재 주가 ÷ 주당순이익(EPS). 기업이 벌어들인 순이익 대비 주가가 몇 배에 거래되는지 나타내며, 일시적 순이익 급감 시에는 왜곡될 수 있으므로 동종 업종 평균 및 영업이익 추이와 함께 비교해야 합니다.",
@@ -419,10 +420,11 @@ class CanvasPanelController:
         if display_list:
             with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
                 bases = {f.get('basis', 'UNKNOWN') for f in display_list}
-                basis_label = '연결' if bases == {'CFS'} else '별도' if bases == {'OFS'} else '회계 기준 미확인'
-                ui.label(f"손익계산서 요약 · {basis_label} (단위: {unit_label}, %)").classes("text-xs font-bold text-slate-800 mb-2")
+                summary_basis = basis_label(next(iter(bases))) if len(bases) == 1 else '기간별 기준 확인'
+                ui.label(f"손익계산서 요약 · {summary_basis} (단위: {unit_label}, %)").classes("text-xs font-bold text-slate-800 mb-2")
                 columns = [
                     {"name": "period", "label": "기간", "field": "period", "align": "left"},
+                    {"name": "basis", "label": "회계 기준", "field": "basis", "align": "left"},
                     {"name": "revenue", "label": "매출액", "field": "revenue", "align": "right"},
                     {"name": "operatingProfit", "label": "영업이익", "field": "operatingProfit", "align": "right"},
                     {"name": "netIncome", "label": "당기순이익", "field": "netIncome", "align": "right"},
@@ -431,6 +433,7 @@ class CanvasPanelController:
                 rows = [
                     {
                         "period": f.get("period", "-"),
+                        "basis": basis_label(f.get('basis')),
                         "revenue": f.get("revenueFormatted") or f"{f.get('revenue', 0):,.2f}",
                         "operatingProfit": f.get("operatingProfitFormatted") or f"{f.get('operatingProfit', 0):,.2f}",
                         "netIncome": f.get("netIncomeFormatted")
@@ -440,6 +443,7 @@ class CanvasPanelController:
                     for f in display_list
                 ]
                 ui.table(columns=columns, rows=rows, row_key="period").props("flat bordered dense").classes("w-full text-xs")
+                ui.label(basis_sources_caption(display_list)).classes("text-[11px] text-slate-500 leading-relaxed break-all")
 
     def _render_news_tab(
         self,

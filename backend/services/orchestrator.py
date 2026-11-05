@@ -14,8 +14,10 @@ from typing import Any, Dict, List, Optional
 from backend.adapters.catalog import THEMES, COMPANIES_LIST
 from backend.services.context_resolver import resolve_context
 from backend.services.financial_service import plan_evidence
+from backend.services.financial_periods import requested_periods, row_matches_period
 from backend.llm.groq_engine import generate_groq_response
 from backend.services.answer_policy import explain_profit_change, summarize_previous_answer, uses_calculated_profit_explanation
+from backend.services.answer_presentation import build_answer_sections
 from db.repositories import conversation_repo, analysis_result_repo
 
 
@@ -86,10 +88,9 @@ def synthesize_dynamic_financial_answer(
     if intent == "general":
         if any(w in msg_lower for w in ["mock", "모크", "목데이터", "가짜", "실제 데이터", "무슨 데이터", "어디 데이터", "출처"]):
             return (
-                "현재는 네이버 증권에서 시세·재무·뉴스 자료를 조회합니다. OpenDART나 KRX를 직접 조회하는 방식은 아닙니다.\n"
-                "• 실시간 시세·밸류에이션: 삼성전자, SK하이닉스, 한미반도체, 두산로보틱스, 레인보우로보틱스, LG에너지솔루션, 삼성SDI, HD현대일렉트릭, 현대차, 네이버 등 국내 상장 종목의 현재가·등락률·시가총액·PER·PBR·ROE를 실시간 조회합니다.\n"
-                "• 재무 및 뉴스: 조회 가능한 연간·분기 실적과 기사 제목·요약을 활용하며, 기간과 회계 기준은 출처에서 확인할 수 있습니다.\n"
-                "• 지금 바로 '삼성전자 현재 주가와 실적 분석해줘' 또는 'SK하이닉스와 삼성전자 비교해줘'처럼 실제 종목명으로 질문해 보세요."
+                "현재 네이버 증권에서 시세·재무·뉴스 자료를 조회합니다.\n"
+                "연간 확정 실적의 연결·별도 회계 기준은 가능한 경우 OpenDART 원금액과 대조해 확인하며, 네이버 재무 숫자를 교체하지 않습니다.\n"
+                "KRX 직접 연동은 제공하지 않습니다. 뉴스는 기사 제목·요약을 활용하며 원문 전체로 취급하지 않습니다."
             )
         if any(w in msg_lower for w in ["고마워", "감사", "오케이", "알겠어"]):
             return "언제든 궁금한 상장 기업이나 산업 테마가 생기면 편하게 질문해 주세요. 실시간 시세와 공시 실적을 바탕으로 함께 살펴보겠습니다."
@@ -289,25 +290,29 @@ def synthesize_dynamic_financial_answer(
             f"{per_warn_bullet}"
         )
 
-    if is_news_focused and news:
+    has_financial_request = any(word in msg_lower for word in ("실적", "재무", "매출", "영업이익", "수익성"))
+    if is_news_focused and news and not has_financial_request:
         news_bullets = [
             f"• [{n['date']}{(' · ' + n['publisher']) if n.get('publisher') else ''}] {n['title']}: {n['summary']}"
             for n in news[:4]
         ]
         return (
             f"{target['name']}의 최근 기업 활동 및 업황과 관련된 주요 뉴스·공시 요약입니다.\n"
-            + "\n".join(news_bullets)
+            + "\n최근 소식:\n" + "\n".join(news_bullets)
         )
 
     paragraphs = []
     if fs and fs.get("periodTransitions"):
-        paragraphs.append(explain_profit_change(evidence, message))
+        change = explain_profit_change(evidence, message).split('\n\n', 1)
+        paragraphs.append(change[0])
+        if len(change) > 1:
+            paragraphs.append('실적 흐름:\n' + change[1])
     elif fs:
         paragraphs.append(f"{target['name']}: {fs['trendSummary']}")
     elif quote:
         paragraphs.append(f"{target['name']}의 조회된 주가는 {quote['currentPrice']}원입니다.")
     for item in news[:2]:
-        paragraphs.append(f"관련 보도 ({item['date']}): {item['title']}\n{item.get('summary', '')}")
+        paragraphs.append(f"최근 소식:\n관련 보도 ({item['date']}): {item['title']}\n{item.get('summary', '')}")
     return "\n\n".join(paragraphs)
 
 
@@ -409,16 +414,34 @@ async def process_chat_message(
     if intent == "summary" and previous_answer.get("resultId"):
         previous_result = await analysis_result_repo.get_result(previous_answer["resultId"])
         previous_ids = [c["id"] for c in (previous_result or {}).get("companies", [])]
-        if previous_result and set(previous_ids) == set(target_company_ids):
+        requested = requested_periods(message)
+        comparison = (previous_result or {}).get('comparison')
+        same_periods = True  # Preserve the existing single-company reuse policy.
+        if requested and isinstance(comparison, dict):
+            selection = comparison.get('selection') or {}
+            # A legacy comparison without selection still reuses ordinary
+            # summaries. An explicit period needs a fresh, verifiable selection.
+            same_periods = False
+            if isinstance(selection, dict):
+                selected = [p for p in (selection.get('fromPeriod'), selection.get('toPeriod')) if p]
+                same_periods = requested == selection.get('requested') or (
+                    len(requested[-2:]) == len(selected)
+                    and all(row_matches_period({'period': period, 'periodType': selection.get('periodType')}, wanted)
+                            and ('Q' in wanted or selection.get('periodType') == 'annual')
+                            for period, wanted in zip(selected, requested[-2:])))
+        if previous_result and set(previous_ids) == set(target_company_ids) and same_periods:
             evidence = deepcopy(previous_result)
             reuse_previous_answer = True
     if evidence is None:
         evidence = await plan_evidence(
             intent, target_theme_id, target_company_ids,
             candidate_company_ids=candidate_company_ids,
+            request_message=message,
         )
     if intent == "summary":
         evidence["previousAnswer"] = previous_answer.get("content", "") if reuse_previous_answer else ""
+        evidence["previousSections"] = deepcopy(previous_answer.get("answerSections") or []) if reuse_previous_answer else []
+        evidence["previousQuestion"] = next((m.get("content", "") for m in reversed(prior_messages) if m.get("role") == "user"), "") if reuse_previous_answer else ""
 
     # For clarify or failed fetch, use deterministic response directly; otherwise call Groq and verify
     groq_out = None
@@ -462,6 +485,7 @@ async def process_chat_message(
             gen_meta["retryAfter"] = groq_out.get("retryAfter")
 
     answer_text = verify_and_refine_answer(raw_answer, message, intent, evidence)
+    answer_sections = build_answer_sections(answer_text, intent, gen_meta.get('reason', ''))
 
     canvas_available = (
         intent in ("explore", "analyze", "compare", "evaluate", "summary")
@@ -496,6 +520,8 @@ async def process_chat_message(
             "liveQuotes": evidence.get("liveQuotes") or {},
             "isLive": evidence.get("isLive", True),
             "generationMeta": gen_meta,
+            "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
+            "answerSections": deepcopy(answer_sections),
             "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         await analysis_result_repo.save_result(stored_result)
@@ -524,6 +550,8 @@ async def process_chat_message(
         "liveQuotes": evidence.get("liveQuotes") or {},
         "isLive": evidence.get("isLive", True),
         "generationMeta": gen_meta,
+        "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
+        "answerSections": answer_sections,
         "suggestions": suggestions,
     }
     await conversation_repo.append_message(conv_id, assistant_msg)

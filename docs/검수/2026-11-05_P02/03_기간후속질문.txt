@@ -1,0 +1,71 @@
+- banner:
+  - generic: AI
+  - generic: 테마주 인사이트 리서치
+  - generic: 기업·테마를 탐색하고 시세·재무·뉴스를 함께 살펴보세요.
+  - button "기술 문서":
+    - img: menu_book
+    - generic: 기술 문서
+  - button "+ 새 대화":
+    - generic: + 새 대화
+- main:
+  - generic: bookmark
+  - generic: "현재 분석 문맥: 반도체"
+  - generic: "· 관심 상장사: 삼성전자"
+  - generic: 조회 자료의 출처 확인
+  - generic: 삼성전자 분석해줘. 실적 흐름과 최근 소식을 함께 설명해줘.
+  - generic: 기업 실적 · 주요 소식
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 삼성전자는 2024.12 대비 2025.12에 영업이익이 늘었습니다.
+  - generic: 실적 흐름
+  - generic: "매출은 늘었고 매출에서 영업이익으로 남는 비중은 10.88%에서 13.07%로 높아졌습니다. 2024.12 → 2025.12: 매출액 300.9조 원 → 333.6조 원(+10.9%), 영업이익 32.73조 원 → 43.60조 원(+33.2%), 영업이익률 10.88% → 13.07%(+2.2%p)"
+  - generic: 최근 주요 소식
+  - generic: "관련 보도 (2026.11.05): [단독] 삼성전자 '제 6노조' 설립 추진…기존 양대 노조 출신들 뭉쳤다 삼성전자에 여섯 번째 노동조합 설립이 추진되고 있다. 기존 삼성그룹 초기업노동조합과 삼성전자노동조합 동행에서 활동해 온 인사들이 별도 노조 결성에 나섰다. 삼성전자 안에서 이미 5개 노조가 활동하고 있지만 노조 운영과 교섭 방향을 둘러싼..."
+  - generic: "근거 출처:"
+  - button "삼성전자 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 · 재무/시세 (2026.11.05)
+  - button "삼성전자 뉴스 · 아이뉴스24 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 아이뉴스24 (2026.11.05)
+  - button "삼성전자 종합 투자 매력도와 리스크 평가해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 종합 투자 매력도와 리스크 평가해줘
+  - button "삼성전자와 동종 업계 경쟁사 비교해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자와 동종 업계 경쟁사 비교해줘
+  - button "삼성전자 핵심 내용 세 줄로 요약해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 핵심 내용 세 줄로 요약해줘
+  - generic: 2023년 대비 2025년 영업이익이 왜 늘었어?
+  - generic: 기업 실적 · 주요 소식
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.
+  - generic: 실적 변화의 의미
+  - generic: "매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다. 2023.12 → 2025.12: 매출액 258.9조 원 → 333.6조 원(+28.8%), 영업이익 6.57조 원 → 43.60조 원(+563.9%), 영업이익률 2.54% → 13.07%(+10.5%p)"
+  - generic: "근거 출처:"
+  - button "삼성전자 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 · 재무/시세 (2026.11.05)
+  - button "삼성전자 뉴스 · 아이뉴스24 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 아이뉴스24 (2026.11.05)
+  - button "삼성전자 종합 투자 매력도와 리스크 평가해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 종합 투자 매력도와 리스크 평가해줘
+  - button "삼성전자와 동종 업계 경쟁사 비교해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자와 동종 업계 경쟁사 비교해줘
+  - button "삼성전자 핵심 내용 세 줄로 요약해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 핵심 내용 세 줄로 요약해줘
+  - textbox:
+    - /placeholder: "예: 삼성전자 현재 주가와 실적 분석해줘 / SK하이닉스와 삼성전자 비교해줘"
+  - button "질문하기":
+    - img: send
+    - generic: 질문하기

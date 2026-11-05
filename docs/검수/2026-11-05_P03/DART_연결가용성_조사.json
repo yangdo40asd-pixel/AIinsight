@@ -1,0 +1,92 @@
+{
+  "checkedAt": "2026-11-05T03:10:26.072308+00:00",
+  "credentialPresent": true,
+  "requests": [
+    {
+      "endpoint": "https://opendart.fss.or.kr/api/corpCode.xml",
+      "httpStatus": 200
+    },
+    {
+      "endpoint": "https://opendart.fss.or.kr/api/fnlttSinglAcnt.json",
+      "httpStatus": 200,
+      "parameters": {
+        "corp_code": "00164779",
+        "bsns_year": "2025",
+        "reprt_code": "11011"
+      },
+      "status": "000",
+      "rows": 30,
+      "file": "000660_DART_2025_주요계정.json",
+      "sampleFields": [
+        "rcept_no",
+        "reprt_code",
+        "bsns_year",
+        "corp_code",
+        "stock_code",
+        "fs_div",
+        "fs_nm",
+        "sj_div",
+        "sj_nm",
+        "account_nm",
+        "thstrm_nm",
+        "thstrm_dt",
+        "thstrm_amount",
+        "frmtrm_nm",
+        "frmtrm_dt",
+        "frmtrm_amount",
+        "bfefrmtrm_nm",
+        "bfefrmtrm_dt",
+        "bfefrmtrm_amount",
+        "ord",
+        "currency"
+      ]
+    },
+    {
+      "endpoint": "https://opendart.fss.or.kr/api/fnlttSinglAcnt.json",
+      "httpStatus": 200,
+      "parameters": {
+        "corp_code": "00126380",
+        "bsns_year": "2025",
+        "reprt_code": "11011"
+      },
+      "status": "000",
+      "rows": 30,
+      "file": "005930_DART_2025_주요계정.json",
+      "sampleFields": [
+        "rcept_no",
+        "reprt_code",
+        "bsns_year",
+        "corp_code",
+        "stock_code",
+        "fs_div",
+        "fs_nm",
+        "sj_div",
+        "sj_nm",
+        "account_nm",
+        "thstrm_nm",
+        "thstrm_dt",
+        "thstrm_amount",
+        "frmtrm_nm",
+        "frmtrm_dt",
+        "frmtrm_amount",
+        "bfefrmtrm_nm",
+        "bfefrmtrm_dt",
+        "bfefrmtrm_amount",
+        "ord",
+        "currency"
+      ]
+    }
+  ],
+  "corporations": [
+    {
+      "corp_code": "00164779",
+      "corp_name": "SK하이닉스",
+      "stock_code": "000660"
+    },
+    {
+      "corp_code": "00126380",
+      "corp_name": "삼성전자",
+      "stock_code": "005930"
+    }
+  ]
+}

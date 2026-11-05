@@ -28,18 +28,34 @@ COMPANY_SYNONYMS: Dict[str, List[str]] = {
     "sk-hynix": ["sk하이닉스", "하이닉스", "000660"],
     "hanmi-semi": ["한미반도체", "042700"],
     "samsung-cnt": ["삼성물산", "028260"],
+    "leeno-industrial": ["리노공업", "058470"],
+    "eo-technics": ["이오테크닉스", "039030"],
+    "isu-petasys": ["이수페타시스", "007660"],
+    "hana-micron": ["하나마이크론", "067310"],
     "doosan-robotics": ["두산로보틱스", "두산로봇", "454910"],
     "rainbow-robotics": ["레인보우로보틱스", "레인보우로봇", "277810"],
     "spg": ["에스피지", "spg", "058610"],
     "robotis": ["로보티즈", "108490"],
+    "sfa": ["에스에프에이", "056190"],
+    "yuil-robotics": ["유일로보틱스", "388720"],
+    "hyundai-movex": ["현대무벡스", "319400"],
+    "t-robotics": ["티로보틱스", "117730"],
     "lg-energy-solution": ["lg에너지솔루션", "엘지에너지솔루션", "lg엔솔", "엘지엔솔", "373220"],
     "samsung-sdi": ["삼성sdi", "006400"],
     "posco-future-m": ["포스코퓨처엠", "퓨처엠", "003670"],
     "ecopro-bm": ["에코프로비엠", "247540"],
+    "l-and-f": ["엘앤에프", "066970"],
+    "ecopro": ["에코프로", "086520"],
+    "sk-innovation": ["sk이노베이션", "096770"],
+    "lotte-energy-materials": ["롯데에너지머티리얼즈", "020150"],
     "hd-hyundai-electric": ["hd현대일렉트릭", "현대일렉트릭", "현대일렉", "267260"],
     "ls-electric": ["ls일렉트릭", "ls electric", "ls일렉", "엘에스일렉트릭", "010120"],
     "hyosung-heavy": ["효성중공업", "298040"],
     "cheryong-electric": ["제룡전기", "033100"],
+    "iljin-electric": ["일진전기", "103590"],
+    "daehan-electric-wire": ["대한전선", "001440"],
+    "ls-corp": ["㈜ls", "ls지주", "006260"],
+    "sanil-electric": ["산일전기", "062040"],
     # Virtual scenario fixtures (matched ONLY when user explicitly mentions their name)
     "hanbit-semi": ["한빛반도체", "네오세미텍"],
     "saerom-equip": ["새롬장비"],
@@ -54,23 +70,211 @@ DEFAULT_REAL_PEER_MAP: Dict[str, str] = {
     "samsung-elec": "sk-hynix",
     "sk-hynix": "samsung-elec",
     "hanmi-semi": "sk-hynix",
+    "leeno-industrial": "eo-technics",
+    "eo-technics": "leeno-industrial",
+    "isu-petasys": "hanmi-semi",
+    "hana-micron": "leeno-industrial",
     "doosan-robotics": "rainbow-robotics",
     "rainbow-robotics": "doosan-robotics",
     "spg": "robotis",
     "robotis": "spg",
+    "sfa": "hyundai-movex",
+    "yuil-robotics": "doosan-robotics",
+    "hyundai-movex": "sfa",
+    "t-robotics": "robotis",
     "lg-energy-solution": "samsung-sdi",
     "samsung-sdi": "lg-energy-solution",
     "posco-future-m": "ecopro-bm",
     "ecopro-bm": "posco-future-m",
+    "l-and-f": "ecopro-bm",
+    "ecopro": "posco-future-m",
+    "sk-innovation": "lg-energy-solution",
+    "lotte-energy-materials": "posco-future-m",
     "hd-hyundai-electric": "ls-electric",
     "ls-electric": "hd-hyundai-electric",
     "hyosung-heavy": "hd-hyundai-electric",
     "cheryong-electric": "ls-electric",
+    "iljin-electric": "daehan-electric-wire",
+    "daehan-electric-wire": "iljin-electric",
+    "ls-corp": "ls-electric",
+    "sanil-electric": "cheryong-electric",
     "hanbit-semi": "saerom-memo",
     "saerom-memo": "hanbit-semi",
     "hanbit-robotics": "precision-drive",
     "precision-drive": "hanbit-robotics",
 }
+
+INITIAL_EXPLORE_COUNT = 4
+FOLLOW_UP_EXPLORE_COUNT = 2
+
+_FOLLOW_UP_EXPLORE_STRONG_PATTERNS = [
+    "이거 말고", "이거말고", "이것 말고", "이것말고", "얘네 말고", "이 기업들 말고", "이 종목들 말고",
+    "방금 말고", "말고 더", "말고 다른", "말고 또",
+    "더 없어", "더없어", "더 없나", "더없나", "또 없어", "또없어",
+    "다른 관련주", "다른 종목", "다른 기업", "다른 회사", "다른 상장주", "다른 후보", "다른 데", "다른 곳",
+    "추가 종목", "추가 기업", "추가 관련주", "추가 탐색", "후보 더", "종목 더", "기업 더",
+    "그 외", "그외", "이 외", "이외에", "외에 더", "외 다른",
+]
+
+_FOLLOW_UP_EXPLORE_SOFT_PATTERNS = [
+    "추가로", "더 알려", "더 보여", "더 찾아", "더 추천", "더 소개", "더 있", "더있", "또 있", "또있",
+    "다른 건", "다른건", "또 뭐", "다른 거", "다른거",
+]
+
+_DEEP_DIVE_EXCLUSION_PATTERNS = [
+    "더 자세히", "자세히", "쉽게 설명", "상세히", "구체적으로", "깊게",
+]
+
+
+def _is_follow_up_explore_query(
+    msg_lower: str,
+    current_context: Dict[str, Any],
+    has_analyze_or_eval_keyword: bool = False,
+    is_compare_keyword: bool = False,
+) -> bool:
+    """Detects follow-up theme exploration requests ('이거 말고 더 없어?', '다른 관련주는?', '추가로 알려줘', etc.)."""
+    if is_compare_keyword:
+        return False
+    if any(p in msg_lower for p in _DEEP_DIVE_EXCLUSION_PATTERNS):
+        return False
+
+    has_strong = any(p in msg_lower for p in _FOLLOW_UP_EXPLORE_STRONG_PATTERNS)
+    if has_strong and not has_analyze_or_eval_keyword:
+        return True
+
+    has_soft = any(p in msg_lower for p in _FOLLOW_UP_EXPLORE_SOFT_PATTERNS)
+    if has_soft and not has_analyze_or_eval_keyword:
+        if current_context.get("intent") == "explore" or any(
+            w in msg_lower for w in ["관련주", "종목", "기업", "회사", "상장주", "테마", "후보", "소재", "장비", "셀", "부품"]
+        ):
+            return True
+        if current_context.get("themeId") and any(
+            p in msg_lower for p in ["추가로 알려", "추가로 보여", "더 보여", "더 알려줘", "더 알려 줘", "더 있나", "더 있어"]
+        ):
+            return True
+    return False
+
+
+def _prioritize_by_sub_role(companies: List[Dict[str, Any]], msg_lower: str) -> List[Dict[str, Any]]:
+    """If the user mentions a supply-chain sub-segment (e.g., 소재, 양극재, 동박, 셀, 장비, 기판, 감속기, 전선, 변압기), prioritize matching candidates."""
+    sub_role_keywords = [
+        "양극재", "음극재", "동박", "전구체", "분리막", "소재", "셀",
+        "장비", "소켓", "테스트", "기판", "패키징", "후공정",
+        "감속기", "액추에이터", "물류", "협동로봇", "다관절", "자율주행",
+        "변압기", "케이블", "전선", "해저", "배전",
+    ]
+    matched_roles = [kw for kw in sub_role_keywords if kw in msg_lower]
+    if not matched_roles:
+        return companies
+
+    def _score(comp: Dict[str, Any]) -> int:
+        text = " ".join([
+            str(comp.get("roleTag", "")),
+            str(comp.get("description", "")),
+            str(comp.get("businessSummary", "")),
+        ]).lower()
+        return 0 if any(kw in text for kw in matched_roles) else 1
+
+    return sorted(companies, key=_score)
+
+
+def _resolve_theme_explore_batch(
+    theme_id: str,
+    msg_lower: str,
+    current_context: Dict[str, Any],
+    next_context: Dict[str, Any],
+    is_follow_up: bool,
+    topic_switched: bool,
+    preferred_canvas_tab: str,
+    is_canvas_explicit: bool,
+) -> Dict[str, Any]:
+    real_theme_companies = [
+        c for c in COMPANIES_LIST
+        if c.get("themeId") == theme_id and not c.get("isVirtual")
+    ]
+
+    if not is_follow_up or topic_switched:
+        prioritized = _prioritize_by_sub_role(real_theme_companies, msg_lower)
+        initial_ids = [c["id"] for c in prioritized[:INITIAL_EXPLORE_COUNT]]
+        next_context["themeId"] = theme_id
+        next_context["companyIds"] = initial_ids
+        next_context["exploredCompanyIds"] = list(initial_ids)
+        next_context["previousExploredCompanyIds"] = []
+        next_context["candidateExhausted"] = False
+        next_context["intent"] = "explore"
+        return {
+            "nextContext": next_context,
+            "intent": "explore",
+            "targetThemeId": theme_id,
+            "targetCompanyIds": initial_ids,
+            "previousCompanyIds": [],
+            "isFollowUpExplore": False,
+            "candidateExhausted": False,
+            "topicSwitched": topic_switched,
+            "preferredCanvasTab": preferred_canvas_tab,
+            "isCanvasExplicit": is_canvas_explicit,
+        }
+
+    # Follow-up explore on the active theme: gather already presented companies in this theme
+    already_seen: List[str] = []
+    if current_context.get("themeId") == theme_id:
+        for cid in (current_context.get("exploredCompanyIds") or []):
+            if cid not in already_seen and COMPANIES.get(cid, {}).get("themeId") == theme_id:
+                already_seen.append(cid)
+        for cid in (current_context.get("companyIds") or []):
+            if cid not in already_seen and COMPANIES.get(cid, {}).get("themeId") == theme_id and not COMPANIES.get(cid, {}).get("isVirtual"):
+                already_seen.append(cid)
+    if not already_seen:
+        already_seen = [c["id"] for c in real_theme_companies[:INITIAL_EXPLORE_COUNT]]
+
+    remaining = [c for c in real_theme_companies if c["id"] not in already_seen]
+    remaining = _prioritize_by_sub_role(remaining, msg_lower)
+    next_batch_ids = [c["id"] for c in remaining[:FOLLOW_UP_EXPLORE_COUNT]]
+
+    if not next_batch_ids:
+        # Candidate exhaustion: preserve active theme and previously explored companies
+        preserved_ids = [
+            cid for cid in (current_context.get("companyIds") or [])
+            if not COMPANIES.get(cid, {}).get("isVirtual")
+        ] or list(already_seen[-FOLLOW_UP_EXPLORE_COUNT:])
+        next_context["themeId"] = theme_id
+        next_context["companyIds"] = preserved_ids
+        next_context["exploredCompanyIds"] = list(already_seen)
+        next_context["previousExploredCompanyIds"] = list(already_seen)
+        next_context["candidateExhausted"] = True
+        next_context["intent"] = "explore"
+        return {
+            "nextContext": next_context,
+            "intent": "explore",
+            "targetThemeId": theme_id,
+            "targetCompanyIds": [],
+            "previousCompanyIds": list(already_seen),
+            "isFollowUpExplore": True,
+            "candidateExhausted": True,
+            "topicSwitched": False,
+            "preferredCanvasTab": preferred_canvas_tab,
+            "isCanvasExplicit": is_canvas_explicit,
+        }
+
+    updated_explored = list(already_seen) + [cid for cid in next_batch_ids if cid not in already_seen]
+    next_context["themeId"] = theme_id
+    next_context["companyIds"] = next_batch_ids
+    next_context["exploredCompanyIds"] = updated_explored
+    next_context["previousExploredCompanyIds"] = list(already_seen)
+    next_context["candidateExhausted"] = False
+    next_context["intent"] = "explore"
+    return {
+        "nextContext": next_context,
+        "intent": "explore",
+        "targetThemeId": theme_id,
+        "targetCompanyIds": next_batch_ids,
+        "previousCompanyIds": list(already_seen),
+        "isFollowUpExplore": True,
+        "candidateExhausted": False,
+        "topicSwitched": False,
+        "preferredCanvasTab": preferred_canvas_tab,
+        "isCanvasExplicit": is_canvas_explicit,
+    }
 
 
 def _ensure_dynamic_company(cid: str, name: str, ticker: str, market: str = "KOSPI") -> Dict[str, Any]:
@@ -102,8 +306,19 @@ def _ensure_dynamic_company(cid: str, name: str, ticker: str, market: str = "KOS
 def _try_resolve_external_krx_stock(msg: str, msg_lower: str) -> List[Dict[str, Any]]:
     """Checks if the user mentioned a known or searchable KRX stock outside the base 17 companies."""
     found: List[Dict[str, Any]] = []
-    for name_lower, ticker in NAME_TO_TICKER.items():
-        if name_lower in msg_lower:
+    # Sort NAME_TO_TICKER by descending name length so longer names ('에코프로비엠') match before shorter prefixes ('에코프로')
+    matched_spans: List[tuple[int, int]] = []
+    for name_lower, ticker in sorted(NAME_TO_TICKER.items(), key=lambda kv: len(kv[0]), reverse=True):
+        start_idx = 0
+        while True:
+            pos = msg_lower.find(name_lower, start_idx)
+            if pos == -1:
+                break
+            end = pos + len(name_lower)
+            start_idx = pos + 1
+            if any(s <= pos and end <= e for s, e in matched_spans):
+                continue
+            matched_spans.append((pos, end))
             existing = next((c for c in COMPANIES_LIST if c.get("ticker") == ticker), None)
             if existing:
                 if existing not in found:
@@ -113,6 +328,7 @@ def _try_resolve_external_krx_stock(msg: str, msg_lower: str) -> List[Dict[str, 
                 display_name = COMPANY_NAME_MAP.get(cid, name_lower.upper())
                 comp = _ensure_dynamic_company(cid, display_name, ticker)
                 found.append(comp)
+            break
     if found:
         return found
 
@@ -133,6 +349,54 @@ def _try_resolve_external_krx_stock(msg: str, msg_lower: str) -> List[Dict[str, 
                 )
                 found.append(comp)
     return found
+
+
+def _match_companies_in_message(msg_lower: str) -> List[Dict[str, Any]]:
+    """Matches companies in order of appearance while ignoring substring collisions (e.g., '에코프로' inside '에코프로비엠', 'LS' inside 'LS일렉트릭')."""
+    all_occurrences: List[tuple[int, int, Dict[str, Any]]] = []
+    for c in COMPANIES_LIST:
+        cid = c["id"]
+        synonyms = COMPANY_SYNONYMS.get(cid, [])
+        candidates = [c["name"].lower(), cid.lower()] + [s.lower() for s in synonyms]
+        for pat in candidates:
+            if not pat:
+                continue
+            start_idx = 0
+            while True:
+                pos = msg_lower.find(pat, start_idx)
+                if pos == -1:
+                    break
+                end = pos + len(pat)
+                start_idx = pos + 1
+                # Short ASCII tokens like 'ls' or 'spg' must not match inside longer Latin words or 'ls일렉트릭'
+                if pat in ("ls", "spg"):
+                    before_ok = pos == 0 or not msg_lower[pos - 1].isalnum()
+                    after_char = msg_lower[end] if end < len(msg_lower) else ""
+                    after_ok = not after_char.isalnum() and after_char not in ("일", "전", "머", "마", "네", "에", "증")
+                    if not (before_ok and after_ok):
+                        continue
+                all_occurrences.append((pos, end, c))
+
+    # Filter out occurrences whose span [pos, end) is strictly contained within another company's match span
+    filtered_occurrences: List[tuple[int, int, Dict[str, Any]]] = []
+    for pos, end, comp in all_occurrences:
+        is_subspan = any(
+            pos2 <= pos and end <= end2 and (end - pos) < (end2 - pos2) and comp2["id"] != comp["id"]
+            for pos2, end2, comp2 in all_occurrences
+        )
+        if not is_subspan:
+            filtered_occurrences.append((pos, end, comp))
+
+    matched_with_pos: List[tuple[int, Dict[str, Any]]] = []
+    seen_cids = set()
+    for pos, _end, comp in sorted(filtered_occurrences, key=lambda x: (x[0], -(x[1] - x[0]))):
+        cid = comp["id"]
+        if cid not in seen_cids:
+            seen_cids.add(cid)
+            matched_with_pos.append((pos, comp))
+
+    matched_with_pos.sort(key=lambda x: x[0])
+    return [c for _, c in matched_with_pos]
 
 
 def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, Any]:
@@ -166,25 +430,8 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     elif has_price_keyword:
         preferred_canvas_tab = "price"
 
-    # 1. Match Companies (preserving order of appearance in message)
-    matched_with_pos: List[tuple[int, Dict[str, Any]]] = []
-    seen_cids = set()
-    for c in COMPANIES_LIST:
-        cid = c["id"]
-        synonyms = COMPANY_SYNONYMS.get(cid, [])
-        candidates = [c["name"].lower(), cid.lower()] + [s.lower() for s in synonyms]
-        best_pos = -1
-        for pat in candidates:
-            if pat and pat in msg_lower:
-                pos = msg_lower.find(pat)
-                if best_pos == -1 or pos < best_pos:
-                    best_pos = pos
-        if best_pos != -1 and cid not in seen_cids:
-            seen_cids.add(cid)
-            matched_with_pos.append((best_pos, c))
-
-    matched_with_pos.sort(key=lambda x: x[0])
-    matched_companies: List[Dict[str, Any]] = [c for _, c in matched_with_pos]
+    # 1. Match Companies (preserving order of appearance in message, substring-safe)
+    matched_companies: List[Dict[str, Any]] = _match_companies_in_message(msg_lower)
 
     # 2. Match Themes
     matched_theme = None
@@ -282,7 +529,14 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         }
 
     if is_broad_theme_query:
-        next_context.update({"themeId": None, "companyIds": [], "intent": "broad_theme"})
+        next_context.update({
+            "themeId": None,
+            "companyIds": [],
+            "exploredCompanyIds": [],
+            "previousExploredCompanyIds": [],
+            "candidateExhausted": False,
+            "intent": "broad_theme",
+        })
         return {
             "nextContext": next_context,
             "intent": "broad_theme",
@@ -313,14 +567,24 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             "배당", "모멘텀", "리스크",
         ]
     )
+    is_follow_up_explore = _is_follow_up_explore_query(
+        msg_lower,
+        current_context,
+        has_analyze_or_eval_keyword=(is_analyze_keyword or is_evaluate_keyword),
+        is_compare_keyword=is_compare_keyword,
+    )
 
     topic_switched = False
 
     # Case A: 2+ companies explicitly mentioned -> Compare
     if len(matched_companies) >= 2:
         c1, c2 = matched_companies[0], matched_companies[1]
+        if current_context.get("themeId") != c1.get("themeId"):
+            next_context["exploredCompanyIds"] = []
+            next_context["previousExploredCompanyIds"] = []
         next_context["themeId"] = c1.get("themeId")
         next_context["companyIds"] = [c1["id"], c2["id"]]
+        next_context["candidateExhausted"] = False
         next_context["intent"] = "summary" if is_summary_keyword else "compare"
         return {
             "nextContext": next_context,
@@ -337,7 +601,10 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         comp_theme_id = matched_company.get("themeId")
         if current_context.get("themeId") and comp_theme_id and current_context.get("themeId") != comp_theme_id:
             topic_switched = True
+            next_context["exploredCompanyIds"] = []
+            next_context["previousExploredCompanyIds"] = []
         next_context["themeId"] = comp_theme_id
+        next_context["candidateExhausted"] = False
 
         if is_compare_keyword:
             prev_ids = [
@@ -393,7 +660,6 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     if matched_theme:
         if current_context.get("themeId") and current_context.get("themeId") != matched_theme["id"]:
             topic_switched = True
-        next_context["themeId"] = matched_theme["id"]
         real_theme_companies = [
             c for c in COMPANIES_LIST
             if c.get("themeId") == matched_theme["id"] and not c.get("isVirtual")
@@ -401,7 +667,9 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
 
         if is_compare_keyword and len(real_theme_companies) >= 2:
             ids = [real_theme_companies[0]["id"], real_theme_companies[1]["id"]]
+            next_context["themeId"] = matched_theme["id"]
             next_context["companyIds"] = ids
+            next_context["candidateExhausted"] = False
             next_context["intent"] = "compare"
             return {
                 "nextContext": next_context,
@@ -413,18 +681,21 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
                 "isCanvasExplicit": is_canvas_explicit,
             }
 
-        ids = [c["id"] for c in real_theme_companies]
-        next_context["companyIds"] = ids
-        next_context["intent"] = "explore"
-        return {
-            "nextContext": next_context,
-            "intent": "explore",
-            "targetThemeId": matched_theme["id"],
-            "targetCompanyIds": ids,
-            "topicSwitched": topic_switched,
-            "preferredCanvasTab": preferred_canvas_tab,
-            "isCanvasExplicit": is_canvas_explicit,
-        }
+        same_theme_follow_up = (
+            not topic_switched
+            and current_context.get("themeId") == matched_theme["id"]
+            and is_follow_up_explore
+        )
+        return _resolve_theme_explore_batch(
+            theme_id=matched_theme["id"],
+            msg_lower=msg_lower,
+            current_context=current_context,
+            next_context=next_context,
+            is_follow_up=same_theme_follow_up,
+            topic_switched=topic_switched,
+            preferred_canvas_tab=preferred_canvas_tab,
+            is_canvas_explicit=is_canvas_explicit,
+        )
 
     # Case D: Contextual Follow-Up (anaphora resolution on active real company/theme)
     existing_ids = [
@@ -437,6 +708,21 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         existing_ids = raw_existing
 
     existing_theme_id = current_context.get("themeId")
+    if not existing_theme_id and existing_ids:
+        existing_theme_id = COMPANIES.get(existing_ids[0], {}).get("themeId")
+
+    # Follow-up theme exploration ('이거 말고 더 없어?', '다른 관련주는?', '추가로 알려줘', '더 보여줘')
+    if existing_theme_id and is_follow_up_explore:
+        return _resolve_theme_explore_batch(
+            theme_id=existing_theme_id,
+            msg_lower=msg_lower,
+            current_context=current_context,
+            next_context=next_context,
+            is_follow_up=True,
+            topic_switched=False,
+            preferred_canvas_tab=preferred_canvas_tab,
+            is_canvas_explicit=is_canvas_explicit,
+        )
 
     if existing_ids:
         # Summary follow-up ("세 줄로 다시 요약해줘", "한 줄로 요약해줘") preserves active companies (L09)
@@ -548,3 +834,4 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
 
 def matched_company_in_list(companies: List[Dict[str, Any]]) -> bool:
     return bool(companies)
+

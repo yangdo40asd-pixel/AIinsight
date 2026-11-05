@@ -330,7 +330,7 @@ def resolve_company_view(
     if idx == 1:
         peer_snapshot = (
             quote
-            if (quote and "annualFinancials" in quote)
+            if (quote and ("annualFinancials" in quote or ("financials" in quote and not result.get("peerFinancials"))))
             else {"financials": result.get("peerFinancials", [])}
         )
         fin_annual = annual_financial_rows(peer_snapshot)

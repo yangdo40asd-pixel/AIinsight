@@ -152,11 +152,12 @@ def select_response_evidence(message: str, intent: str, evidence: dict[str, Any]
     if intent == 'compare' and _periods(message) and financial_asked and not news_asked:
         financial_only = True
     quote_only = bool(QUOTES.search(message)) and not financial_asked and not news_asked and intent not in {'evaluate', 'compare', 'explore'}
+    explore_role_only = intent == 'explore' and not financial_asked
     fields = _quote_fields(message, intent, detailed)
     view['_responseScope'] = {'newsOnly': news_only, 'financialOnly': financial_only,
                               'quoteOnly': quote_only, 'detailed': detailed,
                               'requestedPeriods': _periods(message), 'quoteFields': fields}
-    if news_only or quote_only:
+    if news_only or quote_only or explore_role_only:
         for key in ('financials', 'annualFinancials', 'quarterlyFinancials', 'peerFinancials'):
             view[key] = []
         view['financialSummary'] = None
@@ -175,7 +176,7 @@ def select_response_evidence(message: str, intent: str, evidence: dict[str, Any]
         for key in ('annualFinancials', 'quarterlyFinancials'):
             view[key] = (_selected_comparison_rows(view.get(key) or [], selection) if selection
                          else [row for row in view.get(key) or [] if row.get('period') in selected_periods])
-    if financial_only or quote_only:
+    if financial_only or quote_only or (intent == 'explore' and not news_asked):
         view['news'], view['primaryNews'], view['peerNews'] = [], [], []
     elif (intent in {'analyze', 'evaluate'} and view.get('companies')
           and not news_only and not detailed and not NEWS_COUNT.search(message)
@@ -190,3 +191,4 @@ def select_response_evidence(message: str, intent: str, evidence: dict[str, Any]
     # The shared comparison decision, IDs, source provenance and causal evidence
     # are copied unchanged, preserving downstream snapshot/validation contracts.
     return view
+

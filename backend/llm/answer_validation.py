@@ -396,6 +396,72 @@ def _valuation_findings(text: str, evidence: dict[str, Any]) -> list[str]:
     return review_valuation_claims(text, evidence)
 
 
+_EXTRA_KNOWN_COMPANY_NAMES: tuple[str, ...] = (
+    "삼성전기", "현대모비스", "한화에어로스페이스", "현대로템", "현대차", "현대자동차", "기아",
+    "포스코홀딩스", "LG화학", "코스모신소재", "금양", "엔켐", "피엔티", "나노신소재", "대주전자재료",
+    "천보", "솔브레인", "동진쎄미켐", "원익IPS", "주성엔지니어링", "파크시스템스", "고영", "클로봇",
+    "뉴로메카", "휴림로봇", "LS마린솔루션", "가온전선", "보성파워텍", "세명전기", "셀트리온", "NAVER", "카카오",
+)
+
+
+def _explore_company_findings(text: str, evidence: dict[str, Any]) -> list[str]:
+    intent = evidence.get("_intent") or evidence.get("intent")
+    if intent != "explore":
+        return []
+    companies = evidence.get("companies") or []
+    previous_companies = evidence.get("previousCompanies") or []
+    findings: list[str] = []
+
+    # 1. Every newly presented company in `companies` must be mentioned in the answer
+    for comp in companies[:4]:
+        cname = str(comp.get("name") or "").strip()
+        if cname and cname.lower() not in text.lower():
+            findings.append(f"missing_explore_company:{cname}")
+
+    # 2. Block unverified company names outside `companies` + `previousCompanies` + their background descriptions
+    allowed_names = {
+        str(c.get("name") or "").strip().lower()
+        for c in (list(companies) + list(previous_companies))
+        if c.get("name")
+    }
+    allowed_background = " ".join(
+        f"{c.get('name', '')} {c.get('description', '')} {c.get('summary', '')} {c.get('businessSummary', '')} {c.get('SelectReason', '')}"
+        for c in (list(companies) + list(previous_companies))
+    ).lower()
+
+    from backend.adapters.catalog import COMPANIES_LIST
+    from backend.adapters.market_client import COMPANY_NAME_MAP
+
+    candidate_names: list[str] = []
+    for c in COMPANIES_LIST:
+        if c.get("name"):
+            candidate_names.append(str(c["name"]))
+    for cname in COMPANY_NAME_MAP.values():
+        if cname:
+            candidate_names.append(str(cname))
+    candidate_names.extend(_EXTRA_KNOWN_COMPANY_NAMES)
+
+    text_lower = text.lower()
+    # Sort longest first so '에코프로비엠' is checked before '에코프로'
+    seen_checked: set[str] = set()
+    for raw_name in sorted(candidate_names, key=len, reverse=True):
+        norm = raw_name.strip().lower()
+        if not norm or norm in seen_checked or norm in allowed_names:
+            continue
+        seen_checked.add(norm)
+        # Skip if this name is part of an allowed company's name or verified background text
+        if any(norm in allowed for allowed in allowed_names) or norm in allowed_background:
+            continue
+        if norm in ("ls", "spg"):
+            pattern = rf"(?<![a-z0-9가-힣]){re.escape(norm)}(?![a-z0-9]|일|전|머|마|네|에|증)"
+            if re.search(pattern, text_lower):
+                findings.append(f"unverified_explore_company:{raw_name}")
+        elif norm in text_lower:
+            findings.append(f"unverified_explore_company:{raw_name}")
+
+    return findings
+
+
 def validate_generated_answer(text: str, evidence: dict[str, Any]) -> list[str]:
     """Return machine-readable rejection reasons; an empty list permits output.
 
@@ -418,4 +484,5 @@ def validate_generated_answer(text: str, evidence: dict[str, Any]) -> list[str]:
     findings.extend(_bound_quantity_findings(text, evidence))
     findings.extend(_cause_findings(text, evidence))
     findings.extend(_valuation_findings(text, evidence))
+    findings.extend(_explore_company_findings(text, evidence))
     return list(dict.fromkeys(findings))

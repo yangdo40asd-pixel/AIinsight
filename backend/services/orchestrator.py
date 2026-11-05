@@ -176,10 +176,45 @@ def synthesize_dynamic_financial_answer(
             "• 2차전지: LG에너지솔루션·삼성SDI의 배터리 셀과 포스코퓨처엠·에코프로비엠의 소재 사업을 비교할 수 있습니다."
         )
 
-    # 6. Theme Exploration ("반도체 관련주 알려줘", "로봇 테마 찾아줘", L02 / UI01)
+    # 6. Theme Exploration ("반도체 관련주 알려줘", "로봇 테마 찾아줘", "이거 말고 더 없어?", L02 / UI01 / P08-F1)
     if intent == "explore":
         theme = evidence.get("theme") or THEMES[0]
         companies = evidence.get("companies") or []
+        previous_companies = evidence.get("previousCompanies") or []
+
+        if evidence.get("candidateExhausted"):
+            confirmed_list = previous_companies or [
+                c for c in COMPANIES_LIST
+                if c.get("themeId") == theme["id"] and not c.get("isVirtual")
+            ]
+            confirmed_names = ", ".join(c["name"] for c in confirmed_list if c.get("name"))
+            role_groups: List[str] = []
+            for c in confirmed_list:
+                role_groups.append(f"{c['name']}({c.get('roleTag', '핵심 기업')})")
+            role_summary = ", ".join(role_groups[:6])
+            lead_pair = (
+                f"{confirmed_list[-2]['name']}와 {confirmed_list[-1]['name']}"
+                if len(confirmed_list) >= 2
+                else (confirmed_list[0]["name"] if confirmed_list else "대표 종목")
+            )
+            return (
+                f"현재 {theme['name']} 테마에서 근거가 확인된 상장 후보({confirmed_names})를 모두 안내해 드렸습니다.\n"
+                f"• 확인된 공급망 역할 구성: {role_summary}\n"
+                f"• 검증되지 않은 외부 기업명을 임의로 추가하지 않고, 이미 확인된 후보 중에서 세부 역할(셀·소재·장비·부품 등)을 좁혀 살펴보실 수 있습니다.\n\n"
+                f"궁금한 세부 분야를 말씀해 주시거나, 앞서 제시된 기업 중 {lead_pair}의 실적·밸류에이션 비교 또는 개별 종목 심층 분석을 선택해 보세요."
+            )
+
+        if evidence.get("fetchFailed") and companies:
+            comp_lines = [
+                f"• {c['name']}({c.get('ticker', '-')} · {c.get('roleTag', '')}): {c.get('summary', '')} (테마 연결 근거: {c.get('SelectReason', '')})"
+                for c in companies[:4]
+            ]
+            return (
+                f"{theme['name']} 테마의 추가 후보인 {', '.join(c['name'] for c in companies[:4])}에 대해 외부 실시간 시세·재무 수집이 일시적으로 지연되어, 확인된 사업 역할과 테마 연결 근거만 먼저 안내해 드립니다.\n"
+                + "\n".join(comp_lines)
+                + "\n\n수집되지 않은 시세·재무 수치나 미검증 기업명을 임의로 생성하지 않았습니다. 개별 기업을 선택해 다시 조회하거나 비교 질문을 이어가실 수 있습니다."
+            )
+
         comp_lines = []
         for c in companies[:4]:
             comp_lines.append(
@@ -191,6 +226,13 @@ def synthesize_dynamic_financial_answer(
             if len(companies) >= 2
             else (companies[0]["name"] if companies else "대표 종목")
         )
+        if evidence.get("isFollowUpExplore") and previous_companies:
+            prev_names = ", ".join(c["name"] for c in previous_companies[:4] if c.get("name"))
+            return (
+                f"앞서 살펴본 {prev_names} 외에 {theme['name']} 테마에서 추가로 살펴볼 수 있는 상장 기업입니다.\n"
+                + "\n".join(comp_lines)
+                + f"\n\n아래 추가 상장사 카드에서 개별 종목을 선택하거나 {lead_pair}의 실적·밸류에이션 비교를 이어서 질문해 보세요."
+            )
         return (
             f"{theme['name']} 테마는 {theme.get('whyRelevant') or theme['description']}\n"
             + "\n".join(comp_lines)
@@ -352,7 +394,27 @@ def build_suggestions(intent: str, evidence: Dict[str, Any]) -> List[Dict[str, s
                 {"id": "sug-3", "text": f"{c1['name']}와 {c2['name']} 세 줄로 요약해줘", "intent": "summary"},
             ]
 
+    theme = evidence.get("theme")
+    companies = evidence.get("companies") or []
+    previous_companies = evidence.get("previousCompanies") or []
+    real_companies = [c for c in companies if not c.get("isVirtual")]
+    active_list = real_companies if real_companies else companies
+    if not active_list and previous_companies:
+        active_list = [c for c in previous_companies if not c.get("isVirtual")] or previous_companies
+
     if intent in ("general", "concept", "broad_theme"):
+        if theme and intent == "general":
+            theme_comps = active_list or [
+                c for c in COMPANIES_LIST
+                if c.get("themeId") == theme.get("id") and not c.get("isVirtual")
+            ]
+            if len(theme_comps) >= 2:
+                tc1, tc2 = theme_comps[0], theme_comps[1]
+                return [
+                    {"id": "sug-1", "text": f"{tc1['name']} 현재 주가와 최근 실적 분석해줘", "intent": "analyze"},
+                    {"id": "sug-2", "text": f"{tc1['name']}와 {tc2['name']} 실적·밸류에이션 비교해줘", "intent": "compare"},
+                    {"id": "sug-3", "text": f"{theme['name']} 다른 관련주는 더 없어?", "intent": "explore"},
+                ]
         return [
             {"id": "sug-1", "text": "삼성전자 현재 주가와 최근 실적 분석해줘", "intent": "analyze"},
             {"id": "sug-2", "text": "SK하이닉스와 삼성전자 실적·밸류에이션 비교해줘", "intent": "compare"},
@@ -360,20 +422,39 @@ def build_suggestions(intent: str, evidence: Dict[str, Any]) -> List[Dict[str, s
             {"id": "sug-4", "text": "전력설비 테마 대표 종목 보여줘", "intent": "explore"},
         ]
 
-    companies = evidence.get("companies") or []
-    real_companies = [c for c in companies if not c.get("isVirtual")]
-    active_list = real_companies if real_companies else companies
-
     c1 = active_list[0] if len(active_list) > 0 else None
     c2 = active_list[1] if len(active_list) > 1 else None
 
-    if intent == "explore" and c1:
-        peer_name = c2["name"] if c2 else "SK하이닉스"
-        return [
-            {"id": "sug-1", "text": f"{c1['name']} 현재 주가와 실적 분석해줘", "intent": "analyze"},
-            {"id": "sug-2", "text": f"{c1['name']}와 {peer_name} 실적·밸류에이션 비교해줘", "intent": "compare"},
-            {"id": "sug-3", "text": f"{c1['name']} 지금 투자 매력도 종합 평가해줘", "intent": "evaluate"},
-        ]
+    if intent == "explore":
+        if evidence.get("candidateExhausted") and len(active_list) >= 2:
+            # Use the most recently explored candidates in the current theme
+            p1, p2 = active_list[-2], active_list[-1]
+            return [
+                {"id": "sug-1", "text": f"{p1['name']} 현재 주가와 실적 분석해줘", "intent": "analyze"},
+                {"id": "sug-2", "text": f"{p1['name']}와 {p2['name']} 실적·밸류에이션 비교해줘", "intent": "compare"},
+                {"id": "sug-3", "text": f"{p1['name']} 지금 투자 매력도 종합 평가해줘", "intent": "evaluate"},
+            ]
+        if c1:
+            if c2:
+                peer_name = c2["name"]
+            elif previous_companies:
+                peer_name = previous_companies[0]["name"]
+            else:
+                same_theme_peers = [
+                    c for c in COMPANIES_LIST
+                    if theme and c.get("themeId") == theme.get("id") and c["id"] != c1["id"] and not c.get("isVirtual")
+                ]
+                peer_name = same_theme_peers[0]["name"] if same_theme_peers else "동종 업계 경쟁사"
+            suggestions = [
+                {"id": "sug-1", "text": f"{c1['name']} 현재 주가와 실적 분석해줘", "intent": "analyze"},
+                {"id": "sug-2", "text": f"{c1['name']}와 {peer_name} 실적·밸류에이션 비교해줘", "intent": "compare"},
+                {"id": "sug-3", "text": f"{c1['name']} 지금 투자 매력도 종합 평가해줘", "intent": "evaluate"},
+            ]
+            if theme and not evidence.get("candidateExhausted"):
+                suggestions.append(
+                    {"id": "sug-4", "text": f"{theme['name']} 다른 관련주는 더 없어?", "intent": "explore"}
+                )
+            return suggestions
 
     if intent == "compare" and c1 and c2:
         return [
@@ -415,6 +496,9 @@ async def process_chat_message(
     target_theme_id = resolution["targetThemeId"]
     target_company_ids = resolution["targetCompanyIds"]
     candidate_company_ids = resolution.get("candidateCompanyIds") or []
+    previous_company_ids = resolution.get("previousCompanyIds") or []
+    is_follow_up_explore = bool(resolution.get("isFollowUpExplore", False))
+    candidate_exhausted = bool(resolution.get("candidateExhausted", False))
     topic_switched = resolution["topicSwitched"]
     preferred_canvas_tab = resolution["preferredCanvasTab"]
     is_canvas_explicit = bool(resolution.get("isCanvasExplicit", False))
@@ -457,21 +541,45 @@ async def process_chat_message(
             evidence = deepcopy(previous_result)
             reuse_previous_answer = True
     if evidence is None:
-        evidence = await plan_evidence(
-            intent, target_theme_id, target_company_ids,
-            candidate_company_ids=candidate_company_ids,
-            request_message=message,
-        )
+        if is_follow_up_explore or candidate_exhausted or previous_company_ids:
+            try:
+                evidence = await plan_evidence(
+                    intent, target_theme_id, target_company_ids,
+                    candidate_company_ids=candidate_company_ids,
+                    request_message=message,
+                    previous_company_ids=previous_company_ids,
+                    is_follow_up_explore=is_follow_up_explore,
+                    candidate_exhausted=candidate_exhausted,
+                )
+            except TypeError:
+                evidence = await plan_evidence(
+                    intent, target_theme_id, target_company_ids,
+                    candidate_company_ids=candidate_company_ids,
+                    request_message=message,
+                )
+        else:
+            evidence = await plan_evidence(
+                intent, target_theme_id, target_company_ids,
+                candidate_company_ids=candidate_company_ids,
+                request_message=message,
+            )
+    evidence["intent"] = intent
     if intent == "summary":
         evidence["previousAnswer"] = previous_answer.get("content", "") if reuse_previous_answer else ""
-        evidence["previousSections"] = deepcopy(previous_answer.get("answerSections") or []) if reuse_previous_answer else []
+        evidence["previousSections"] = deepcopy(previous_answer.get("answerSections") or []) if reuse_previous_answer else ""
         evidence["previousQuestion"] = next((m.get("content", "") for m in reversed(prior_messages) if m.get("role") == "user"), "") if reuse_previous_answer else ""
 
-    # For clarify or failed fetch, use deterministic response directly; otherwise call Groq and verify
+    # For clarify, candidate exhaustion, or failed fetch, use deterministic response directly; otherwise call Groq and verify
     groq_out = None
     calculated_profit = uses_calculated_profit_explanation(message, intent, evidence)
     incompatible_comparison = (evidence.get("comparison") or {}).get("comparable") is False
-    if not evidence.get("fetchFailed") and not calculated_profit and not incompatible_comparison and intent not in ("clarify", "concept", "broad_theme", "summary"):
+    if (
+        not evidence.get("fetchFailed")
+        and not evidence.get("candidateExhausted")
+        and not calculated_profit
+        and not incompatible_comparison
+        and intent not in ("clarify", "concept", "broad_theme", "summary")
+    ):
         groq_out = await generate_groq_response(
             user_message=message,
             intent=intent,
@@ -501,6 +609,8 @@ async def process_chat_message(
             gen_meta["reason"] = "calculated_financial_change"
         elif incompatible_comparison:
             gen_meta["reason"] = "incompatible_comparison"
+        elif evidence.get("candidateExhausted"):
+            gen_meta["reason"] = "candidate_exhausted"
         if groq_out:
             gen_meta["reason"] = groq_out.get("mode", "empty_response")
             gen_meta["validationErrors"] = groq_out.get("validationErrors", [])

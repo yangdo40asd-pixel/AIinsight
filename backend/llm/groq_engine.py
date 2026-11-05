@@ -126,6 +126,12 @@ def build_evidence_prompt(
             lines.append(f"[산업 범위 — 카탈로그 배경]: {theme.get('description', '')}")
 
     companies = evidence.get("companies") or []
+    previous_companies = evidence.get("previousCompanies") or []
+    if previous_companies and intent == "explore":
+        prev_names = ", ".join(c["name"] for c in previous_companies if c.get("name"))
+        if prev_names:
+            lines.append(f"\n[이전에 이미 안내한 동일 테마 기업 (중복 추천 제외 대상)]: {prev_names}")
+
     if companies:
         lines.append("\n[분석 대상 식별 정보 — 실적 원인의 근거가 아님]:")
         for c in companies[:4]:
@@ -135,10 +141,23 @@ def build_evidence_prompt(
         if intent == "explore":
             lines.append("[사업 배경 — 카탈로그 설명이며 최근 사건·실적 원인의 확인 자료가 아님]:")
             for c in companies[:4]:
-                lines.append(f"- {c['name']}: {c.get('summary', '')} / 테마 배경={c.get('SelectReason', '')}")
-            lines.append(
-                f"[테마 탐색 지시사항]: 위 {len(companies[:4])}개 대표 기업({', '.join(c['name'] for c in companies[:4])}) 모두에 대해 '어떤 사업을 하는 기업인지'와 '왜 이 테마에 속하는지'를 본문에서 빠짐없이 설명하세요."
-            )
+                lines.append(
+                    f"- {c['name']} (역할: {c.get('roleTag', '핵심 기업')}): {c.get('summary', '')} / 테마 배경={c.get('SelectReason', '')}"
+                )
+            if evidence.get("isFollowUpExplore") and previous_companies:
+                prev_names = ", ".join(c["name"] for c in previous_companies[:4] if c.get("name"))
+                lines.append(
+                    f"[추가 테마 탐색 지시사항]: 먼저 '앞서 살펴본 {prev_names} 외에'와 같이 직전 탐색 맥락을 짧게 이어받은 뒤, "
+                    f"이번에 새로 제시된 {len(companies[:4])}개 추가 기업({', '.join(c['name'] for c in companies[:4])}) 각각에 대해 "
+                    f"'주요 사업 역할'과 '왜 이 테마에 연결되는지'를 빠짐없이 설명하세요. "
+                    f"위 목록에 없는 미검증 기업명을 절대 추가하지 말고, 요청하지 않은 시세·재무 수치는 나열하지 마세요."
+                )
+            else:
+                lines.append(
+                    f"[테마 탐색 지시사항]: 위 {len(companies[:4])}개 대표 기업({', '.join(c['name'] for c in companies[:4])}) 모두에 대해 "
+                    f"'어떤 사업을 하는 기업인지'와 '왜 이 테마에 속하는지'를 본문에서 빠짐없이 설명하세요. "
+                    f"목록에 없는 기업명을 임의로 추가하지 말고, 요청하지 않은 시세·재무 수치는 나열하지 마세요."
+                )
 
     live_quotes = evidence.get("liveQuotes") or {}
     if live_quotes:
@@ -254,7 +273,7 @@ def build_evidence_prompt(
             pub_str = f", {n['publisher']}" if n.get("publisher") else ""
             lines.append(f"- [출처 {n.get('sourceId', '미확인')} / 기업 {n.get('companyName', '미확인')} / 기사 발행 {n['date']}{pub_str}] {n['title']}: {n['summary']}")
 
-    if not scope or not (scope.get('newsOnly') or scope.get('quoteOnly')):
+    if (not scope or not (scope.get('newsOnly') or scope.get('quoteOnly'))) and (intent != "explore" or financials):
         causes = supported_profit_causes(evidence, user_message)
         lines.append("\n[기간이 확인된 사업상 원인 — 해당 기업·기간·출처의 확인 범위만 사용]:")
         for cause in causes:

@@ -627,6 +627,9 @@ async def plan_evidence(
     target_company_ids: Optional[List[str]] = None,
     candidate_company_ids: Optional[List[str]] = None,
     request_message: str = '',
+    previous_company_ids: Optional[List[str]] = None,
+    is_follow_up_explore: bool = False,
+    candidate_exhausted: bool = False,
 ) -> Dict[str, Any]:
     # 1. General chat, Concept explanation, Broad theme overview, or Clarification -> Do NOT attach virtual/mock companies
     if intent in ("general", "concept", "broad_theme", "clarify"):
@@ -650,6 +653,7 @@ async def plan_evidence(
 
     theme = next((t for t in THEMES if t["id"] == target_theme_id), THEMES[0])
     company_ids = target_company_ids or []
+    excluded_set = set(previous_company_ids or [])
 
     # 2. Theme Exploration -> Show ONLY Real KRX Listed Companies with Live Market Snapshots
     if intent == "explore":
@@ -657,11 +661,72 @@ async def plan_evidence(
             dict(c) for c in COMPANIES_LIST
             if c.get("themeId") == theme["id"] and not c.get("isVirtual")
         ]
+        previous_companies = [
+            dict(COMPANIES[cid])
+            for cid in (previous_company_ids or [])
+            if cid in COMPANIES and not COMPANIES[cid].get("isVirtual")
+        ]
+
+        if candidate_exhausted:
+            return {
+                "intent": "explore",
+                "theme": theme,
+                "companies": [],
+                "previousCompanies": previous_companies or real_theme_companies,
+                "isFollowUpExplore": True,
+                "candidateExhausted": True,
+                "financials": [],
+                "annualFinancials": [],
+                "quarterlyFinancials": [],
+                "priceHistory": [],
+                "financialSummary": None,
+                "news": [],
+                "sources": [],
+                "liveQuotes": {},
+                "isLive": True,
+                "fetchFailed": False,
+                "collectionIssues": [],
+            }
+
+        if company_ids:
+            selected_companies = [
+                dict(COMPANIES[cid])
+                for cid in company_ids
+                if cid in COMPANIES
+                and not COMPANIES[cid].get("isVirtual")
+                and cid not in excluded_set
+            ]
+        else:
+            unseen_companies = [c for c in real_theme_companies if c["id"] not in excluded_set]
+            batch_limit = 2 if (is_follow_up_explore or excluded_set) else 4
+            selected_companies = [dict(c) for c in unseen_companies[:batch_limit]]
+
+        if (is_follow_up_explore or excluded_set) and not selected_companies:
+            return {
+                "intent": "explore",
+                "theme": theme,
+                "companies": [],
+                "previousCompanies": previous_companies or real_theme_companies,
+                "isFollowUpExplore": True,
+                "candidateExhausted": True,
+                "financials": [],
+                "annualFinancials": [],
+                "quarterlyFinancials": [],
+                "priceHistory": [],
+                "financialSummary": None,
+                "news": [],
+                "sources": [],
+                "liveQuotes": {},
+                "isLive": True,
+                "fetchFailed": False,
+                "collectionIssues": [],
+            }
+
         live_quotes: Dict[str, Any] = {}
         sources: List[Dict[str, Any]] = []
         all_news: List[Dict[str, Any]] = []
 
-        for rc in real_theme_companies[:4]:
+        for rc in selected_companies:
             live = await fetch_live_market_data(rc["id"], rc["name"])
             if live:
                 live_quotes[rc["id"]] = live
@@ -680,22 +745,33 @@ async def plan_evidence(
                     sources.extend(live["sources"][:1])
                 if live.get("news"):
                     all_news.extend(live["news"][:2])
+            else:
+                rc["collectionFailed"] = True
 
-        lead_bundle = await _load_company_bundle(real_theme_companies[0]["id"]) if real_theme_companies else None
+        lead_bundle = await _load_company_bundle(selected_companies[0]["id"]) if selected_companies else None
+        second_live = live_quotes.get(selected_companies[1]["id"]) if len(selected_companies) > 1 else None
         return {
+            "intent": "explore",
             "theme": theme,
-            "companies": real_theme_companies,
+            "companies": selected_companies,
+            "previousCompanies": previous_companies,
+            "isFollowUpExplore": bool(is_follow_up_explore or excluded_set),
+            "candidateExhausted": False,
             "financials": lead_bundle["financials"] if lead_bundle else [],
             "annualFinancials": lead_bundle["annualFinancials"] if lead_bundle else [],
             "quarterlyFinancials": lead_bundle["quarterlyFinancials"] if lead_bundle else [],
             "priceHistory": lead_bundle["priceHistory"] if lead_bundle else [],
+            "peerFinancials": (second_live.get("financials") or []) if second_live else [],
+            "peerQuarterlyFinancials": (second_live.get("quarterlyFinancials") or []) if second_live else [],
+            "peerPriceHistory": (second_live.get("priceHistory") or []) if second_live else [],
+            "peerNews": (second_live.get("news") or []) if second_live else [],
             "financialSummary": calculate_financial_summary(lead_bundle["financials"]) if lead_bundle else None,
             "news": all_news,
             "sources": sources,
             "liveQuotes": live_quotes,
             "isLive": bool(live_quotes),
             "fetchFailed": not live_quotes and (not lead_bundle or lead_bundle.get("fetchFailed", False)),
-            "collectionIssues": [cid for cid in (c["id"] for c in real_theme_companies[:4]) if cid not in live_quotes],
+            "collectionIssues": [c["id"] for c in selected_companies if c["id"] not in live_quotes],
         }
 
     # 3. Compare two companies (or summary of 2 compared companies)

@@ -77,6 +77,63 @@ class AnswerPresentationTests(unittest.TestCase):
         self.assertNotIn('영업이익률', answer.splitlines()[2])
         self.assertNotIn('→', answer)
 
+    def test_comparison_table_view_three_columns_and_order_swap(self):
+        from backend.services.answer_presentation import build_comparison_table_view
+
+        comp_ab = {
+            'company1Name': '삼성전자',
+            'company2Name': 'SK하이닉스',
+            'summary': '비교 요약입니다.',
+            'selection': {
+                'fromPeriod': None,
+                'toPeriod': '2024',
+                'periodType': 'annual',
+                'basis': 'CFS',
+                'currency': 'KRW',
+                'company1Row': {'period': '2024', 'unit': '조 원', 'basis': 'CFS', 'basisEvidence': {'status': 'confirmed', 'sourceId': 'src-a'}},
+                'company2Row': {'period': '2024', 'unit': '조 원', 'basis': 'CFS', 'basisEvidence': {'status': 'confirmed', 'sourceId': 'src-b'}},
+            },
+            'metrics': [
+                {'metricName': '매출액 (2024)', 'comp1Value': '삼성전자: 300.87조 원', 'comp2Value': 'SK하이닉스: 66.19조 원'},
+                {'metricName': '영업이익 (2024)', 'comp1Value': '32.73조 원', 'comp2Value': '23.47조 원'},
+                {'metricName': '영업이익률', 'comp1Value': '10.9%', 'comp2Value': '35.5%'},
+                {'metricName': '시가총액 · 외국인 지분율', 'comp1Value': '350조 원 / 외국인 51%', 'comp2Value': '140조 원 / 외국인 54%'},
+                {'metricName': 'PER / PBR / ROE', 'comp1Value': 'PER 15배 / PBR 1.2배 / ROE 8%', 'comp2Value': 'PER 10배 / PBR 2.1배 / ROE 21%'},
+                {'metricName': '핵심 비교 결론', 'comp1Value': '외형 우위', 'comp2Value': '수익성 우위'},
+            ],
+        }
+        view_fin_only = build_comparison_table_view(comp_ab, message='삼성전자와 SK하이닉스 2024년 실적 비교해줘')
+        self.assertEqual(view_fin_only['columns'], ['지표', '삼성전자', 'SK하이닉스'])
+        self.assertIn('선택 기간: 2024 · 연간 · 회계 기준: 연결(CFS) · 단위: 조 원', view_fin_only['scopeCaption'])
+        self.assertEqual([r['metricName'] for r in view_fin_only['rows']], ['매출액 (2024)', '영업이익 (2024)', '영업이익률'])
+        self.assertEqual(view_fin_only['rows'][0]['comp1Value'], '300.87조 원')
+        self.assertEqual(view_fin_only['rows'][0]['comp2Value'], '66.19조 원')
+
+        # When quote/valuation is explicitly requested, bundled quote rows are split into 1 metric per row
+        view_with_quote = build_comparison_table_view(comp_ab, message='삼성전자와 SK하이닉스 실적과 PER·시가총액 비교해줘')
+        self.assertEqual(
+            [r['metricName'] for r in view_with_quote['rows']],
+            ['매출액 (2024)', '영업이익 (2024)', '영업이익률', '시가총액', '외국인 지분율', 'PER', 'PBR', 'ROE'],
+        )
+        per_row = next(r for r in view_with_quote['rows'] if r['metricName'] == 'PER')
+        self.assertEqual(per_row['comp1Value'], '15배')
+        self.assertEqual(per_row['comp2Value'], '10배')
+
+        # Swapping company order preserves column header and cell ownership
+        comp_ba = {
+            **comp_ab,
+            'company1Name': 'SK하이닉스',
+            'company2Name': '삼성전자',
+            'metrics': [
+                {'metricName': '매출액 (2024)', 'comp1Value': '66.19조 원', 'comp2Value': '300.87조 원'},
+            ],
+        }
+        view_ba = build_comparison_table_view(comp_ba, message='SK하이닉스와 삼성전자 2024년 실적 비교해줘')
+        self.assertEqual(view_ba['columns'], ['지표', 'SK하이닉스', '삼성전자'])
+        self.assertEqual(view_ba['rows'][0]['comp1Value'], '66.19조 원')
+        self.assertEqual(view_ba['rows'][0]['comp2Value'], '300.87조 원')
+
 
 if __name__ == '__main__':
     unittest.main()
+

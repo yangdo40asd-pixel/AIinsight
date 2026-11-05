@@ -64,16 +64,16 @@ def register_nicegui_pages() -> None:
         )
 
         # Split-Screen Main Workspace (Responsive: full-width overlay on <1024px mobile, side-by-side on >=1024px desktop)
-        with ui.row().classes("relative w-full h-[calc(100vh-60px)] no-wrap overflow-hidden bg-slate-50"):
+        with ui.row().classes("relative w-full h-[calc(100dvh-60px)] no-wrap overflow-hidden bg-slate-50"):
             # Left Column: Chat Stream + Input Bar
-            with ui.column().classes("flex-1 min-w-0 h-full flex flex-col overflow-hidden"):
+            with ui.column().classes("flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden"):
                 context_bar = ui.row().classes(
                     "w-full px-4 sm:px-6 py-2 bg-teal-50/70 border-b border-teal-100 items-center gap-2 shrink-0 flex-wrap"
                 )
                 context_bar.set_visibility(False)
 
                 stream_box = ui.column().classes(
-                    "w-full max-w-4xl mx-auto flex-1 overflow-y-auto px-4 sm:px-6 py-4 gap-2 chat-scroll-area"
+                    "w-full max-w-4xl mx-auto flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 gap-2 chat-scroll-area"
                 )
 
                 # Bottom Question Input Bar
@@ -97,9 +97,9 @@ def register_nicegui_pages() -> None:
                             "bg-[#008e96] hover:bg-[#00747b] text-white text-xs font-bold px-4 py-2 rounded-xl"
                         )
 
-            # Right Column: Responsive Slide-Over Analysis Canvas (full-screen overlay on mobile/tablet, 520px sidebar on desktop)
+            # Right Column: Responsive Slide-Over Analysis Canvas (full-screen overlay above q-header on mobile/tablet, 520px sidebar on desktop)
             canvas_box = ui.column().classes(
-                "fixed inset-0 z-50 w-full h-full lg:static lg:z-auto lg:w-[520px] lg:max-w-[48vw] border-l border-slate-200 bg-white flex flex-col overflow-hidden shrink-0 shadow-xl"
+                "mobile-canvas-overlay fixed inset-0 z-[2100] w-full h-[100dvh] lg:static lg:z-auto lg:w-[520px] lg:max-w-[48vw] lg:h-full border-l border-slate-200 bg-white flex flex-col overflow-hidden shrink-0 shadow-xl"
             )
             canvas_box.set_visibility(False)
             canvas_ctrl.bind_container(canvas_box)

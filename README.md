@@ -117,27 +117,33 @@ cp .env.example .env
 # .env 파일 내 GROQ_API_KEY 입력
 ```
 
-### 2. 실행 방법
+### 2. 실행 방법 및 경로별 역할 (D01 기준)
 
-#### A. Python · NiceGUI · FastAPI 단일 스택 실행 (전환 구현 완료)
+#### A. 기본 제품 실행 경로: Python · NiceGUI · FastAPI 단일 스택 (`main.py`, Port 8080)
+* **역할 및 범위:** 본 프로젝트의 주력 대화형 금융 분석·비교·모바일/데스크톱 반응형 캔버스·선택 기업 엑셀/CSV 내보내기 및 하네스 검증 엔진입니다.
+* **데이터 수집 경계:** 시세·재무(FnGuide 요약)·뉴스는 **네이버 증권 조회 경로**로 수집하며, 연간 확정 재무 행의 회계 기준(`CFS/OFS`) 확인에만 선택적 **OpenDART 주요계정 원금액 대조**를 수행합니다 (KRX 직접 체결 스트리밍이 아니며, 부분 수집 시 조회 시각과 미확인 영역을 정직하게 분리 표시합니다).
 * **Windows 원클릭 실행:** 작업 폴더의 `run_nicegui.bat`을 더블 클릭합니다. (`.venv` 생성, `requirements.txt` 설치, `python main.py` 실행 및 `http://localhost:8080` 오픈)
 * **터미널 직접 실행:**
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
-* **단위 및 계약 테스트 검증:**
+* **전체 단위·계약·시나리오 회귀 테스트 검증 (필수):**
 ```bash
-python3 -m unittest discover -s tests -p "test_python_transition.py" -v
+python3 -m unittest discover -s tests -p "*.py" -v
 ```
 
-#### B. Node.js · React · Vite 환경 실행 (AI Studio 프리뷰 호환)
+#### B. 참조/프리뷰 호환 경로: Node.js · React · Vite 환경 (`server.ts`, Port 3000)
+* **역할 및 범위:** AI Studio 프리뷰 및 초기 React 참조 구현(`src/`, `server/`, `server.ts`)을 보존한 경로입니다. MariaDB/Drizzle 스키마(`server/db/`)는 외부 DB 파트(`dbsrl` 브랜치) 경계를 존중하여 유지합니다.
 * **Windows 원클릭 실행:** 작업 폴더의 `start.bat`을 더블 클릭합니다 (`http://localhost:3000`).
-* **터미널 직접 실행:**
+* **터미널 직접 실행 및 별도 타입/빌드 점검:**
 ```bash
 npm install
+npm run lint
+npm run build
 npm run dev
 ```
+*(주의: Node 경로의 `npm run lint`는 `node_modules` 내 `drizzle-orm`, `mysql2`, `drizzle-kit` 설치가 선행되어야 통과하며, Python 기본 스택 테스트 합격과 별도로 관리합니다.)*
 
 헤더 우측의 **[기술 문서]** 버튼을 클릭하면 앱 내에서도 전체 기술 문서를 즉시 열람할 수 있습니다.
 

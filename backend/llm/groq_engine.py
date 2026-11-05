@@ -24,6 +24,21 @@ try:
 except ImportError:
     HAS_HTTPX = False
 
+    class _FallbackResponse:
+        def __init__(self, status_code: int = 200, json: Any = None, headers: Optional[Dict[str, str]] = None) -> None:
+            self.status_code = status_code
+            self._json = json if json is not None else {}
+            self.headers = headers or {}
+
+        def json(self) -> Any:
+            return self._json
+
+    class _FallbackHttpx:
+        Response = _FallbackResponse
+        AsyncClient = None
+
+    httpx = _FallbackHttpx()  # type: ignore[assignment]
+
 SYSTEM_PROMPT = """당신은 한국어 대화형 금융 리서치 어시스턴트입니다.
 아래 [엄격 준수 원칙 (Invariants)]을 예외 없이 지키세요.
 
@@ -210,7 +225,12 @@ def build_evidence_prompt(
             )
         if intent == "compare":
             lines.append(
-                "[비교 답변 지시사항]: 선택된 동일 기간의 규모·수익성 차이와 그 의미를 먼저 설명하세요. 표의 모든 수치를 반복하지 말고, 요청하지 않은 투자자 적합성·투자 우열·주가 전망을 새로 만들지 마세요. 밸류에이션은 사용자가 요청했고 같은 기준이 확인된 범위에서만 설명하세요."
+                "[비교 답변 지시사항]: 선택된 동일 기간의 규모·수익성 차이와 그 의미를 먼저 설명하세요. "
+                "프롬프트에 제시된 매출액, 영업이익, 영업이익률, (다기간인 경우) 증감률 수치만 사용하고, "
+                "프롬프트에 없는 배수(예: 몇 배, X.X배), 비율, 격차 수치나 미확인 사업 원인을 새로 계산하거나 지어내지 마세요. "
+                "단순 실적 비교 질문에서 사용자가 원인을 묻지 않았다면 '사업상 원인은 확인되지 않는다'는 문구를 불필요하게 반복하지 마세요. "
+                "표의 모든 수치를 반복하지 말고, 요청하지 않은 투자자 적합성·투자 우열·주가 전망을 새로 만들지 마세요. "
+                "밸류에이션은 사용자가 요청했고 같은 기준이 확인된 범위에서만 설명하세요."
             )
 
     news = evidence.get("news") or []
@@ -234,7 +254,7 @@ def build_evidence_prompt(
         )
 
     lines.append(
-        "\n[최종 점검]: 1) 선택된 비교 기간의 수치를 다른 구간과 뒤섞지 말 것, 2) 근거에 없는 사업부 원인(공급망 최적화 등)을 지어내지 말 것, 3) 매수/매도 권고 표현을 쓰지 말 것."
+        "\n[최종 점검]: 1) 선택된 비교 기간의 수치를 다른 구간과 뒤섞지 말 것, 2) 프롬프트에 없는 배수(몇 배)나 비율을 새로 계산하지 말 것, 3) 근거에 없는 사업부 원인(공급망 최적화 등)을 지어내지 말 것, 4) 매수/매도 권고 표현을 쓰지 말 것."
     )
     return "\n".join(lines)
 

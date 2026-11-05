@@ -506,20 +506,22 @@ def _build_dynamic_comparison(
 
     metrics: List[Dict[str, str]] = []
     if live1 and live2:
+        q1_avail = bool(live1.get("quoteAvailable", live1.get("currentPrice") not in (None, "", "-", "0")))
+        q2_avail = bool(live2.get("quoteAvailable", live2.get("currentPrice") not in (None, "", "-", "0")))
         metrics.append({
             "metricName": "현재 주가 (등락률)",
-            "comp1Value": f"{live1['currentPrice']}원 ({live1['changeRate']})",
-            "comp2Value": f"{live2['currentPrice']}원 ({live2['changeRate']})",
+            "comp1Value": f"{live1['currentPrice']}원 ({live1['changeRate']})" if q1_avail else "현재가 미확인",
+            "comp2Value": f"{live2['currentPrice']}원 ({live2['changeRate']})" if q2_avail else "현재가 미확인",
         })
         metrics.append({
             "metricName": "시가총액 · 외국인 지분율",
-            "comp1Value": f"{live1['marketCap']} (외인 {live1['foreignRate']})",
-            "comp2Value": f"{live2['marketCap']} (외인 {live2['foreignRate']})",
+            "comp1Value": f"{live1.get('marketCap', '-')} / 외국인 {live1.get('foreignRate', '-')}",
+            "comp2Value": f"{live2.get('marketCap', '-')} / 외국인 {live2.get('foreignRate', '-')}",
         })
         metrics.append({
-            "metricName": "밸류에이션 (PER / PBR / ROE)",
-            "comp1Value": f"PER {live1['per']} / PBR {live1['pbr']} / ROE {live1['roe']}",
-            "comp2Value": f"PER {live2['per']} / PBR {live2['pbr']} / ROE {live2['roe']}",
+            "metricName": "PER / PBR / ROE",
+            "comp1Value": f"PER {live1.get('per', '-')} / PBR {live1.get('pbr', '-')} / ROE {live1.get('roe', '-')}",
+            "comp2Value": f"PER {live2.get('per', '-')} / PBR {live2.get('pbr', '-')} / ROE {live2.get('roe', '-')}",
         })
 
     metrics.extend([
@@ -702,6 +704,7 @@ async def plan_evidence(
             "isLive": bool(b1.get("isLive") or b2.get("isLive")),
             "fetchFailed": bool(b1.get("fetchFailed") and b2.get("fetchFailed")),
             "collectionIssues": [c["company"]["id"] for c in (b1, b2) if c.get("fetchFailed") or c.get("collectionIssues")],
+            "missingSections": list(dict.fromkeys((b1.get("missingSections") or []) + (b2.get("missingSections") or []))),
         }
 
     # 4. Analyze, Evaluate, or Summarize a specific company

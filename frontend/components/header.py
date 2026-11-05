@@ -4,7 +4,10 @@ Includes Brand Title, Live KRX/DART Badge, Technical Docs Modal Trigger, and New
 """
 from __future__ import annotations
 from typing import Callable
-from nicegui import ui
+try:
+    from nicegui import ui
+except ImportError:
+    ui = None  # type: ignore[assignment]
 
 
 def render_header(on_open_docs: Callable[[], None], on_new_chat: Callable[[], None]) -> None:

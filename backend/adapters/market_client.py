@@ -625,14 +625,24 @@ def _build_live_snapshot(
             "제공 자료에서 PER을 확인하지 못했습니다. 이 결측만으로 적자 여부나 원인을 판단하지 않습니다."
         )
 
+    quote_available = _parse_num(current_price) is not None and (_parse_num(current_price) or 0) > 0
+    section_status = {
+        "quote": "ok" if quote_available else "missing",
+        "annualFinancials": "ok" if bool(annual_financials) else "missing",
+        "quarterlyFinancials": "ok" if bool(quarterly_financials) else "missing",
+        "financials": "ok" if bool(financials) else "missing",
+        "news": "ok" if bool(news) else "missing",
+        "priceHistory": "ok" if bool(price_history) else "missing",
+    }
+
     return {
         "ticker": ticker,
         "companyId": company_id,
         "companyName": company_name,
         "corporationSummary": corp_summary,
-        "currentPrice": current_price,
-        "changePrice": change_price,
-        "changeRate": change_rate,
+        "currentPrice": current_price if quote_available else "-",
+        "changePrice": change_price if quote_available else "-",
+        "changeRate": change_rate if quote_available else "-",
         "marketCap": market_cap,
         "per": per,
         "pbr": pbr,
@@ -653,11 +663,14 @@ def _build_live_snapshot(
         "sources": sources,
         "fetchedAt": datetime.now().strftime("%Y.%m.%d %H:%M"),
         "isLive": True,
-        "quoteAvailable": _parse_num(current_price) is not None,
+        "quoteAvailable": quote_available,
+        "sectionStatus": section_status,
         "missingSections": [
             name for name, present in (
-                ("quote", _parse_num(current_price) is not None),
+                ("quote", quote_available),
                 ("financials", bool(financials)),
+                ("annualFinancials", bool(annual_financials)),
+                ("quarterlyFinancials", bool(quarterly_financials)),
                 ("news", bool(news)),
                 ("priceHistory", bool(price_history)),
             ) if not present

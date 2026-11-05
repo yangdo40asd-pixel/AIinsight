@@ -10,8 +10,17 @@ Provides:
 """
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
-from nicegui import ui
-from backend.services.result_data import annual_financial_rows
+try:
+    from nicegui import ui
+except ImportError:
+    ui = None  # type: ignore[assignment]
+from backend.services.result_data import (
+    annual_financial_rows,
+    build_financial_chart_options,
+    is_forecast_row,
+    resolve_company_view,
+    select_chart_financial_rows,
+)
 from backend.services.basis_presentation import basis_label, basis_sources_caption
 
 METRIC_TOOLTIPS: Dict[str, str] = {
@@ -31,6 +40,7 @@ class CanvasPanelController:
         self.price_period: str = "1Y"  # "1M" | "3M" | "1Y" | "ALL"
         self.fin_mode: str = "annual"  # "annual" | "quarter"
         self.fin_count: int = 4        # 3 or 4 periods
+        self.include_forecast: bool = True  # Separate dashed series for (E) forecast; toggleable to confirmed-only
         self.root_box: Optional[ui.column] = None
 
     def bind_container(self, container: ui.column) -> None:
@@ -68,39 +78,12 @@ class CanvasPanelController:
         self.fin_count = count
         self.render()
 
+    def _toggle_forecast(self) -> None:
+        self.include_forecast = not self.include_forecast
+        self.render()
+
     def _resolve_active_company_data(self, res: Dict[str, Any]) -> Dict[str, Any]:
-        companies = res.get("companies") or []
-        idx = self.selected_company_idx if 0 <= self.selected_company_idx < len(companies) else 0
-        target_comp = companies[idx] if companies else {"id": "-", "name": "분석 종목", "SelectReason": ""}
-        live_quotes = res.get("liveQuotes") or {}
-        quote = live_quotes.get(target_comp.get("id", ""))
-
-        if idx == 1:
-            peer_snapshot = quote if quote and 'annualFinancials' in quote else {'financials': res.get('peerFinancials', [])}
-            fin_annual = annual_financial_rows(peer_snapshot)
-            fin_quarter = quote.get("quarterlyFinancials") if (quote and quote.get("quarterlyFinancials")) else []
-            price_hist = res.get("peerPriceHistory") or (quote.get("priceHistory") if quote else []) or []
-            comp_news = res.get("peerNews") or (quote.get("news") if quote else []) or []
-        elif idx >= 1:
-            selected = quote or {}
-            fin_annual = annual_financial_rows(selected)
-            fin_quarter = selected.get("quarterlyFinancials") or []
-            price_hist = selected.get("priceHistory") or []
-            comp_news = selected.get("news") or []
-        else:
-            fin_annual = annual_financial_rows(res)
-            fin_quarter = res.get("quarterlyFinancials") or []
-            price_hist = res.get("priceHistory") or []
-            comp_news = (res.get("primaryNews") or (quote or {}).get("news") or []) if len(companies) > 1 else (res.get("news") or [])
-
-        return {
-            "company": target_comp,
-            "quote": quote,
-            "annualFinancials": fin_annual,
-            "quarterlyFinancials": fin_quarter,
-            "priceHistory": price_hist,
-            "news": comp_news,
-        }
+        return resolve_company_view(res, company_idx=self.selected_company_idx)
 
     def render(self) -> None:
         if not self.root_box:
@@ -117,13 +100,13 @@ class CanvasPanelController:
         result_id = res.get("resultId", "")
 
         with self.root_box:
-            # Top Header Bar
+            # Top Header Bar (Pinned at top of canvas on both mobile 390x844 and desktop >=1024px)
             with ui.row().classes(
-                "w-full px-4 sm:px-5 py-3.5 bg-slate-900 text-white items-center justify-between border-b border-slate-800 shrink-0"
+                "canvas-top-header sticky top-0 z-20 w-full px-4 sm:px-5 py-3.5 bg-slate-900 text-white items-center justify-between border-b border-slate-800 shrink-0 no-wrap gap-2"
             ):
-                with ui.column().classes("gap-0.5"):
-                    with ui.row().classes("items-center gap-2"):
-                        ui.label(target_comp.get("name", "상세 분석 캔버스")).classes("text-base font-bold text-white")
+                with ui.column().classes("gap-0.5 min-w-0 flex-1"):
+                    with ui.row().classes("items-center gap-2 flex-wrap"):
+                        ui.label(target_comp.get("name", "상세 분석 캔버스")).classes("text-base font-bold text-white truncate")
                         if quote and quote.get("ticker"):
                             ui.label(quote["ticker"]).classes(
                                 "text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-teal-300 border border-slate-700"
@@ -132,16 +115,24 @@ class CanvasPanelController:
                         "text-xs text-slate-400 line-clamp-1"
                     )
 
-                with ui.row().classes("items-center gap-2"):
+                with ui.row().classes("items-center gap-1.5 shrink-0 no-wrap"):
                     if result_id:
+                        selected_cid = target_comp.get("id", "")
+                        export_url = (
+                            f"/api/export/{result_id}?format=xlsx&company_id={selected_cid}"
+                            if selected_cid and selected_cid != "-"
+                            else f"/api/export/{result_id}?format=xlsx"
+                        )
                         ui.button(
                             "엑셀 다운로드",
                             icon="download",
-                            on_click=lambda: ui.download(f"/api/export/{result_id}?format=xlsx"),
+                            on_click=lambda _, url=export_url: ui.download(url),
                         ).props("unelevated dense no-caps").classes(
-                            "text-xs font-bold bg-[#008e96] hover:bg-[#00747b] text-white px-3 py-1.5 rounded-lg"
+                            "text-xs font-bold bg-[#008e96] hover:bg-[#00747b] text-white px-2.5 sm:px-3 py-1.5 rounded-lg shrink-0"
                         )
-                    ui.button(icon="close", on_click=self.close).props("flat round dense color=white")
+                    ui.button(icon="close", on_click=self.close).props(
+                        "flat round dense color=white aria-label=캔버스닫기"
+                    ).classes("shrink-0")
 
             # Company Switcher Bar when 2+ companies exist in result (UI02)
             if len(companies) >= 2:
@@ -162,7 +153,7 @@ class CanvasPanelController:
                         ).props("flat dense no-caps").classes(c_cls)
 
             # 3-Tab Switcher
-            with ui.row().classes("w-full px-4 sm:px-5 pt-3 bg-white border-b border-slate-200 gap-2 shrink-0"):
+            with ui.row().classes("w-full px-4 sm:px-5 pt-3 bg-white border-b border-slate-200 gap-2 shrink-0 overflow-x-auto no-wrap"):
                 tabs = [
                     ("price", "주가 · 밸류에이션", "show_chart"),
                     ("financials", "실적 · 재무 추이", "bar_chart"),
@@ -171,9 +162,9 @@ class CanvasPanelController:
                 for tid, tlabel, ticon in tabs:
                     is_active = self.active_tab == tid
                     btn_cls = (
-                        "px-3 py-2 text-xs font-bold text-[#008e96] border-b-2 border-[#008e96] rounded-none"
+                        "px-3 py-2 text-xs font-bold text-[#008e96] border-b-2 border-[#008e96] rounded-none shrink-0"
                         if is_active
-                        else "px-3 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 rounded-none"
+                        else "px-3 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 rounded-none shrink-0"
                     )
                     ui.button(
                         tlabel,
@@ -181,8 +172,10 @@ class CanvasPanelController:
                         on_click=lambda _, t=tid: self._set_tab(t),
                     ).props("flat dense no-caps").classes(btn_cls)
 
-            # Tab Body Scroll Area
-            with ui.column().classes("w-full flex-1 overflow-y-auto p-4 sm:p-5 gap-5 bg-slate-50"):
+            # Tab Body Scroll Area (Scroll-isolated on mobile and desktop)
+            with ui.column().classes(
+                "canvas-scroll-body w-full flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 gap-5 bg-slate-50"
+            ):
                 if self.active_tab == "price":
                     self._render_price_tab(target_comp, quote, active_data)
                 elif self.active_tab == "financials":
@@ -196,23 +189,32 @@ class CanvasPanelController:
         quote: Optional[Dict[str, Any]],
         active_data: Dict[str, Any],
     ) -> None:
+        quote_available = bool(
+            quote and quote.get("quoteAvailable", quote.get("currentPrice") not in (None, "", "-", "0"))
+        )
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
             if quote:
                 with ui.row().classes("w-full items-baseline justify-between flex-wrap gap-2"):
                     with ui.row().classes("items-baseline gap-2.5"):
-                        ui.label(f"{quote.get('currentPrice', '-')}원").classes("text-2xl font-extrabold text-slate-900")
-                        rate_str = str(quote.get("changeRate", "0%"))
-                        is_up = not rate_str.startswith("-") and rate_str != "0%"
-                        rate_cls = "text-xs font-bold text-rose-600" if is_up else "text-xs font-bold text-blue-600"
-                        ui.label(f"전일대비 {quote.get('changePrice', '0')}원 ({rate_str})").classes(rate_cls)
-                    ui.label(f"기준: {quote.get('fetchedAt', '-')}").classes("text-[11px] text-slate-400")
+                        if quote_available:
+                            ui.label(f"{quote.get('currentPrice', '-')}원").classes("text-2xl font-extrabold text-slate-900")
+                            rate_str = str(quote.get("changeRate", "0%"))
+                            is_up = not rate_str.startswith("-") and rate_str != "0%"
+                            rate_cls = "text-xs font-bold text-rose-600" if is_up else "text-xs font-bold text-blue-600"
+                            ui.label(f"전일대비 {quote.get('changePrice', '0')}원 ({rate_str})").classes(rate_cls)
+                        else:
+                            ui.label("현재가 미확인").classes("text-lg font-bold text-slate-700")
+                            ui.label("시세 일부 미수집 · 확인된 재무·공시 지표를 함께 제공합니다").classes(
+                                "text-xs font-medium text-slate-500"
+                            )
+                    ui.label(f"조회 시각: {quote.get('fetchedAt', '-')}").classes("text-[11px] text-slate-400")
                 if quote.get("perWarning"):
                     ui.label(f"※ {quote['perWarning']}").classes(
                         "text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2 w-full"
                     )
             else:
                 ui.label(f"{company.get('name', '-')} 시세 및 밸류에이션 추이").classes("text-sm font-bold text-slate-800")
-                ui.label(company.get("financialHighlight", "-")).classes("text-xs text-slate-500 mt-1")
+                ui.label("현재가 미확인 · 공시된 재무 및 뉴스 탭 데이터를 확인해 주세요.").classes("text-xs text-slate-500 mt-1")
 
         history: List[Dict[str, Any]] = active_data.get("priceHistory") or []
         slice_map = {"1M": 22, "3M": 65, "1Y": 250, "ALL": 9999}
@@ -315,15 +317,22 @@ class CanvasPanelController:
         quarter_list = active_data.get("quarterlyFinancials") or []
 
         raw_list = quarter_list if self.fin_mode == "quarter" else annual_list
-        display_list = raw_list[-self.fin_count:] if raw_list else []
-        unit_label = display_list[0].get("unit", "조 원") if display_list else "조 원"
+        has_any_forecast = any(is_forecast_row(r) for r in raw_list)
+        display_list = select_chart_financial_rows(
+            raw_list,
+            count=self.fin_count,
+            include_forecast=self.include_forecast,
+        )
+        chart_bundle = build_financial_chart_options(display_list)
+        unit_label = chart_bundle["unitLabel"]
+        norm_rows = chart_bundle["normalizedRows"]
 
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
             with ui.row().classes("w-full items-center justify-between mb-3 flex-wrap gap-2"):
                 ui.label(f"{company.get('name', '-')} 매출액 · 영업이익 추이 (단위: {unit_label})").classes(
                     "text-xs font-bold text-slate-800"
                 )
-                with ui.row().classes("items-center gap-2"):
+                with ui.row().classes("items-center gap-1.5 flex-wrap"):
                     for m_key, m_label in [("annual", "연간 결산"), ("quarter", "분기 실적")]:
                         is_act = self.fin_mode == m_key
                         cls = (
@@ -348,99 +357,55 @@ class CanvasPanelController:
                             on_click=lambda _, cn=c_num: self._set_fin_count(cn),
                         ).props("flat dense no-caps").classes(c_cls)
 
-            if display_list:
-                periods = [str(f.get("period", "")) for f in display_list]
-                revenues = [float(f.get("revenue", 0)) for f in display_list]
-                op_profits = [float(f.get("operatingProfit", 0)) for f in display_list]
+                    if has_any_forecast:
+                        f_cls = (
+                            "text-[11px] font-bold px-2 py-1 rounded-md bg-amber-600 text-white"
+                            if self.include_forecast
+                            else "text-[11px] font-medium px-2 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200"
+                        )
+                        ui.button(
+                            "추정치(E) 포함" if self.include_forecast else "확정 실적만 표시",
+                            on_click=self._toggle_forecast,
+                        ).props("flat dense no-caps").classes(f_cls)
 
-                ui.echart({
-                    "tooltip": {
-                        "trigger": "axis",
-                        "axisPointer": {"type": "shadow"},
-                        "backgroundColor": "#0f172a",
-                        "borderColor": "#334155",
-                        "textStyle": {"color": "#f8fafc", "fontSize": 12},
-                    },
-                    "legend": {
-                        "data": [f"매출액({unit_label})", f"영업이익({unit_label})"],
-                        "bottom": 0,
-                        "textStyle": {"color": "#334155", "fontSize": 11, "fontWeight": "bold"},
-                    },
-                    "grid": {"left": "12%", "right": "6%", "top": "14%", "bottom": "18%"},
-                    "xAxis": {
-                        "type": "category",
-                        "data": periods,
-                        "axisLabel": {"color": "#1e293b", "fontWeight": "bold", "fontSize": 11},
-                    },
-                    "yAxis": {
-                        "type": "value",
-                        "axisLabel": {"color": "#475569", "fontSize": 10},
-                        "splitLine": {"lineStyle": {"color": "#cbd5e1", "type": "dashed"}},
-                    },
-                    "series": [
-                        {
-                            "name": f"매출액({unit_label})",
-                            "type": "bar",
-                            "data": revenues,
-                            "barMaxWidth": 34,
-                            "itemStyle": {"color": "#008e96", "borderRadius": [6, 6, 0, 0]},
-                            "label": {
-                                "show": True,
-                                "position": "top",
-                                "color": "#0f766e",
-                                "fontWeight": "bold",
-                                "fontSize": 10,
-                            },
-                        },
-                        {
-                            "name": f"영업이익({unit_label})",
-                            "type": "bar",
-                            "data": op_profits,
-                            "barMaxWidth": 34,
-                            "itemStyle": {"color": "#1e293b", "borderRadius": [6, 6, 0, 0]},
-                            "label": {
-                                "show": True,
-                                "position": "top",
-                                "color": "#0f172a",
-                                "fontWeight": "bold",
-                                "fontSize": 10,
-                            },
-                            "markLine": {
-                                "silent": True,
-                                "symbol": "none",
-                                "lineStyle": {"color": "#64748b", "type": "solid", "width": 1},
-                                "data": [{"yAxis": 0}],
-                            },
-                        },
-                    ],
-                }).classes("w-full h-64")
+            if norm_rows:
+                if chart_bundle["hasForecast"]:
+                    ui.label(
+                        "※ 점선 테두리 막대는 증권사 컨센서스 추정치((E) 예상)이며 확정 결산 실적이 아닙니다."
+                    ).classes("text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 mb-2 w-full")
+                ui.echart(chart_bundle["echartOptions"]).classes("w-full h-64")
             else:
                 ui.label("표시할 재무 추이 데이터가 없습니다.").classes("text-xs text-slate-400 py-8 text-center w-full")
 
-        if display_list:
+        if norm_rows:
             with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
-                bases = {f.get('basis', 'UNKNOWN') for f in display_list}
+                bases = {f.get('basis', 'UNKNOWN') for f in norm_rows}
                 summary_basis = basis_label(next(iter(bases))) if len(bases) == 1 else '기간별 기준 확인'
                 ui.label(f"손익계산서 요약 · {summary_basis} (단위: {unit_label}, %)").classes("text-xs font-bold text-slate-800 mb-2")
                 columns = [
                     {"name": "period", "label": "기간", "field": "period", "align": "left"},
+                    {"name": "kind", "label": "구분", "field": "kind", "align": "left"},
                     {"name": "basis", "label": "회계 기준", "field": "basis", "align": "left"},
-                    {"name": "revenue", "label": "매출액", "field": "revenue", "align": "right"},
-                    {"name": "operatingProfit", "label": "영업이익", "field": "operatingProfit", "align": "right"},
-                    {"name": "netIncome", "label": "당기순이익", "field": "netIncome", "align": "right"},
+                    {"name": "revenue", "label": f"매출액({unit_label})", "field": "revenue", "align": "right"},
+                    {"name": "operatingProfit", "label": f"영업이익({unit_label})", "field": "operatingProfit", "align": "right"},
+                    {"name": "netIncome", "label": f"당기순이익({unit_label})", "field": "netIncome", "align": "right"},
                     {"name": "operatingMargin", "label": "영업이익률(%)", "field": "operatingMargin", "align": "right"},
                 ]
                 rows = [
                     {
                         "period": f.get("period", "-"),
+                        "kind": "예상(E)" if f.get("isForecast") else "확정",
                         "basis": basis_label(f.get('basis')),
-                        "revenue": f.get("revenueFormatted") or f"{f.get('revenue', 0):,.2f}",
-                        "operatingProfit": f.get("operatingProfitFormatted") or f"{f.get('operatingProfit', 0):,.2f}",
-                        "netIncome": f.get("netIncomeFormatted")
-                        or ("미공시" if f.get("netIncome") is None else f"{f.get('netIncome', 0):,.2f}"),
+                        "revenue": f"{f.get('normalizedRevenue', 0):,.2f}",
+                        "operatingProfit": f"{f.get('normalizedOperatingProfit', 0):,.2f}",
+                        "netIncome": (
+                            "미공시"
+                            if f.get("normalizedNetIncome") is None
+                            else f"{f.get('normalizedNetIncome', 0):,.2f}"
+                        ),
                         "operatingMargin": f"{f.get('operatingMargin', 0)}%",
                     }
-                    for f in display_list
+                    for f in norm_rows
                 ]
                 ui.table(columns=columns, rows=rows, row_key="period").props("flat bordered dense").classes("w-full text-xs")
                 ui.label(basis_sources_caption(display_list)).classes("text-[11px] text-slate-500 leading-relaxed break-all")

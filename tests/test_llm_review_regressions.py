@@ -6,7 +6,10 @@ import os
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+try:
+    import httpx
+except ImportError:
+    from backend.llm.groq_engine import httpx  # type: ignore[no-redef]
 
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.groq_engine import generate_groq_response

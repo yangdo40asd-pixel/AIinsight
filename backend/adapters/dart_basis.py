@@ -208,9 +208,8 @@ def _request_bytes(url: str, params: dict[str, str]) -> bytes | None:
 async def _get_bytes(url: str, params: dict[str, str]) -> bytes | None:
     """One bounded request; no redirects/retries/logged URLs or exception text."""
     try:
-        async with asyncio.timeout(5.0):
-            return await asyncio.to_thread(_request_bytes, url, params)
-    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return await asyncio.wait_for(asyncio.to_thread(_request_bytes, url, params), timeout=5.0)
+    except (urllib.error.URLError, OSError, TimeoutError, asyncio.TimeoutError, ValueError):
         return None
 
 

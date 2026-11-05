@@ -95,6 +95,54 @@ class AnswerSectionsUITests(TestCase):
         next(item[1]['on_click'] for item in buttons if item[0] == 'A 재무 자료')(None)
         source.assert_called_once_with(message['sources'][0])
 
+    def test_comparison_table_renders_three_columns_with_equal_company_styles(self):
+        styled_labels = []
+        fake_ui = MagicMock()
+
+        def label(text):
+            mock_lbl = MagicMock()
+            def classes(cls_str):
+                styled_labels.append((text, cls_str))
+                return mock_lbl
+            mock_lbl.classes.side_effect = classes
+            return mock_lbl
+
+        fake_ui.label.side_effect = label
+        controller = ChatViewController(Mock(), Mock())
+        msg = {
+            'intent': 'compare',
+            'content': '삼성전자와 SK하이닉스 2024년 실적 비교해줘',
+            'comparison': {
+                'company1Name': '삼성전자',
+                'company2Name': 'SK하이닉스',
+                'selection': {
+                    'fromPeriod': None, 'toPeriod': '2024', 'periodType': 'annual', 'basis': 'CFS', 'currency': 'KRW',
+                    'company1Row': {'period': '2024', 'unit': '조 원', 'basis': 'CFS', 'basisEvidence': {'status': 'confirmed', 'sourceId': 's1'}},
+                    'company2Row': {'period': '2024', 'unit': '조 원', 'basis': 'CFS', 'basisEvidence': {'status': 'confirmed', 'sourceId': 's2'}},
+                },
+                'metrics': [
+                    {'metricName': '매출액 (2024)', 'comp1Value': '300.87조 원', 'comp2Value': '66.19조 원'},
+                    {'metricName': '영업이익률', 'comp1Value': '10.9%', 'comp2Value': '35.5%'},
+                    {'metricName': '시가총액 · 외국인 지분율', 'comp1Value': '350조 원 / 50%', 'comp2Value': '140조 원 / 54%'},
+                ],
+            },
+        }
+        with patch('frontend.components.chat_view.ui', fake_ui):
+            controller._render_assistant_card(msg)
+
+        texts = [t for t, _ in styled_labels]
+        self.assertIn('지표', texts)
+        self.assertIn('삼성전자', texts)
+        self.assertIn('SK하이닉스', texts)
+        self.assertNotIn('시가총액 · 외국인 지분율', texts)
+
+        c1_cls = dict(styled_labels).get('300.87조 원', '')
+        c2_cls = dict(styled_labels).get('66.19조 원', '')
+        self.assertEqual(c1_cls, c2_cls)
+        self.assertIn('text-slate-900', c2_cls)
+        self.assertNotIn('text-[#008e96]', c2_cls)
+
+
 
 class ChatAutoscrollTests(IsolatedAsyncioTestCase):
     def controller(self):

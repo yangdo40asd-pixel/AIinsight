@@ -6,8 +6,8 @@ from __future__ import annotations
 import csv
 import io
 from datetime import datetime
-from typing import Any, Dict, List, Tuple
-from backend.services.result_data import annual_financial_rows
+from typing import Any, Dict, List, Optional, Tuple
+from backend.services.result_data import resolve_company_view
 from backend.services.basis_presentation import basis_label, basis_source_label
 
 try:
@@ -18,15 +18,15 @@ except ImportError:
     HAS_OPENPYXL = False
 
 
-def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
+def build_report_rows(result: Dict[str, Any], company_id: Optional[str] = None) -> List[List[str]]:
     rows: List[List[str]] = []
     exported_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     theme_name = (result.get("theme") or {}).get("name", "-")
     companies = result.get("companies") or []
-    target_comp = companies[0] if companies else {}
-    comp_name = target_comp.get("name", "분석 대상")
-    live_quotes = result.get("liveQuotes") or {}
-    quote = live_quotes.get(target_comp.get("id", "")) if target_comp else None
+    active = resolve_company_view(result, company_id=company_id)
+    target_comp = active["company"] if companies else {}
+    comp_name = target_comp.get("name", "분석 대상") if target_comp else "분석 대상"
+    quote = active["quote"]
 
     # 1. 리포트 헤더
     rows.append(["[1. AI 금융 리서치 인사이트 리포트 헤더]"])
@@ -35,18 +35,21 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
     rows.append(["분석 의도(Intent)", str(result.get("intent", "-"))])
     rows.append(["분석 테마", theme_name])
     rows.append(["분석 대상 기업", ", ".join(c.get("name", "") for c in companies)])
+    if len(companies) > 1 and target_comp:
+        rows.append(["선택 내보내기 종목", f"{comp_name} ({target_comp.get('id', '-')})"])
     rows.append(["결과 식별자(resultId)", str(result.get("resultId", "-"))])
     rows.append([])
 
     # 2. 실시간 시세 및 밸류에이션 스냅샷
     rows.append(["[2. 실시간 시세 및 밸류에이션 스냅샷]"])
     if quote:
+        quote_avail = bool(quote.get("quoteAvailable", quote.get("currentPrice") not in (None, "", "-", "0")))
         rows.append(["종목명(종목코드)", "현재가", "전일대비", "등락률", "시가총액", "PER", "PBR", "ROE", "부채비율", "외국인소진율"])
         rows.append([
             f"{quote.get('companyName', comp_name)} ({quote.get('ticker', '-')})",
-            f"{quote.get('currentPrice', '-')}원",
-            f"{quote.get('changePrice', '-')}원",
-            str(quote.get("changeRate", "-")),
+            f"{quote.get('currentPrice')}원" if quote_avail else "현재가 미확인",
+            f"{quote.get('changePrice')}원" if quote_avail else "미확인",
+            str(quote.get("changeRate", "-")) if quote_avail else "미확인",
             str(quote.get("marketCap", "-")),
             str(quote.get("per", "-")),
             str(quote.get("pbr", "-")),
@@ -56,12 +59,13 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
         ])
     else:
         rows.append(["구분", "핵심 사업 영역", "실적 하이라이트"])
-        for c in companies:
+        target_list = [target_comp] if (company_id and target_comp) else companies
+        for c in target_list:
             rows.append([c.get("name", "-"), c.get("SelectReason", "-"), c.get("financialHighlight", "-")])
     rows.append([])
 
     # 3. 연간 실적 추이 (피벗 테이블)
-    annual = annual_financial_rows(result)
+    annual = active["annualFinancials"]
     rows.append([f"[3. {comp_name} 연간 실적 추이]"])
     if annual:
         periods = [str(f.get("period", "")) for f in annual]
@@ -77,7 +81,7 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
     rows.append([])
 
     # 4. 분기별 실적 추이 (피벗 테이블)
-    quarterly = result.get("quarterlyFinancials") or []
+    quarterly = active["quarterlyFinancials"]
     rows.append([f"[4. {comp_name} 최근 분기별 실적 추이]"])
     if quarterly:
         q_periods = [str(f.get("period", "")) for f in quarterly]
@@ -110,7 +114,7 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
         rows.append([])
 
     # 6. 관련 뉴스 및 공시 내역
-    news = result.get("news") or []
+    news = active["news"]
     rows.append(["[6. 최근 핵심 뉴스 및 공시 내역]"])
     rows.append(["일자", "언론사/출처", "제목", "핵심 요약", "원문 링크"])
     for n in news:
@@ -124,7 +128,7 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
     rows.append([])
 
     # 7. 검증 출처(Sources) 및 산출 공식
-    sources = result.get("sources") or []
+    sources = active["sources"]
     rows.append(["[7. 데이터 출처 및 계산 근거(Evidence Links)]"])
     rows.append(["출처 ID", "분류", "문서명", "발행기관", "기준일", "산출 공식 / 비고", "참조 URL"])
     for s in sources:
@@ -141,22 +145,30 @@ def build_report_rows(result: Dict[str, Any]) -> List[List[str]]:
     return rows
 
 
-def export_report_csv(result: Dict[str, Any]) -> Tuple[bytes, str, str]:
-    rows = build_report_rows(result)
+def export_report_csv(result: Dict[str, Any], company_id: Optional[str] = None) -> Tuple[bytes, str, str]:
+    active = resolve_company_view(result, company_id=company_id)
+    rows = build_report_rows(result, company_id=company_id)
     buf = io.StringIO()
     writer = csv.writer(buf)
     for row in rows:
         writer.writerow(row)
     csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
-    comp_name = ((result.get("companies") or [{}])[0]).get("name", "AI인사이트")
+    comp_name = (active.get("company") or {}).get("name") or "AI인사이트"
+    if comp_name == "분석 대상":
+        comp_name = "AI인사이트"
     date_tag = datetime.now().strftime("%Y%m%d")
     filename = f"AI인사이트_{comp_name}_분석리포트_{date_tag}.csv"
     return csv_bytes, filename, "text/csv; charset=utf-8"
 
 
-def export_report_excel_or_csv(result: Dict[str, Any], prefer_xlsx: bool = True) -> Tuple[bytes, str, str]:
+def export_report_excel_or_csv(
+    result: Dict[str, Any],
+    prefer_xlsx: bool = True,
+    company_id: Optional[str] = None,
+) -> Tuple[bytes, str, str]:
+    active = resolve_company_view(result, company_id=company_id)
     if prefer_xlsx and HAS_OPENPYXL:
-        rows = build_report_rows(result)
+        rows = build_report_rows(result, company_id=company_id)
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "AI 금융 분석 리포트"
@@ -184,7 +196,9 @@ def export_report_excel_or_csv(result: Dict[str, Any], prefer_xlsx: bool = True)
 
         out = io.BytesIO()
         wb.save(out)
-        comp_name = ((result.get("companies") or [{}])[0]).get("name", "AI인사이트")
+        comp_name = (active.get("company") or {}).get("name") or "AI인사이트"
+        if comp_name == "분석 대상":
+            comp_name = "AI인사이트"
         date_tag = datetime.now().strftime("%Y%m%d")
         filename = f"AI인사이트_{comp_name}_분석리포트_{date_tag}.xlsx"
         return (
@@ -193,4 +207,5 @@ def export_report_excel_or_csv(result: Dict[str, Any], prefer_xlsx: bool = True)
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
-    return export_report_csv(result)
+    return export_report_csv(result, company_id=company_id)
+

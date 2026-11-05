@@ -10,8 +10,12 @@ Implements the 5-Stage User Flow with Real-Data-First UX:
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 import logging
-from nicegui import ui
+try:
+    from nicegui import ui
+except ImportError:
+    ui = None  # type: ignore[assignment]
 from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
+from backend.services.answer_presentation import build_comparison_table_view, partition_turn_sources
 from backend.services.orchestrator import process_chat_message
 
 
@@ -340,14 +344,17 @@ class ChatViewController:
                 if q0 or (fin_summary and fin_summary.get("latestPeriod") != "-"):
                     with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1"):
                         if q0:
+                            q0_avail = bool(q0.get("quoteAvailable", q0.get("currentPrice") not in (None, "", "-", "0")))
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
-                                ui.label(f"{c0['name']} ({q0['ticker']}) 현재가").classes("text-[11px] text-slate-500")
-                                ui.label(f"{q0['currentPrice']}원 ({q0['changeRate']})").classes("text-xs font-bold text-slate-900")
-                                ui.label(f"시총 {q0['marketCap']} · 외인 {q0['foreignRate']}").classes("text-[11px] text-slate-500")
+                                ui.label(f"{c0['name']} ({q0.get('ticker', '-')}) 현재가").classes("text-[11px] text-slate-500")
+                                ui.label(
+                                    f"{q0['currentPrice']}원 ({q0.get('changeRate', '-')})" if q0_avail else "현재가 미확인"
+                                ).classes("text-xs font-bold text-slate-900")
+                                ui.label(f"시총 {q0.get('marketCap', '-')} · 외인 {q0.get('foreignRate', '-')}").classes("text-[11px] text-slate-500")
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
                                 ui.label("조회된 투자 지표").classes("text-[11px] text-slate-500")
-                                ui.label(f"PER {q0['per']} · PBR {q0['pbr']}").classes("text-xs font-bold text-slate-900")
-                                ui.label(f"ROE {q0['roe']} · 부채비율 {q0['debtRatio']}").classes("text-[11px] text-slate-500")
+                                ui.label(f"PER {q0.get('per', '-')} · PBR {q0.get('pbr', '-')}").classes("text-xs font-bold text-slate-900")
+                                ui.label(f"ROE {q0.get('roe', '-')} · 부채비율 {q0.get('debtRatio', '-')}").classes("text-[11px] text-slate-500")
                         if fin_summary and fin_summary.get("latestPeriod") != "-":
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
                                 ui.label(f"최근 결산 실적 ({fin_summary['latestPeriod']})").classes("text-[11px] text-slate-500")
@@ -381,35 +388,67 @@ class ChatViewController:
                                 "text-[11px] text-slate-500 leading-snug"
                             )
                             if q:
+                                q_avail = bool(q.get("quoteAvailable", q.get("currentPrice") not in (None, "", "-", "0")))
+                                price_txt = f"{q['currentPrice']}원 ({q.get('changeRate', '-')})" if q_avail else "현재가 미확인"
                                 ui.label(
-                                    f"실시간 시세: {q['currentPrice']}원 ({q['changeRate']}) · 시총 {q['marketCap']}"
+                                    f"실시간 시세: {price_txt} · 시총 {q.get('marketCap', '-')}"
                                 ).classes("text-[11px] font-semibold text-[#008e96] pt-0.5")
 
-            # Compare Mode: Comparison Metrics Table
-            if intent == "compare" and comparison and comparison.get("metrics"):
+            # Compare Mode: 3-Column Comparison Metrics Table (P03-UI1 ~ P03-UI4)
+            table_view = (
+                build_comparison_table_view(
+                    comparison,
+                    message=str((result_obj or {}).get("question") or msg.get("content") or ""),
+                    live_quotes=live_quotes,
+                    companies=companies,
+                )
+                if intent == "compare" and comparison
+                else None
+            )
+            if table_view and table_view.get("rows"):
                 with ui.column().classes("w-full p-3.5 rounded-xl bg-slate-50 border border-slate-200 gap-2"):
-                    ui.label(
-                        f"{comparison.get('company1Name', '기업1')} vs {comparison.get('company2Name', '기업2')} 실시간 핵심 지표 비교표"
-                    ).classes("text-xs font-bold text-slate-900")
-                    for m in comparison.get("metrics") or []:
-                        with ui.row().classes(
-                            "w-full items-center justify-between py-1.5 border-b border-slate-200/70 text-xs flex-wrap gap-2"
-                        ):
-                            ui.label(m.get("metricName", "-")).classes("text-slate-500 font-medium")
-                            with ui.row().classes("gap-4 flex-wrap"):
-                                ui.label(f"{comparison.get('company1Name')}: {m.get('comp1Value')}").classes(
-                                    "font-bold text-slate-900"
-                                )
-                                ui.label(f"{comparison.get('company2Name')}: {m.get('comp2Value')}").classes(
-                                    "font-bold text-[#008e96]"
-                                )
+                    with ui.row().classes("w-full items-center justify-between gap-2 flex-wrap"):
+                        ui.label(table_view["title"]).classes("text-xs font-bold text-slate-900")
+                        ui.label(table_view["scopeCaption"]).classes(
+                            "text-[11px] font-medium text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md"
+                        )
+                    if table_view.get("basisCaption"):
+                        ui.label(table_view["basisCaption"]).classes("text-[11px] text-slate-500")
 
-            # Sources Bar with Distinct Per-Company/Document Labels (UI01)
+                    with ui.element("div").classes(
+                        "w-full grid grid-cols-12 items-center py-1.5 px-2 bg-slate-100 rounded-md border-b border-slate-200 text-[11px] font-bold text-slate-700 gap-2"
+                    ):
+                        ui.label(table_view["columns"][0]).classes("col-span-4 text-left text-slate-600")
+                        ui.label(table_view["columns"][1]).classes("col-span-4 text-right truncate")
+                        ui.label(table_view["columns"][2]).classes("col-span-4 text-right truncate")
+
+                    for r in table_view["rows"]:
+                        with ui.element("div").classes(
+                            "w-full grid grid-cols-12 items-center py-1.5 px-2 border-b border-slate-200/70 last:border-0 text-xs gap-2"
+                        ):
+                            ui.label(r.get("metricName", "-")).classes(
+                                "col-span-4 text-left text-slate-600 font-medium break-keep"
+                            )
+                            ui.label(str(r.get("comp1Value", "-"))).classes(
+                                "col-span-4 text-right font-semibold text-slate-900 tabular-nums"
+                            )
+                            ui.label(str(r.get("comp2Value", "-"))).classes(
+                                "col-span-4 text-right font-semibold text-slate-900 tabular-nums"
+                            )
+
+            # Sources Bar with Distinct Per-Company/Document Labels & Turn-Scope Distinction (UI01 / P08-V5)
             if sources:
+                used_sources, extra_sources = partition_turn_sources({
+                    "sources": sources,
+                    "content": msg.get("content", ""),
+                    "question": (result_obj or {}).get("question") or msg.get("question") or "",
+                    "answerSections": msg.get("answerSections") or [],
+                    "comparison": comparison,
+                })
                 with ui.row().classes("w-full items-center gap-1.5 pt-2 border-t border-slate-100 flex-wrap"):
                     ui.label("근거 출처:").classes("text-[11px] font-bold text-slate-400 mr-1")
                     seen_labels = set()
-                    for s in sources[:4]:
+                    for s in used_sources[:4]:
                         badge_label = (
                             s.get("shortLabel")
                             or f"{s.get('companyName', '') + ' · ' if s.get('companyName') else ''}{s.get('title', s.get('publisher', '출처'))} ({s.get('date', '-')})"
@@ -423,6 +462,10 @@ class ChatViewController:
                             on_click=lambda _, so=s: self.on_open_source(so),
                         ).props("flat dense no-caps").classes(
                             "text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-[#008e96]"
+                        )
+                    if extra_sources:
+                        ui.label(f"스냅샷 참고 출처 +{len(extra_sources)}건").classes(
+                            "text-[11px] text-slate-400 px-1.5 py-0.5"
                         )
 
             # Follow-up Suggestions (Multi-Turn Exploration Loop)

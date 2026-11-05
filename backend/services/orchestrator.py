@@ -213,8 +213,10 @@ def synthesize_dynamic_financial_answer(
     if not target:
         return "분석할 대상 기업을 찾지 못했습니다. 궁금하신 상장 종목명(예: 삼성전자, SK하이닉스, 두산로보틱스, 현대차)이나 테마명을 입력해 주세요."
 
-    # CT-02: Honest failure message when live fetch fails and no valid financial data exists
-    if evidence.get("fetchFailed") or (not evidence.get("financials") and not live_quotes):
+    # CT-02: Honest failure message when live fetch fails and no valid financial/quote/news data exists
+    if evidence.get("fetchFailed") or (
+        not evidence.get("financials") and not live_quotes and not evidence.get("news")
+    ):
         return (
             f"{target['name']}({target.get('ticker', '-')})의 시세와 재무 자료를 현재 조회하지 못했습니다.\n"
             f"• 일시적인 외부 데이터 응답 지연이거나 결산 재무 표가 확인되지 않은 상태입니다.\n"
@@ -222,8 +224,10 @@ def synthesize_dynamic_financial_answer(
         )
 
     quote = live_quotes.get(target["id"])
+    quote_avail = bool(quote and quote.get("quoteAvailable", quote.get("currentPrice") not in (None, "", "-", "0")))
     fs = evidence.get("financialSummary")
     financials = evidence.get("financials") or []
+    has_fin_rows = bool(financials and fs and fs.get("latestPeriod") not in (None, "", "-"))
     news = evidence.get("news") or []
 
     # Check if user asked why profit/earnings changed (L04)
@@ -231,7 +235,7 @@ def synthesize_dynamic_financial_answer(
         any(w in msg_lower for w in ["왜", "이유", "원인", "변했", "변화", "증가한", "급증", "감소한"])
         and any(w in msg_lower for w in ["영업이익", "실적", "이익", "매출", "수익"])
     )
-    if is_why_profit_query and fs:
+    if is_why_profit_query and has_fin_rows:
         return _build_verified_profit_change_answer(evidence, message)
 
     is_price_focused = any(
@@ -244,15 +248,17 @@ def synthesize_dynamic_financial_answer(
 
     if intent == "evaluate":
         per_note = f" ({quote['perWarning']})" if (quote and quote.get("perWarning")) else ""
-        quote_line = (
-            f"• 밸류에이션 및 수급 ({quote['fetchedAt']} 기준): 현재가 {quote['currentPrice']}원({quote['changeRate']}), 시가총액 {quote['marketCap']}, PER {quote['per']}, PBR {quote['pbr']}, ROE {quote['roe']}{per_note}\n"
-            if quote
-            else ""
-        )
+        if quote:
+            price_part = f"현재가 {quote['currentPrice']}원({quote.get('changeRate', '-')})" if quote_avail else "현재가 미확인"
+            quote_line = (
+                f"• 밸류에이션 및 수급 (조회 시각 {quote.get('fetchedAt', '-')}): {price_part}, 시가총액 {quote.get('marketCap', '-')}, PER {quote.get('per', '-')}, PBR {quote.get('pbr', '-')}, ROE {quote.get('roe', '-')}{per_note}\n"
+            )
+        else:
+            quote_line = "• 밸류에이션 및 수급: 현재 시세 미확인\n"
         fin_line = (
             f"• 실적 펀더멘털: {fs['trendSummary']}\n"
-            if fs
-            else f"• 실적 요약: {target.get('financialHighlight', '')}\n"
+            if has_fin_rows
+            else "• 실적 펀더멘털: 확정 결산 재무 데이터 미수집\n"
         )
         news_line = (
             f"• 최근 핵심 모멘텀: [{news[0]['date']}] {news[0]['title']}\n"
@@ -264,15 +270,19 @@ def synthesize_dynamic_financial_answer(
                 "조회된 PER이 높게 표시되더라도 같은 기간의 EPS와 일회성 손익 여부를 확인해야 의미를 해석할 수 있습니다. "
                 "영업이익률과 순이익의 흐름을 함께 살펴보는 것이 좋습니다."
             )
-        elif fs and fs.get("latestOperatingProfit100M", 0) > 0:
+        elif has_fin_rows and fs.get("latestOperatingProfit100M", 0) > 0:
             verdict = (
                 "최근 확인된 기간에는 영업흑자를 기록했습니다. "
                 "이익이 늘어나는지와 매출에서 이익으로 남는 비중을 함께 살펴보는 것이 중요합니다."
             )
-        else:
+        elif has_fin_rows:
             verdict = (
                 "영업손실이 확인되는 경우에는 매출과 이익률의 변화, 손실 축소 여부를 함께 확인해야 합니다. "
                 "손실의 사업상 원인은 해당 기간의 회사 설명이나 공시로 확인할 필요가 있습니다."
+            )
+        else:
+            verdict = (
+                "일부 재무 또는 시세 섹션이 확인되지 않았으므로 확보된 공시·보도 근거 범위 내에서만 참고하시기 바랍니다."
             )
         return (
             f"{target['name']}는 {target.get('roleTag', '핵심 사업')} 분야의 주요 상장사로, 실적 흐름과 밸류에이션 요인을 종합한 평가입니다.\n"
@@ -282,11 +292,19 @@ def synthesize_dynamic_financial_answer(
 
     if is_price_focused and quote:
         per_warn_bullet = f"\n• 밸류에이션 해석 유의점: {quote['perWarning']}" if quote.get("perWarning") else ""
+        if quote_avail:
+            head_line = (
+                f"조회 시각 {quote['fetchedAt']} 기준 {target['name']}({quote['ticker']})의 실시간 현재가는 {quote['currentPrice']}원이며 전일 대비 {quote['changePrice']}원({quote['changeRate']}) 등락 중입니다."
+            )
+        else:
+            head_line = (
+                f"조회 시각 {quote.get('fetchedAt', '-')} 기준 {target['name']}({quote.get('ticker', '-')})의 실시간 현재가는 일시적으로 미확인 상태이나, 확인된 투자·재무 지표를 안내해 드립니다."
+            )
         return (
-            f"{quote['fetchedAt']} 기준 {target['name']}({quote['ticker']})의 실시간 현재가는 {quote['currentPrice']}원이며 전일 대비 {quote['changePrice']}원({quote['changeRate']}) 등락 중입니다.\n"
-            f"• 시가총액 및 외국인 수급: 시가총액 {quote['marketCap']} (외국인 지분율 {quote['foreignRate']})\n"
-            f"• 밸류에이션 지표: PER {quote['per']} / PBR {quote['pbr']} / EPS {quote['eps']} / BPS {quote['bps']}\n"
-            f"• 수익성 및 재무안정성: ROE {quote['roe']} / 최근 영업이익률 {quote['operatingMarginLatest']} / 부채비율 {quote['debtRatio']}"
+            f"{head_line}\n"
+            f"• 시가총액 및 외국인 수급: 시가총액 {quote.get('marketCap', '-')} (외국인 지분율 {quote.get('foreignRate', '-')})\n"
+            f"• 밸류에이션 지표: PER {quote.get('per', '-')} / PBR {quote.get('pbr', '-')} / EPS {quote.get('eps', '-')} / BPS {quote.get('bps', '-')}\n"
+            f"• 수익성 및 재무안정성: ROE {quote.get('roe', '-')} / 최근 영업이익률 {quote.get('operatingMarginLatest', '-')} / 부채비율 {quote.get('debtRatio', '-')}"
             f"{per_warn_bullet}"
         )
 
@@ -302,15 +320,21 @@ def synthesize_dynamic_financial_answer(
         )
 
     paragraphs = []
-    if fs and fs.get("periodTransitions"):
+    if has_fin_rows and fs.get("periodTransitions"):
         change = explain_profit_change(evidence, message).split('\n\n', 1)
         paragraphs.append(change[0])
         if len(change) > 1:
             paragraphs.append('실적 흐름:\n' + change[1])
-    elif fs:
+    elif has_fin_rows:
         paragraphs.append(f"{target['name']}: {fs['trendSummary']}")
-    elif quote:
-        paragraphs.append(f"{target['name']}의 조회된 주가는 {quote['currentPrice']}원입니다.")
+    elif quote_avail:
+        paragraphs.append(
+            f"조회 시각 {quote.get('fetchedAt', '-')} 기준 {target['name']}의 현재가는 {quote['currentPrice']}원({quote.get('changeRate', '-')})입니다. 결산 재무 표는 현재 확인되지 않아 시세 중심으로 안내해 드립니다."
+        )
+    elif news:
+        paragraphs.append(
+            f"{target['name']}의 실시간 시세 및 결산 재무 표가 현재 일부 미확인 상태여서, 확인된 최근 주요 소식을 먼저 안내해 드립니다."
+        )
     for item in news[:2]:
         paragraphs.append(f"최근 소식:\n관련 보도 ({item['date']}): {item['title']}\n{item.get('summary', '')}")
     return "\n\n".join(paragraphs)
@@ -499,6 +523,7 @@ async def process_chat_message(
         stored_result = {
             "resultId": result_id,
             "conversationId": conv_id,
+            "question": message,
             "intent": intent,
             "preferredCanvasTab": preferred_canvas_tab,
             "openCanvasByDefault": is_canvas_explicit,
@@ -519,6 +544,8 @@ async def process_chat_message(
             "sources": evidence.get("sources") or [],
             "liveQuotes": evidence.get("liveQuotes") or {},
             "isLive": evidence.get("isLive", True),
+            "missingSections": list(evidence.get("missingSections") or []),
+            "collectionIssues": list(evidence.get("collectionIssues") or []),
             "generationMeta": gen_meta,
             "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
             "answerSections": deepcopy(answer_sections),
@@ -531,6 +558,7 @@ async def process_chat_message(
         "id": f"msg-ai-{int(time.time() * 1000)}",
         "role": "assistant",
         "content": answer_text,
+        "question": message,
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "intent": intent,
         "resultId": result_id,
@@ -549,6 +577,8 @@ async def process_chat_message(
         "sources": evidence.get("sources") or [],
         "liveQuotes": evidence.get("liveQuotes") or {},
         "isLive": evidence.get("isLive", True),
+        "missingSections": list(evidence.get("missingSections") or []),
+        "collectionIssues": list(evidence.get("collectionIssues") or []),
         "generationMeta": gen_meta,
         "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
         "answerSections": answer_sections,

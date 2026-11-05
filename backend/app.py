@@ -165,12 +165,20 @@ if HAS_FASTAPI:
     async def export_result_endpoint(
         result_id: str,
         format: str = Query(default="xlsx", description="xlsx 또는 csv"),
+        company_id: Optional[str] = Query(default=None, description="선택 종목 ID"),
     ) -> Response:
         res = await analysis_result_repo.get_result(result_id)
         if not res:
             raise HTTPException(status_code=404, detail="내보낼 분석 결과(resultId)를 찾을 수 없습니다.")
         prefer_xlsx = format.lower() != "csv"
-        file_bytes, filename, media_type = export_report_excel_or_csv(res, prefer_xlsx=prefer_xlsx)
+        try:
+            file_bytes, filename, media_type = export_report_excel_or_csv(
+                res,
+                prefer_xlsx=prefer_xlsx,
+                company_id=company_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         encoded_name = quote(filename)
         return Response(
             content=file_bytes,

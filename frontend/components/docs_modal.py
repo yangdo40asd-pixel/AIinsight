@@ -4,7 +4,10 @@ Allows inspecting README.md, 05-nicegui-fastapi-transition-plan.md, PRD, UX, Arc
 """
 from __future__ import annotations
 from typing import Any, Dict, List
-from nicegui import ui
+try:
+    from nicegui import ui
+except ImportError:
+    ui = None  # type: ignore[assignment]
 from backend.app import get_project_docs
 
 

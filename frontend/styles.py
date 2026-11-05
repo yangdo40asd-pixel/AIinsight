@@ -6,6 +6,11 @@ Primary Brand Color: #008e96 (Deep Teal)
 CUSTOM_CSS = """
 <style>
   @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+  html, body {
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
   body, .q-page, .nicegui-content {
     font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
     background-color: #f8fafc;
@@ -22,12 +27,49 @@ CUSTOM_CSS = """
   .brand-teal-border {
     border-color: #008e96 !important;
   }
-  .chat-scroll-area::-webkit-scrollbar {
+  .chat-scroll-area {
+    min-height: 0 !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chat-scroll-area::-webkit-scrollbar,
+  .canvas-scroll-body::-webkit-scrollbar {
     width: 6px;
   }
-  .chat-scroll-area::-webkit-scrollbar-thumb {
+  .chat-scroll-area::-webkit-scrollbar-thumb,
+  .canvas-scroll-body::-webkit-scrollbar-thumb {
     background-color: #cbd5e1;
     border-radius: 3px;
   }
+  .canvas-scroll-body {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  @media (max-width: 1023.98px) {
+    .mobile-canvas-overlay {
+      position: fixed !important;
+      inset: 0 !important;
+      top: 0 !important;
+      left: 0 !important;
+      width: 100vw !important;
+      height: 100dvh !important;
+      max-height: 100dvh !important;
+      z-index: 2100 !important;
+      overflow: hidden !important;
+    }
+  }
+  @media (min-width: 1024px) {
+    .mobile-canvas-overlay {
+      position: static !important;
+      z-index: auto !important;
+      width: 520px !important;
+      max-width: 48vw !important;
+      height: 100% !important;
+    }
+  }
 </style>
 """
+

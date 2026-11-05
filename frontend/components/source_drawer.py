@@ -4,7 +4,10 @@ Displays verified `citedFacts`, calculation `formula`, publisher, and external U
 """
 from __future__ import annotations
 from typing import Any, Dict, Optional
-from nicegui import ui
+try:
+    from nicegui import ui
+except ImportError:
+    ui = None  # type: ignore[assignment]
 
 
 class SourceDrawerController:

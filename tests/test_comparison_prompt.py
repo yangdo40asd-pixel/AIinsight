@@ -95,6 +95,60 @@ class ComparisonPromptTests(unittest.TestCase):
                 else:
                     self.assertEqual(view['financialSummary']['revenueGrowthRate'], 20)
 
+    def test_comparison_prompt_forbids_unapproved_multiples_and_boilerplate(self):
+        data = fixture('2024년 실적 비교해줘')
+        prompt = build_evidence_prompt('2024년 실적 비교해줘', 'compare', False, data)
+        self.assertIn('프롬프트에 없는 배수', prompt)
+        self.assertIn('단순 실적 비교 질문에서 사용자가 원인을 묻지 않았다면', prompt)
+
+    def test_p03_v2_unapproved_multiple_draft_rejected_and_approved_draft_accepted(self):
+        from backend.llm.answer_validation import validate_generated_answer
+
+        a = [dict(
+            period='2024', periodType='annual', basis='CFS', unit='조 원', currency='KRW',
+            revenue=300.87, operatingProfit=32.73, operatingMargin=10.9,
+            revenue100M=3008709, operatingProfit100M=327260,
+            revenueFormatted='300.87조 원', operatingProfitFormatted='32.73조 원',
+            basisEvidence=dict(status='confirmed', sourceId='src-fin-samsung-elec'),
+        )]
+        b = [dict(
+            period='2024', periodType='annual', basis='CFS', unit='조 원', currency='KRW',
+            revenue=66.19, operatingProfit=23.47, operatingMargin=35.5,
+            revenue100M=661930, operatingProfit100M=234673,
+            revenueFormatted='66.19조 원', operatingProfitFormatted='23.47조 원',
+            basisEvidence=dict(status='confirmed', sourceId='src-fin-sk-hynix'),
+        )]
+        companies = [dict(id='samsung-elec', name='삼성전자'), dict(id='sk-hynix', name='SK하이닉스')]
+        summaries = [calculate_financial_summary(series) for series in (a, b)]
+        comp = _build_dynamic_comparison(
+            dict(company=companies[0], financials=a, sources=[]),
+            dict(company=companies[1], financials=b, sources=[]),
+            *summaries, '반도체', '삼성전자와 SK하이닉스 2024년 실적 비교해줘',
+        )
+        ev = dict(
+            companies=companies, financials=a, peerFinancials=b,
+            financialSummary=summaries[0], peerFinancialSummary=summaries[1],
+            comparison=comp, news=[], sources=[], liveQuotes={},
+        )
+        prompt_view = select_response_evidence('삼성전자와 SK하이닉스 2024년 실적 비교해줘', 'compare', ev)
+
+        bad_draft = (
+            "2024년 연간 실적에서 삼성전자는 매출 규모가 크고, SK하이닉스는 수익성 지표가 높게 나타났습니다.\n\n"
+            "실적 흐름: 삼성전자의 매출액은 300.87조 원으로 SK하이닉스(66.19조 원)보다 약 4.5배 많습니다."
+        )
+        bad_reasons = validate_generated_answer(bad_draft, prompt_view)
+        self.assertIn('unsupported_quantity:4.5배', bad_reasons)
+
+        good_draft = (
+            "2024년 연결(CFS) 기준 삼성전자는 매출과 영업이익 절대 규모에서 앞서며, SK하이닉스는 영업이익률에서 더 높은 수익성을 기록했습니다.\n\n"
+            "실적 흐름: 2024년 삼성전자는 매출액 300.87조 원, 영업이익 32.73조 원, 영업이익률 10.9%를 기록했고, "
+            "SK하이닉스는 매출액 66.19조 원, 영업이익 23.47조 원, 영업이익률 35.5%를 기록했습니다. "
+            "외형 규모는 삼성전자가 크지만 매출 대비 영업이익 비중은 SK하이닉스가 높습니다."
+        )
+        good_reasons = validate_generated_answer(good_draft, prompt_view)
+        self.assertEqual(good_reasons, [])
+
 
 if __name__ == '__main__':
     unittest.main()
+

@@ -5,10 +5,13 @@
 완성 목표는 자유로운 질문 → 핵심 답변 → 탐색·분석·평가 순환 →
 선택적 상세 캔버스 → 주제 전환/새 채팅이다.
 
-## Runtime
-- Frontend: React + TypeScript (Vite)
-- Backend: Node.js Express server (`server.ts`)
-- Runtime LLM: Groq API only (`GROQ_API_KEY`, `GROQ_MODEL`)
+## Runtime & Stack Boundaries
+- **기본 제품 실행 경로 (Primary Python Stack):** Python + NiceGUI 프론트엔드 + FastAPI 백엔드 (`main.py`, 기본 포트 `8080`, 실행 스크립트 `run_nicegui.bat`)
+  - 필수 자동 검증: `python3 -m unittest discover -s tests -p "*.py" -v` (전체 346개 단위·계약·통합·시나리오 회귀 테스트)
+- **보조/참조 실행 경로 (Node.js · React Reference Stack):** React + TypeScript (Vite) 프론트엔드 + Node.js Express 서버 (`server.ts`, 포트 `3000`, 실행 스크립트 `start.bat`)
+  - AI Studio 웹 프리뷰 및 참조 UI 호환용으로 보존하며 임의 삭제하지 않는다 (`npm run lint`, `npm run build`로 별도 점검하며 Python 합격과 혼동하지 않는다).
+- **데이터 수집 경계:** 시세·연간/분기 재무·뉴스 수집은 **네이버 증권 조회 경로**를 기본으로 하며, 연간 확정 실적의 연결/별도(`CFS/OFS`) 기준 확인에만 선택적 **OpenDART 주요계정 원금액 대조**(`dart_basis.py`)를 사용한다. 거래소(KRX) 직접 실시간 체결 스트리밍이나 DART 수치 교체를 보장한다고 허위 표기하지 않는다.
+- **Runtime LLM:** Groq API only (`GROQ_API_KEY`, `GROQ_MODEL`)
 - Do not add local inference or silent Gemini fallback.
 - Secret keys are server-side only.
 

@@ -71,3 +71,179 @@ def summary_candidates(previous: str, sections: list[dict[str, Any]]) -> list[st
         if compact and not any(compact == re.sub(r'\s+', '', old) for old in selected):
             selected.append(candidate)
     return selected
+
+
+_QUOTE_METRIC_KEYWORDS = re.compile(
+    r'주가|현재가|시세|시가총액|시총|밸류|멀티플|PER|PBR|ROE|외국인|지분율|투자지표',
+    re.IGNORECASE,
+)
+
+
+def _strip_company_prefix(value: Any, company_name: str) -> str:
+    text = str(value if value is not None else '-').strip()
+    if not company_name:
+        return text
+    for prefix in (f"{company_name} : ", f"{company_name}: ", f"{company_name} "):
+        if text.startswith(prefix):
+            stripped = text[len(prefix):].strip()
+            if stripped:
+                return stripped
+    return text
+
+
+def _split_slash_or_dot_values(v1: str, v2: str, sub_labels: list[str]) -> list[dict[str, Any]]:
+    sep = " / " if (" / " in v1 or " / " in v2) else ("/" if ("/" in v1 and "/" in v2) else None)
+    if sep:
+        parts1 = [p.strip() for p in v1.split(sep)]
+        parts2 = [p.strip() for p in v2.split(sep)]
+        if len(parts1) == len(sub_labels) and len(parts2) == len(sub_labels):
+            out = []
+            for label, p1, p2 in zip(sub_labels, parts1, parts2):
+                for prefix in ("PER ", "PBR ", "ROE ", "외국인 ", "시가총액 "):
+                    if p1.upper().startswith(prefix.upper()):
+                        p1 = p1[len(prefix):].strip()
+                    if p2.upper().startswith(prefix.upper()):
+                        p2 = p2[len(prefix):].strip()
+                out.append({
+                    "metricName": label,
+                    "comp1Value": p1 or "-",
+                    "comp2Value": p2 or "-",
+                    "isNumeric": True,
+                })
+            return out
+    return []
+
+
+def build_comparison_table_view(
+    comparison: dict[str, Any] | None,
+    message: str = '',
+    live_quotes: dict[str, Any] | None = None,
+    companies: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Build a 3-column, 1-metric-per-row comparison table model for chat rendering."""
+    if not isinstance(comparison, dict) or not comparison:
+        return None
+
+    from backend.services.basis_presentation import basis_label, basis_sources_caption
+
+    comp1_name = str(comparison.get('company1Name') or '기업 1').strip()
+    comp2_name = str(comparison.get('company2Name') or '기업 2').strip()
+    selection = comparison.get('selection') if isinstance(comparison.get('selection'), dict) else {}
+
+    if selection:
+        to_period = str(selection.get('toPeriod') or '미확인')
+        from_period = selection.get('fromPeriod')
+        period_text = f"{from_period} → {to_period}" if from_period and from_period != to_period else to_period
+        period_type_text = {'annual': '연간', 'quarter': '분기'}.get(str(selection.get('periodType') or ''), '기간 미확인')
+        basis_text = basis_label(selection.get('basis'))
+        row1 = selection.get('company1Row') if isinstance(selection.get('company1Row'), dict) else {}
+        row2 = selection.get('company2Row') if isinstance(selection.get('company2Row'), dict) else {}
+        unit_text = str(selection.get('unit') or row1.get('unit') or row2.get('unit') or selection.get('currency') or '단위 미확인')
+        scope_caption = f"선택 기간: {period_text} · {period_type_text} · 회계 기준: {basis_text} · 단위: {unit_text}"
+        basis_caption = (
+            basis_sources_caption([row1, row2])
+            if (row1 and row2)
+            else ""
+        )
+    else:
+        scope_caption = "선택 기간: 최신 비교 기준 · 회계 기준: 공시 기준 · 단위: 원화"
+        basis_caption = ""
+
+    wants_quote = bool(_QUOTE_METRIC_KEYWORDS.search(message or ''))
+    has_structured_selection = bool(selection)
+
+    raw_metrics = comparison.get('metrics') or []
+    rows: list[dict[str, Any]] = []
+
+    for m in raw_metrics:
+        if not isinstance(m, dict):
+            continue
+        m_name = str(m.get('metricName') or '-').strip()
+        if m_name == '핵심 비교 결론':
+            continue
+
+        is_bundled_quote = m_name in {'시가총액 · 외국인 지분율', 'PER / PBR / ROE'}
+        is_single_quote = m_name in {'시가총액', '외국인 지분율', 'PER', 'PBR', 'ROE', '현재가', '부채비율'}
+
+        if (is_bundled_quote or is_single_quote) and has_structured_selection and not wants_quote:
+            continue
+
+        c1_val = _strip_company_prefix(m.get('comp1Value', '-'), comp1_name)
+        c2_val = _strip_company_prefix(m.get('comp2Value', '-'), comp2_name)
+
+        if m_name == '시가총액 · 외국인 지분율':
+            split_rows = _split_slash_or_dot_values(c1_val, c2_val, ['시가총액', '외국인 지분율'])
+            if split_rows:
+                rows.extend(split_rows)
+                continue
+        elif m_name == 'PER / PBR / ROE':
+            split_rows = _split_slash_or_dot_values(c1_val, c2_val, ['PER', 'PBR', 'ROE'])
+            if split_rows:
+                rows.extend(split_rows)
+                continue
+
+        rows.append({
+            'metricName': m_name,
+            'comp1Value': c1_val,
+            'comp2Value': c2_val,
+            'isNumeric': True,
+        })
+
+    return {
+        'title': f"{comp1_name} vs {comp2_name} 핵심 지표 비교",
+        'company1Name': comp1_name,
+        'company2Name': comp2_name,
+        'columns': ['지표', comp1_name, comp2_name],
+        'scopeCaption': scope_caption,
+        'basisCaption': basis_caption,
+        'summary': str(comparison.get('summary') or '').strip(),
+        'rows': rows,
+    }
+
+
+_NEWS_QUERY_KEYWORDS = re.compile(r'뉴스|소식|보도|기사|이슈|모멘텀', re.IGNORECASE)
+
+
+def partition_turn_sources(msg: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Partition snapshot sources into (used_in_turn, additional_snapshot_sources) without dropping snapshot data."""
+    raw_sources = [s for s in (msg.get('sources') or []) if isinstance(s, dict)]
+    if len(raw_sources) <= 1:
+        return raw_sources, []
+
+    content = str(msg.get('content') or '')
+    question = str(msg.get('question') or '')
+    sections = msg.get('answerSections') if isinstance(msg.get('answerSections'), list) else []
+    has_news_section = any(isinstance(sec, dict) and sec.get('role') == 'news' for sec in sections) or ('최근 소식:' in content)
+    wants_news = bool(_NEWS_QUERY_KEYWORDS.search(question))
+
+    comparison = msg.get('comparison') if isinstance(msg.get('comparison'), dict) else {}
+    selection = comparison.get('selection') if isinstance(comparison.get('selection'), dict) else {}
+    basis_sids = set()
+    for r_key in ('company1Row', 'company2Row'):
+        r_obj = selection.get(r_key)
+        if isinstance(r_obj, dict) and isinstance(r_obj.get('basisEvidence'), dict):
+            sid = r_obj['basisEvidence'].get('sourceId')
+            if sid:
+                basis_sids.add(sid)
+
+    used: list[dict[str, Any]] = []
+    extra: list[dict[str, Any]] = []
+
+    for src in raw_sources:
+        stype = str(src.get('type') or 'report').lower()
+        sid = str(src.get('sourceId') or '')
+        title = str(src.get('title') or '')
+        if stype == 'news':
+            title_mentioned = bool(title and len(title) >= 4 and title[:10] in content)
+            if has_news_section or wants_news or title_mentioned or (sid and sid in content):
+                used.append(src)
+            else:
+                extra.append(src)
+        else:
+            used.append(src)
+
+    if not used:
+        return raw_sources, []
+    return used, extra
+
+

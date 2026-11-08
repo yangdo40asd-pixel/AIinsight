@@ -76,14 +76,15 @@ def register_nicegui_pages() -> None:
                     "w-full max-w-4xl mx-auto flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 gap-2 chat-scroll-area"
                 )
 
-                # Bottom Question Input Bar
-                with ui.row().classes(
+                # Bottom Question Input Bar (Shown during active conversation; hidden on initial landing hero)
+                bottom_input_bar = ui.row().classes(
                     "w-full px-4 sm:px-6 py-3.5 bg-white border-t border-slate-200 items-center justify-center shrink-0"
-                ):
+                )
+                with bottom_input_bar:
                     with ui.row().classes("w-full max-w-4xl items-center gap-2"):
                         input_field = (
                             ui.input(
-                                placeholder="예: 삼성전자 현재 주가와 실적 분석해줘 / SK하이닉스와 삼성전자 비교해줘"
+                                placeholder="예: 반도체 관련 기업들은 어떤 차이가 있어?"
                             )
                             .props("outlined dense rounded")
                             .classes("flex-1 text-sm bg-slate-50")
@@ -108,6 +109,7 @@ def register_nicegui_pages() -> None:
             context_bar=context_bar,
             stream_box=stream_box,
             input_field=input_field,
+            bottom_input_bar=bottom_input_bar,
         )
 
 

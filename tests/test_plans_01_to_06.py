@@ -23,6 +23,7 @@ from backend.services.orchestrator import (
     build_suggestions,
     process_chat_message,
     synthesize_dynamic_financial_answer,
+    verify_and_refine_answer,
 )
 from frontend.components.chat_view import ChatViewController
 
@@ -491,6 +492,20 @@ class Plan05ThemeExploreUiAndConcisenessTests(unittest.TestCase):
         self.assertIn("배터리 셀 제조사", ans)
         self.assertIn("양·음극재 소재사", ans)
         self.assertNotIn("테마 편입 근거:", ans)
+        self.assertNotIn("카드 선택 안내", ans)
+        self.assertNotIn("아래 2x2 카드에서", ans)
+        self.assertNotIn("아래 카드에서", ans)
+        # Verify LLM output containing '대표 상장주' or '카드 선택 안내\n아래 2x2 카드에서 원하는 기업을 선택해 주세요.' is stripped
+        raw_llm = (
+            "대표 상장주\n"
+            "전력 인프라 테마에서 대표 상장주는 HD현대일렉트릭, LS ELECTRIC, 효성중공업, 제룡전기입니다.\n\n"
+            "카드 선택 안내\n"
+            "아래 2x2 카드에서 원하는 기업을 선택해 주세요."
+        )
+        refined_explore = verify_and_refine_answer(raw_llm, "전력 인프라 테마 대표 상장주 알려줘", "explore", evidence)
+        self.assertNotIn("대표 상장주\n", refined_explore)
+        self.assertNotIn("카드 선택 안내", refined_explore)
+        self.assertNotIn("아래 2x2 카드에서 원하는 기업을 선택해 주세요", refined_explore)
         # Validate generated explore text passes answer_validation
         self.assertEqual(validate_generated_answer(ans, evidence), [])
 
@@ -498,7 +513,7 @@ class Plan05ThemeExploreUiAndConcisenessTests(unittest.TestCase):
         chat_buttons = []
         fake_ui = MagicMock()
         fake_ui.label.side_effect = lambda text: chat_labels.append(str(text)) or MagicMock()
-        fake_ui.button.side_effect = lambda text, **kwargs: chat_buttons.append(str(text)) or MagicMock()
+        fake_ui.button.side_effect = lambda *args, **kwargs: (chat_buttons.append(str(args[0])) if args else None) or MagicMock()
         ctrl = ChatViewController(Mock(), Mock())
         with patch("frontend.components.chat_view.ui", fake_ui):
             ctrl._render_assistant_card({
@@ -515,6 +530,17 @@ class Plan05ThemeExploreUiAndConcisenessTests(unittest.TestCase):
         self.assertIn("기업 사업개요 · 실시간 시세 연동", chat_labels)
         self.assertFalse(any("테마 편입 근거:" in lbl for lbl in chat_labels), chat_labels)
         self.assertTrue(any("사업개요/시세" in btn for btn in chat_buttons), chat_buttons)
+
+        # Verify new landing hero renders Recommendation Set A (4 core questions)
+        landing_labels = []
+        with patch("frontend.components.chat_view.ui", fake_ui):
+            fake_ui.label.side_effect = lambda text: landing_labels.append(str(text)) or MagicMock()
+            ctrl._render_landing_hero()
+        self.assertIn("주식 정보, 궁금한 것부터 물어보세요", landing_labels)
+        self.assertIn("요즘 주목받는 AI 반도체 대표주 알려줘", landing_labels)
+        self.assertIn("HD현대일렉트릭 요즘 투자 매력도 어때?", landing_labels)
+        self.assertIn("삼성전자와 SK하이닉스 실적을 비교해줘", landing_labels)
+        self.assertIn("주식할 때 보는 PER·PBR이 뭐야?", landing_labels)
 
 
 class Plan06FollowUpExploreUnlistedBlockAndSummaryTests(unittest.TestCase):

@@ -76,6 +76,8 @@ class ChatViewController:
         self.context_bar: Optional[ui.row] = None
         self.stream_box: Optional[ui.column] = None
         self.input_field: Optional[ui.input] = None
+        self.bottom_input_bar: Optional[Any] = None
+        self.landing_input_field: Optional[ui.input] = None
 
     def reset_chat(self) -> None:
         self._conversation_generation += 1
@@ -86,6 +88,8 @@ class ChatViewController:
         self.is_loading = False
         if self.input_field:
             self.input_field.value = ""
+        if self.landing_input_field:
+            self.landing_input_field.value = ""
         self.render_context_bar()
         self.render_stream()
 
@@ -94,10 +98,12 @@ class ChatViewController:
         context_bar: ui.row,
         stream_box: ui.column,
         input_field: ui.input,
+        bottom_input_bar: Optional[Any] = None,
     ) -> None:
         self.context_bar = context_bar
         self.stream_box = stream_box
         self.input_field = input_field
+        self.bottom_input_bar = bottom_input_bar
         self.render_context_bar()
         self.render_stream()
 
@@ -198,8 +204,13 @@ class ChatViewController:
 
         with self.stream_box:
             if not self.messages:
+                if self.bottom_input_bar is not None:
+                    self.bottom_input_bar.set_visibility(False)
                 self._render_landing_hero()
                 return
+
+            if self.bottom_input_bar is not None:
+                self.bottom_input_bar.set_visibility(True)
 
             for msg in self.messages:
                 if msg.get("role") == "user":
@@ -219,47 +230,60 @@ class ChatViewController:
                     )
 
     def _render_landing_hero(self) -> None:
-        with ui.column().classes("w-full max-w-3xl mx-auto py-8 px-4 items-center text-center gap-5"):
-            with ui.row().classes("items-center gap-2 flex-wrap justify-center"):
-                ui.label("기업·테마·금융지표 탐색").classes(
-                    "text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
-                )
-                ui.label("근거 기반 대화형 금융 리서치").classes(
-                    "text-xs font-bold px-3 py-1 rounded-full bg-teal-50 text-[#008e96] border border-teal-200"
-                )
-            ui.label("어떤 상장 기업이나 테마의 실시간 주가·실적이 궁금하신가요?").classes(
-                "text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight"
+        quick_queries = [
+            "요즘 주목받는 AI 반도체 대표주 알려줘",
+            "HD현대일렉트릭 요즘 투자 매력도 어때?",
+            "삼성전자와 SK하이닉스 실적을 비교해줘",
+            "주식할 때 보는 PER·PBR이 뭐야?",
+        ]
+        with ui.column().classes("w-full max-w-2xl mx-auto pt-12 sm:pt-20 pb-10 px-4 items-center text-center gap-0"):
+            ui.icon("auto_awesome", size="34px").classes("text-[#14b8a6] mb-3")
+            ui.label("주식 정보, 궁금한 것부터 물어보세요").classes(
+                "text-2xl sm:text-[32px] font-extrabold text-slate-900 tracking-tight leading-tight mb-2.5"
             )
             ui.label(
-                "삼성전자, SK하이닉스, 두산로보틱스, LG에너지솔루션, HD현대일렉트릭 등 국내 상장사의 실시간 시세·밸류에이션(PER/PBR/ROE)과 K-IFRS 실적을 대화로 분석하세요."
-            ).classes("text-sm text-slate-500 max-w-xl")
+                "테마 탐색부터 기업 분석과 금융 용어까지, 질문에 맞춰 설명합니다."
+            ).classes("text-sm sm:text-[15px] text-slate-500 font-medium mb-8")
 
-            # Theme Quick-Start Cards (responsive 1 col on mobile, 2 cols on desktop)
-            with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2"):
-                for t in THEMES:
-                    with ui.card().classes(
-                        "p-4 rounded-2xl bg-white border border-slate-200 hover:border-[#008e96] cursor-pointer shadow-none text-left transition-all"
-                    ).on("click", lambda _, tname=t["name"]: self.send_prompt(f"{tname} 테마 대표 상장주 알려줘")):
-                        with ui.row().classes("items-center justify-between w-full mb-1"):
-                            ui.label(t["name"]).classes("text-sm font-bold text-slate-900")
-                            ui.icon("arrow_forward", size="16px").classes("text-[#008e96]")
-                        ui.label(t["description"]).classes("text-xs text-slate-500 line-clamp-2")
-
-            # Representative Real Stock Direct Queries
-            with ui.row().classes("w-full flex-wrap justify-center gap-2 mt-2"):
-                quick_queries = [
-                    "삼성전자 현재 주가와 최근 실적 분석해줘",
-                    "SK하이닉스와 삼성전자 실적·밸류에이션 비교해줘",
-                    "두산로보틱스와 레인보우로보틱스 비교해줘",
-                    "HD현대일렉트릭 지금 투자 매력도 평가해줘",
-                ]
-                for q in quick_queries:
+            # Central Rounded Teal Input Card (Matches Landing UI Design)
+            with ui.column().classes(
+                "w-full rounded-[22px] bg-white border-[1.5px] border-[#2dd4bf] focus-within:border-[#008e96] px-5 pt-3.5 pb-3 shadow-sm gap-2"
+            ):
+                hero_input = (
+                    ui.input(placeholder="예: 반도체 관련 기업들은 어떤 차이가 있어?")
+                    .props("borderless")
+                    .classes("w-full text-sm sm:text-[15px] text-slate-800")
+                )
+                self.landing_input_field = hero_input
+                hero_input.on("keydown.enter", lambda: self.send_prompt(hero_input.value))
+                with ui.row().classes("w-full items-center justify-between pt-1"):
                     ui.button(
-                        q,
-                        on_click=lambda _, prompt=q: self.send_prompt(prompt),
-                    ).props("outline dense no-caps").classes(
-                        "text-xs font-medium text-slate-700 bg-white hover:bg-teal-50 px-3 py-1.5 rounded-full border-slate-300"
+                        icon="add",
+                        on_click=lambda: self.send_prompt(quick_queries[0]),
+                    ).props("flat round dense").classes(
+                        "w-8 h-8 rounded-full border border-slate-200 text-slate-400 hover:text-slate-600 hover:bg-slate-50"
                     )
+                    ui.button(
+                        icon="send",
+                        on_click=lambda: self.send_prompt(hero_input.value),
+                    ).props("unelevated round dense").classes(
+                        "w-8 h-8 rounded-full bg-[#008e96] hover:bg-[#00747b] text-white shadow-sm"
+                    )
+
+            with ui.row().classes("w-full justify-end mt-1.5 mb-7 px-1"):
+                ui.label("Enter 전송 · Shift+Enter 줄바꿈").classes("text-[11px] text-slate-400")
+
+            # Section Header & 2x2 Quick-Start Question Grid (Recommendation Set A)
+            with ui.row().classes("w-full items-baseline gap-2 mb-3 px-0.5"):
+                ui.label("이렇게 물어보세요").classes("text-xs sm:text-[13px] font-extrabold text-slate-800")
+                ui.label("예시 질문을 누르면 바로 대화가 시작됩니다").classes("text-[11px] sm:text-xs text-slate-400")
+
+            with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-3"):
+                for q in quick_queries:
+                    with ui.card().classes(
+                        "w-full px-5 py-4 rounded-2xl bg-white border border-slate-200/90 hover:border-[#008e96] hover:bg-teal-50/30 cursor-pointer shadow-none text-left transition-all"
+                    ).on("click", lambda _, prompt=q: self.send_prompt(prompt)):
+                        ui.label(q).classes("text-xs sm:text-[13.5px] font-semibold text-slate-700")
 
     def _render_assistant_card(self, msg: Dict[str, Any]) -> None:
         intent = msg.get("intent", "analyze")

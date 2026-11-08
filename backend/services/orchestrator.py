@@ -56,6 +56,11 @@ def verify_and_refine_answer(
     ]
     for pat, repl in trading_patterns:
         cleaned = re.sub(pat, repl, cleaned)
+    if intent == "explore":
+        cleaned = re.sub(r"^\s*(?:대표\s*상장주|카드\s*선택\s*안내)\s*$", "", cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r"^\s*아래\s*(?:2x2\s*)?카드에서.*$", "", cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r"\s*아래\s*(?:2x2\s*)?카드에서[^.\n]*(?:\.|$)", "", cleaned)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
     # 3. For "why did operating profit / earnings change?" questions, enforce exact period transitions and no invented causes (L04 / Q02 / Q03)
     msg_lower = (message or "").lower()
@@ -116,6 +121,13 @@ def synthesize_dynamic_financial_answer(
                 "• 산출 공식: BPS(원) = 순자산(자본총계) ÷ 발행주식수\n"
                 "• 해석 기준: 기업이 활동을 중단하고 자산을 주주에게 배분할 때 1주당 돌아가는 장부상 가치를 뜻하며, 주가순자산비율(PBR = 주가 ÷ BPS) 산출의 기준이 됩니다.\n"
                 "• 주의할 점: 무형자산 비중이나 자산 재평가 여부에 따라 실제 청산가치와 차이가 날 수 있으므로 ROE(자기자본이익률)와 함께 살펴보아야 합니다."
+            )
+        if "per" in msg_lower and "pbr" in msg_lower:
+            return (
+                "PER(주가수익비율)과 PBR(주가순자산비율)은 주식이 기업의 이익·자산 대비 어느 수준에 거래되는지 보여주는 대표 가치평가 지표입니다.\n"
+                "• PER(주가수익비율 = 주가 ÷ 주당순이익 EPS): 기업이 1년간 벌어들이는 순이익 대비 시가총액이 몇 배인지 나타냅니다. 성장 기대감이 높은 업종일수록 높게 형성되며, 일시적 순이익 급감 시 왜곡될 수 있어 영업이익 추이를 함께 봐야 합니다.\n"
+                "• PBR(주가순자산비율 = 주가 ÷ 주당순자산 BPS): 기업의 장부상 순자산(자본총계) 대비 주가 수준을 뜻합니다. PBR 1배 미만은 주가가 순자산보다 낮은 상태를 의미합니다.\n"
+                "• 함께 보는 법: 자본효율성 지표인 ROE(자기자본이익률)가 높으면서 PER·PBR이 동종 업계 평균 대비 합리적인지 나란히 비교하는 것이 정석입니다."
             )
         if "pbr" in msg_lower:
             return (
@@ -223,10 +235,7 @@ def synthesize_dynamic_financial_answer(
         if evidence.get("isFollowUpExplore") and previous_companies:
             prev_names = ", ".join(c["name"] for c in previous_companies[:4] if c.get("name"))
             new_role_parts = [f"{c['name']}({c.get('roleTag', '핵심 기업')})" for c in companies[:4]]
-            return (
-                f"앞서 살펴본 {prev_names} 외에 {theme['name']} 밸류체인에서 추가로 살펴볼 수 있는 상장 기업은 {', '.join(new_role_parts)}입니다.\n"
-                f"아래 카드에서 개별 기업의 핵심 역할과 실시간 시세를 확인하거나, {lead_pair}의 실적·밸류에이션 비교를 이어서 질문해 보세요."
-            )
+            return f"앞서 살펴본 {prev_names} 외에 {theme['name']} 밸류체인에서 추가로 살펴볼 수 있는 상장 기업은 {', '.join(new_role_parts)}입니다."
 
         theme_id = theme.get("id", "")
         c_names = [c["name"] for c in companies[:4]]
@@ -254,10 +263,7 @@ def synthesize_dynamic_financial_answer(
             role_parts = [f"{c['name']}({c.get('roleTag', '핵심 기업')})" for c in companies[:4]]
             intro = f"{theme['name']} 테마는 {', '.join(role_parts)} 등 핵심 밸류체인 상장사로 구성됩니다."
 
-        return (
-            f"{intro}\n"
-            f"아래 카드에서 대표 4개 상장사의 핵심 역할과 실시간 시세를 확인하고, 상세 분석할 기업을 선택해 보세요."
-        )
+        return intro
 
     # 7. Peer Comparison ("삼성전자와 SK하이닉스 비교해줘", L05 / CT-03 / CT-04)
     if intent == "compare" and evidence.get("comparison"):

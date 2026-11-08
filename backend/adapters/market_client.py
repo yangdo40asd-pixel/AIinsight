@@ -319,12 +319,62 @@ def search_krx_stock_sync(keyword: str) -> Optional[Dict[str, str]]:
     return None
 
 
+COMPANY_NEWS_ALIASES: Dict[str, List[str]] = {
+    "삼성전자": ["삼성전자", "삼전"],
+    "sk하이닉스": ["sk하이닉스", "하이닉스"],
+    "한미반도체": ["한미반도체"],
+    "리노공업": ["리노공업"],
+    "이오테크닉스": ["이오테크닉스"],
+    "이수페타시스": ["이수페타시스"],
+    "하나마이크론": ["하나마이크론"],
+    "두산로보틱스": ["두산로보틱스", "두산로봇"],
+    "레인보우로보틱스": ["레인보우로보틱스", "레인보우로봇"],
+    "에스피지": ["에스피지", "spg"],
+    "로보티즈": ["로보티즈"],
+    "에스에프에이": ["에스에프에이", "sfa"],
+    "유일로보틱스": ["유일로보틱스"],
+    "현대무벡스": ["현대무벡스"],
+    "티로보틱스": ["티로보틱스"],
+    "lg에너지솔루션": ["lg에너지솔루션", "엘지에너지솔루션", "lg엔솔", "엘지엔솔"],
+    "삼성sdi": ["삼성sdi"],
+    "포스코퓨처엠": ["포스코퓨처엠", "퓨처엠"],
+    "에코프로비엠": ["에코프로비엠"],
+    "엘앤에프": ["엘앤에프", "l&f"],
+    "에코프로": ["에코프로"],
+    "sk이노베이션": ["sk이노베이션", "sk이노"],
+    "롯데에너지머티리얼즈": ["롯데에너지머티리얼즈"],
+    "hd현대일렉트릭": ["hd현대일렉트릭", "현대일렉트릭", "현대일렉"],
+    "ls electric": ["ls electric", "ls일렉트릭", "ls일렉", "엘에스일렉트릭"],
+    "ls일렉트릭": ["ls electric", "ls일렉트릭", "ls일렉", "엘에스일렉트릭"],
+    "효성중공업": ["효성중공업"],
+    "제룡전기": ["제룡전기"],
+    "일진전기": ["일진전기"],
+    "대한전선": ["대한전선"],
+    "산일전기": ["산일전기"],
+}
+
+
+def _company_alias_candidates(company_name: str) -> List[str]:
+    cname = re.sub(r"\s+", "", (company_name or "").lower())
+    if not cname:
+        return []
+    aliases = [cname]
+    for key, vals in COMPANY_NEWS_ALIASES.items():
+        norm_key = re.sub(r"\s+", "", key.lower())
+        norm_vals = [re.sub(r"\s+", "", v.lower()) for v in vals]
+        if cname == norm_key or cname in norm_vals:
+            for nv in norm_vals:
+                if nv and nv not in aliases:
+                    aliases.append(nv)
+    return aliases
+
+
 def is_relevant_company_news(title: str, body: str, company_name: str) -> bool:
-    """Require a company reference, while retaining its genuine housing business news."""
+    """Require a company or official alias reference, while retaining its genuine housing business news."""
     combined = f"{title} {body}".lower()
     compact = re.sub(r"\s+", "", combined)
-    cname = re.sub(r"\s+", "", (company_name or "").lower())
-    if not cname or cname not in compact:
+    aliases = _company_alias_candidates(company_name)
+    if not aliases or not any(alias in compact for alias in aliases):
         return False
 
     housing_noise = any(noise in combined for noise in HOUSING_NEWS_KEYWORDS)
@@ -333,9 +383,28 @@ def is_relevant_company_news(title: str, body: str, company_name: str) -> bool:
         corporate_actions = ("수주", "공급계약", "공사계약", "실적", "매출", "영업이익", "공시")
         # A nearby apartment advertisement is not Samsung's factory expansion;
         # Samsung C&T winning an apartment construction contract is company news.
-        if not (cname in title_compact and any(term in title for term in corporate_actions)):
+        if not (any(alias in title_compact for alias in aliases) and any(term in title for term in corporate_actions)):
             return False
     return not any(noise in combined for noise in ("오늘의 운세", "로또"))
+
+
+def _is_clean_stock_feed_article(title: str, body: str, company_name: str) -> bool:
+    """Fallback check for Naver stock-specific news feed when headline uses sector/group shorthand."""
+    combined = f"{title} {body}".lower()
+    if not title or any(noise in combined for noise in ("오늘의 운세", "로또")):
+        return False
+    if any(noise in combined for noise in HOUSING_NEWS_KEYWORDS):
+        return False
+    compact = re.sub(r"\s+", "", combined)
+    own_aliases = set(_company_alias_candidates(company_name))
+    # Do not accept an article that explicitly names a different known company without naming this company
+    for other_key, other_vals in COMPANY_NEWS_ALIASES.items():
+        norm_other_vals = {re.sub(r"\s+", "", v.lower()) for v in other_vals}
+        if norm_other_vals & own_aliases:
+            continue
+        if any(ov in compact for ov in norm_other_vals if len(ov) >= 3):
+            return False
+    return True
 
 
 def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
@@ -360,8 +429,9 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
         return None
 
     rev_row = find_row(["매출액", "영업수익"])
-    op_row = find_row(["영업이익"])
-    net_row = find_row(["당기순이익", "지배주주순이익"])
+    op_row = find_row(["영업이익", "영업이익(손실)"])
+    net_row = find_row(["당기순이익", "당기순이익(손실)", "지배주주순이익"])
+    ctrl_net_row = find_row(["지배주주순이익", "지배주주귀속순이익", "당기순이익(지배)"])
     opm_row = find_row(["영업이익률"])
     roe_row = find_row(["ROE"])
     debt_row = find_row(["부채비율"])
@@ -383,7 +453,10 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
         raw_revenue = rev_row.get("columns", {}).get(key, {}).get("value") if rev_row else None
         raw_profit = op_row.get("columns", {}).get(key, {}).get("value") if op_row else None
         raw_net = net_row.get("columns", {}).get(key, {}).get("value") if net_row else None
-        rev_100m, op_100m, net_100m = (_parse_num(value) for value in (raw_revenue, raw_profit, raw_net))
+        raw_ctrl_net = ctrl_net_row.get("columns", {}).get(key, {}).get("value") if ctrl_net_row else None
+        rev_100m, op_100m, net_100m, ctrl_net_100m = (
+            _parse_num(value) for value in (raw_revenue, raw_profit, raw_net, raw_ctrl_net)
+        )
         opm = _parse_num(opm_row.get("columns", {}).get(key, {}).get("value")) if opm_row else None
         roe = _parse_num(roe_row.get("columns", {}).get(key, {}).get("value")) if roe_row else None
         debt = _parse_num(debt_row.get("columns", {}).get(key, {}).get("value")) if debt_row else None
@@ -400,6 +473,7 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
                 "rev100M": rev_100m,
                 "op100M": op_100m,
                 "net100M": net_100m,
+                "ctrlNet100M": ctrl_net_100m,
                 "operatingMargin": operating_margin,
                 "isConsensus": is_cons,
                 "basis": resolved_basis['basis'],
@@ -428,6 +502,7 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
         rev_100m = item["rev100M"]
         op_100m = item["op100M"]
         net_100m = item["net100M"]
+        ctrl_net_100m = item.get("ctrlNet100M")
         if use_trillion:
             rev_val = round((rev_100m / 10000.0) * 100) / 100
             op_val = round((op_100m / 10000.0) * 100) / 100
@@ -437,7 +512,7 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
             op_val = round(op_100m, 1)
             net_val = round(net_100m, 1) if net_100m is not None else None
 
-        financials.append({
+        row_dict: Dict[str, Any] = {
             "period": item["period"],
             "revenue": rev_val,
             "operatingProfit": op_val,
@@ -459,7 +534,11 @@ def _parse_financial_sheet(finance_data: Any, period_type: Optional[str] = None,
             "kind": "consensus" if item.get("isConsensus") else "actual",
             "periodType": period_type or "unknown",
             "currency": "KRW",
-        })
+        }
+        if ctrl_net_100m is not None:
+            row_dict["controllingNetIncome100M"] = ctrl_net_100m
+            row_dict["controllingNetIncomeFormatted"] = format_krw_100m(ctrl_net_100m)
+        financials.append(row_dict)
 
     return {
         "financials": financials,
@@ -496,6 +575,8 @@ def _build_live_snapshot(
     pbr = "-"
     eps = "-"
     bps = "-"
+    cns_per = "-"
+    cns_eps = "-"
     foreign_rate = "-"
     dividend_yield = "-"
 
@@ -518,6 +599,10 @@ def _build_live_snapshot(
             eps = val
         elif code == "bps":
             bps = val
+        elif code == "cnsPer":
+            cns_per = val
+        elif code == "cnsEps":
+            cns_eps = val
         elif code == "foreignRate":
             foreign_rate = val
         elif code == "dividendYieldRatio":
@@ -579,12 +664,66 @@ def _build_live_snapshot(
             if row is not None:
                 price_history.append(row)
 
+    # 3-Stage PER Valuation Branching (계획02 D01)
+    per_num = _parse_num(per)
+    eps_num = _parse_num(eps)
+    price_num = _parse_num(current_price)
+    cns_per_num = _parse_num(cns_per)
+    latest_fin = financials[-1] if financials else {}
+    latest_ctrl_net = latest_fin.get("controllingNetIncome100M")
+    latest_net = latest_fin.get("netIncome100M")
+    latest_op = latest_fin.get("operatingProfit100M")
+
+    per_display = per
+    per_warning = None
+    if per_num is not None and per_num >= 80:
+        per_warning = (
+            f"PER({per})이 높은 이유는 이 값만으로 확인되지 않습니다. 이익 감소나 일회성 손익의 영향이 있을 수 있으므로 "
+            "산정 이익과 비교 기준을 확인해야 하며 배수만으로 과대평가를 단정하지 않습니다."
+        )
+    elif per_num is None:
+        is_deficit_eps = (
+            (eps_num is not None and eps_num < 0)
+            or (latest_roe is not None and latest_roe < 0)
+            or (latest_ctrl_net is not None and latest_ctrl_net < 0)
+            or (latest_net is not None and latest_net < 0)
+        )
+        if is_deficit_eps:
+            per_display = "미산출(적자)"
+            cns_note = f" (추정 PER {cns_per} 참고)" if cns_per_num is not None else ""
+            if latest_op is not None and latest_op > 0:
+                ctrl_txt = (
+                    f"지배주주순손실({latest_fin.get('controllingNetIncomeFormatted')})"
+                    if latest_ctrl_net is not None and latest_ctrl_net < 0
+                    else f"당기순손실(EPS {eps})"
+                )
+                per_warning = (
+                    f"최근 결산 영업이익은 흑자({latest_fin.get('operatingProfitFormatted')})이나, "
+                    f"{ctrl_txt} 및 ROE({latest_roe}%) 적자로 인해 확정 PER은 산출되지 않습니다(미산출). "
+                    f"따라서 PBR({pbr})과 영업이익 추이를 중심으로 밸류에이션을 해석해야 합니다{cns_note}."
+                )
+            else:
+                per_warning = (
+                    f"최근 결산 기준 순손실(EPS {eps}, ROE {f'{latest_roe}%' if latest_roe is not None else '-'})로 인해 "
+                    f"확정 PER은 산출되지 않습니다(미산출). PBR({pbr}) 및 손익 개선 추이를 함께 확인해야 합니다{cns_note}."
+                )
+        elif eps_num is not None and eps_num > 0 and price_num is not None and price_num > 0:
+            calc_per = round(price_num / eps_num, 2)
+            per = f"{calc_per}배"
+            per_display = f"{calc_per}배(산출)"
+            per_warning = f"확정 EPS({eps}) 대비 현재가({current_price}원) 기준 산출 PER은 약 {calc_per}배입니다."
+        else:
+            per_display = "미제공"
+            per_warning = (
+                "제공 자료에서 PER을 확인하지 못했습니다. 이 결측만으로 적자 여부나 원인을 판단하지 않습니다."
+            )
+
     cited_facts = [
         {"label": "현재가 / 등락률", "value": f"{current_price}원 ({change_rate})" if _parse_num(current_price) is not None else "현재가 미확인"},
         {"label": "시가총액 / 외국인소진율", "value": f"{market_cap} / {foreign_rate}"},
         {
             "label": "밸류에이션 (PER / PBR / ROE)",
-            "value": f"PER {per} / PBR {pbr} / ROE {f'{latest_roe}%' if latest_roe is not None else '-'}",
+            "value": f"PER {per_display} / PBR {pbr} / ROE {f'{latest_roe}%' if latest_roe is not None else '-'}",
         },
     ]
     if financials:
@@ -614,31 +753,49 @@ def _build_live_snapshot(
     ]
 
     if isinstance(news_data, list):
-        for idx, cluster in enumerate(news_data):
-            if len(news) >= 4:
-                break
-            items = cluster.get("items") or []
-            item = items[0] if items else (cluster if isinstance(cluster, dict) and cluster.get("title") else None)
-            if not item:
+        candidate_articles: List[Dict[str, Any]] = []
+        fallback_articles: List[Dict[str, Any]] = []
+        seen_titles: set[str] = set()
+        for cluster in news_data:
+            if not isinstance(cluster, dict):
                 continue
+            items = cluster.get("items") or ([cluster] if cluster.get("title") or cluster.get("titleFull") else [])
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                title = (
+                    str(item.get("title") or item.get("titleFull") or "")
+                    .replace("&quot;", '"')
+                    .replace("&#39;", "'")
+                    .replace("&amp;", "&")
+                    .strip()
+                )
+                if not title or title in seen_titles:
+                    continue
+                body = (
+                    str(item.get("body") or "")
+                    .replace("&quot;", '"')
+                    .replace("&#39;", "'")
+                    .replace("&amp;", "&")
+                    .strip()
+                )
+                if is_relevant_company_news(title, body, company_name):
+                    seen_titles.add(title)
+                    candidate_articles.append((item, title, body))
+                elif _is_clean_stock_feed_article(title, body, company_name):
+                    seen_titles.add(title)
+                    fallback_articles.append((item, title, body))
+
+        selected_articles = candidate_articles[:4]
+        if len(selected_articles) < 2 and fallback_articles:
+            for fb in fallback_articles:
+                if len(selected_articles) >= 4:
+                    break
+                selected_articles.append(fb)
+
+        for item, title, body in selected_articles[:4]:
             raw_dt = str(item.get("datetime", ""))
             date_str = f"{raw_dt[0:4]}.{raw_dt[4:6]}.{raw_dt[6:8]}" if len(raw_dt) >= 8 else "미확인"
-            title = (
-                str(item.get("title") or item.get("titleFull") or "")
-                .replace("&quot;", '"')
-                .replace("&#39;", "'")
-                .replace("&amp;", "&")
-            )
-            body = (
-                str(item.get("body") or "")
-                .replace("&quot;", '"')
-                .replace("&#39;", "'")
-                .replace("&amp;", "&")
-            )
-            # L03 Fix: Skip unrelated real-estate/apartment advertisements or tangential noise
-            if not is_relevant_company_news(title, body, company_name):
-                continue
-
             src_id = f"src-live-news-{ticker}-{len(news) + 1}"
             office_id = item.get("officeId", "")
             article_id = item.get("articleId", "")
@@ -678,19 +835,6 @@ def _build_live_snapshot(
                 "snippet": body,
             })
 
-    # Detect PER distortion (e.g., PER > 100 or negative ROE/deficit)
-    per_num = _parse_num(per)
-    per_warning = None
-    if per_num is not None and per_num >= 80:
-        per_warning = (
-            f"PER({per})이 높은 이유는 이 값만으로 확인되지 않습니다. 이익 감소나 일회성 손익의 영향이 있을 수 있으므로 "
-            "산정 이익과 비교 기준을 확인해야 하며 배수만으로 과대평가를 단정하지 않습니다."
-        )
-    elif per_num is None:
-        per_warning = (
-            "제공 자료에서 PER을 확인하지 못했습니다. 이 결측만으로 적자 여부나 원인을 판단하지 않습니다."
-        )
-
     quote_available = _parse_num(current_price) is not None and (_parse_num(current_price) or 0) > 0
     section_status = {
         "quote": "ok" if quote_available else "missing",
@@ -711,6 +855,9 @@ def _build_live_snapshot(
         "changeRate": change_rate if quote_available else "-",
         "marketCap": market_cap,
         "per": per,
+        "perDisplay": per_display,
+        "cnsPer": cns_per,
+        "cnsEps": cns_eps,
         "pbr": pbr,
         "eps": eps,
         "bps": bps,
@@ -801,7 +948,7 @@ async def fetch_live_market_data(company_id: str, company_name: str = "") -> Opt
     integration_url = f"https://m.stock.naver.com/api/stock/{ticker}/integration"
     annual_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/annual"
     quarter_url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/quarter"
-    news_url = f"https://m.stock.naver.com/api/news/stock/{ticker}?pageSize=8&page=1"
+    news_url = f"https://m.stock.naver.com/api/news/stock/{ticker}?pageSize=25&page=1"
     api_chart_url = f"https://api.stock.naver.com/chart/domestic/item/{ticker}/day?startDateTime={start_str}0000&endDateTime={end_str}2359"
     price_url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=60&page=1"
 

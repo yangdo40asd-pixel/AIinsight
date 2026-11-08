@@ -19,7 +19,7 @@ QUANTITY = re.compile(
     rf"(?P<number>{NUMBER})\s*(?:(?P<money>조|억|만)\s*원?|(?P<won>원)|(?P<ratio>%p|%|배))"
 )
 COMPOUND = re.compile(rf"(?P<large>{NUMBER})\s*조\s*(?P<small>{NUMBER})\s*억\s*원?")
-METRIC = re.compile(r"영업이익률|영업손익|영업손실|영업이익|당기순이익|매출액|매출|시가총액|현재가|주가|PER|PBR|EPS|BPS|ROE", re.I)
+METRIC = re.compile(r"영업이익률|영업손익|영업손실|영업이익|지배주주순이익|지배주주순손실|당기순이익|당기순손실|매출액|매출|시가총액|현재가|주가|PER|PBR|EPS|BPS|ROE", re.I)
 YEARS = re.compile(r"20\d{2}")
 NUMERIC_EVIDENCE_FIELDS = (
     "financials", "annualFinancials", "quarterlyFinancials", "peerFinancials",
@@ -141,7 +141,7 @@ def _evidence_quantities(evidence: dict[str, Any]) -> list[Quantity]:
     for key in ("financials", "annualFinancials", "quarterlyFinancials", "peerFinancials"):
         for row in evidence.get(key) or []:
             scale = Decimal(10**12 if row.get("unit", "조 원") == "조 원" else 10**8)
-            for metric in ("revenue", "operatingProfit", "netIncome"):
+            for metric in ("revenue", "operatingProfit", "netIncome", "controllingNetIncome"):
                 raw = row.get(metric + "100M")
                 value = row.get(metric)
                 if raw is not None or value is not None:
@@ -343,7 +343,8 @@ def _bound_quantity_findings(text: str, evidence: dict[str, Any]) -> list[str]:
         if claim.dimension != "money" or not binding.year:
             continue
         field = {"매출액": "revenue", "매출": "revenue", "영업이익": "operatingProfit",
-                 "영업손익": "operatingProfit", "당기순이익": "netIncome"}.get(binding.metric)
+                 "영업손익": "operatingProfit", "당기순이익": "netIncome", "당기순손실": "netIncome",
+                 "지배주주순이익": "controllingNetIncome", "지배주주순손실": "controllingNetIncome"}.get(binding.metric)
         if field is None:
             continue
         rows = []
@@ -353,10 +354,14 @@ def _bound_quantity_findings(text: str, evidence: dict[str, Any]) -> list[str]:
         if same_year:
             amounts = []
             for row in same_year:
-                raw, value = row.get(field + "100M"), row.get(field)
-                if raw is not None or value is not None:
-                    scale = 10**12 if row.get("unit", "조 원") == "조 원" else 10**8
-                    amounts.append(Quantity("money", _decimal(raw) * 10**8 if raw is not None else _decimal(value) * scale, Decimal(0)))
+                fields_to_check = (field, "netIncome") if field == "controllingNetIncome" else ((field, "controllingNetIncome") if field == "netIncome" else (field,))
+                for f_name in fields_to_check:
+                    raw, value = row.get(f_name + "100M"), row.get(f_name)
+                    if raw is not None or value is not None:
+                        scale = 10**12 if row.get("unit", "조 원") == "조 원" else 10**8
+                        val_dec = _decimal(raw) * 10**8 if raw is not None else _decimal(value) * scale
+                        amounts.append(Quantity("money", val_dec, Decimal(0)))
+                        amounts.append(Quantity("money", abs(val_dec), Decimal(0)))
             if amounts and not any(_same_quantity(claim, v) for v in amounts):
                 findings.append(f"period_metric_mismatch:{owner}:{binding.year}:{field}")
     return findings
@@ -401,6 +406,7 @@ _EXTRA_KNOWN_COMPANY_NAMES: tuple[str, ...] = (
     "포스코홀딩스", "LG화학", "코스모신소재", "금양", "엔켐", "피엔티", "나노신소재", "대주전자재료",
     "천보", "솔브레인", "동진쎄미켐", "원익IPS", "주성엔지니어링", "파크시스템스", "고영", "클로봇",
     "뉴로메카", "휴림로봇", "LS마린솔루션", "가온전선", "보성파워텍", "세명전기", "셀트리온", "NAVER", "카카오",
+    "한화에너지", "한화솔루션", "SK온", "SK엔무브", "자이글", "성일하이텍", "새빗켐", "더블유씨피", "WCP",
 )
 
 

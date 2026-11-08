@@ -109,6 +109,8 @@ FOLLOW_UP_EXPLORE_COUNT = 2
 
 _FOLLOW_UP_EXPLORE_STRONG_PATTERNS = [
     "이거 말고", "이거말고", "이것 말고", "이것말고", "얘네 말고", "이 기업들 말고", "이 종목들 말고",
+    "그것들 말고", "그것들말고", "그거 말고", "그거말고", "저것들 말고", "저것들말고", "걔네 말고", "걔네말고",
+    "아까 나온 거 말고", "아까 나온거 말고", "다른 거 말고", "다른거 말고",
     "방금 말고", "말고 더", "말고 다른", "말고 또",
     "더 없어", "더없어", "더 없나", "더없나", "또 없어", "또없어",
     "다른 관련주", "다른 종목", "다른 기업", "다른 회사", "다른 상장주", "다른 후보", "다른 데", "다른 곳",
@@ -557,7 +559,10 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         is_compare_keyword = False
     is_evaluate_keyword = any(
         w in msg_lower
-        for w in ["평가", "어때", "괜찮", "전망", "투자", "매력", "결론", "의견", "생각", "판단", "살까", "사도", "좋을까", "어떨까"]
+        for w in [
+            "평가", "어때", "괜찮", "전망", "투자", "매력", "매력도", "결론", "의견",
+            "생각", "판단", "살까", "사도", "좋을까", "어떨까", "장단점", "강점", "리스크 평가",
+        ]
     )
     is_analyze_keyword = any(
         w in msg_lower
@@ -603,6 +608,20 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             topic_switched = True
             next_context["exploredCompanyIds"] = []
             next_context["previousExploredCompanyIds"] = []
+        else:
+            # Preserve previously explored theme companies when drilling down into a single company in the same theme (계획06)
+            preserved_explored: List[str] = []
+            for cid in (current_context.get("exploredCompanyIds") or []):
+                if cid not in preserved_explored and COMPANIES.get(cid, {}).get("themeId") == comp_theme_id:
+                    preserved_explored.append(cid)
+            if current_context.get("intent") == "explore":
+                for cid in (current_context.get("companyIds") or []):
+                    if cid not in preserved_explored and COMPANIES.get(cid, {}).get("themeId") == comp_theme_id and not COMPANIES.get(cid, {}).get("isVirtual"):
+                        preserved_explored.append(cid)
+            if matched_company["id"] not in preserved_explored and not matched_company.get("isVirtual") and comp_theme_id:
+                preserved_explored.append(matched_company["id"])
+            if preserved_explored:
+                next_context["exploredCompanyIds"] = preserved_explored
         next_context["themeId"] = comp_theme_id
         next_context["candidateExhausted"] = False
 
@@ -640,11 +659,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         if is_summary_keyword:
             intent = "summary"
         else:
-            intent = (
-                "evaluate"
-                if (is_evaluate_keyword and not is_analyze_keyword)
-                else ("analyze" if is_analyze_keyword else ("evaluate" if is_evaluate_keyword else "analyze"))
-            )
+            intent = "evaluate" if is_evaluate_keyword else ("analyze" if is_analyze_keyword else "analyze")
         next_context["intent"] = intent
         return {
             "nextContext": next_context,
@@ -791,7 +806,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
                 "isCanvasExplicit": is_canvas_explicit,
             }
 
-        if is_evaluate_keyword and not is_analyze_keyword:
+        if is_evaluate_keyword:
             next_context["companyIds"] = [target_id]
             next_context["intent"] = "evaluate"
             return {
@@ -804,10 +819,10 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
                 "isCanvasExplicit": is_canvas_explicit,
             }
 
-        if is_analyze_keyword or is_evaluate_keyword or any(
+        if is_analyze_keyword or any(
             w in msg_lower for w in ["그럼", "그러면", "왜", "어떻게", "쉽게", "더 자세히", "앞으로"]
         ):
-            intent = "evaluate" if (is_evaluate_keyword and not is_analyze_keyword) else "analyze"
+            intent = "analyze"
             next_context["companyIds"] = [target_id]
             next_context["intent"] = intent
             return {

@@ -300,10 +300,11 @@ class ChatViewController:
                 with ui.row().classes("items-center gap-2"):
                     ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
                     if live_quotes:
-                        ui.label("네이버 증권 조회 자료").classes(
+                        live_badge_text = "기업 사업개요 · 실시간 시세 연동" if intent == "explore" else "네이버 증권 조회 자료"
+                        ui.label(live_badge_text).classes(
                             "text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200"
                         )
-                if canvas_available and result_obj:
+                if canvas_available and result_obj and intent != "explore":
                     ui.button(
                         "상세 캔버스 열기",
                         icon="analytics",
@@ -335,16 +336,17 @@ class ChatViewController:
                             "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
                         )
 
-            # Single-Company Analyze / Evaluate: Compact Inline KPI Strip
+            # Single-Company Analyze / Evaluate: Compact Inline KPI Strip (계획02 P02-04 & 계획03 P03-03)
             if (intent in ("analyze", "evaluate") and len(companies) == 1
                     and (msg.get("generationMeta") or {}).get("reason") != "calculated_financial_change"
-                    and not has_section_financial_details):
+                    and (bool(live_quotes) or intent == "evaluate" or not has_section_financial_details)):
                 c0 = companies[0]
                 q0 = live_quotes.get(c0["id"])
                 if q0 or (fin_summary and fin_summary.get("latestPeriod") != "-"):
                     with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1"):
                         if q0:
                             q0_avail = bool(q0.get("quoteAvailable", q0.get("currentPrice") not in (None, "", "-", "0")))
+                            per_kpi_str = q0.get("perDisplay") or q0.get("per", "-")
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
                                 ui.label(f"{c0['name']} ({q0.get('ticker', '-')}) 현재가").classes("text-[11px] text-slate-500")
                                 ui.label(
@@ -353,17 +355,23 @@ class ChatViewController:
                                 ui.label(f"시총 {q0.get('marketCap', '-')} · 외인 {q0.get('foreignRate', '-')}").classes("text-[11px] text-slate-500")
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
                                 ui.label("조회된 투자 지표").classes("text-[11px] text-slate-500")
-                                ui.label(f"PER {q0.get('per', '-')} · PBR {q0.get('pbr', '-')}").classes("text-xs font-bold text-slate-900")
+                                ui.label(f"PER {per_kpi_str} · PBR {q0.get('pbr', '-')}").classes("text-xs font-bold text-slate-900")
                                 ui.label(f"ROE {q0.get('roe', '-')} · 부채비율 {q0.get('debtRatio', '-')}").classes("text-[11px] text-slate-500")
                         if fin_summary and fin_summary.get("latestPeriod") != "-":
+                            rev_gr = fin_summary.get("revenueGrowthRate")
+                            rev_gr_str = (
+                                f" ({'+' if rev_gr > 0 else ''}{rev_gr}%)"
+                                if fin_summary.get("revenueGrowthAvailable") and rev_gr is not None
+                                else ""
+                            )
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
                                 ui.label(f"최근 결산 실적 ({fin_summary['latestPeriod']})").classes("text-[11px] text-slate-500")
-                                ui.label(f"매출 {fin_summary.get('latestRevenueFormatted', '-')}").classes("text-xs font-bold text-slate-900")
+                                ui.label(f"매출 {fin_summary.get('latestRevenueFormatted', '-')}{rev_gr_str}").classes("text-xs font-bold text-slate-900")
                                 ui.label(
                                     f"영업익 {fin_summary.get('latestOperatingProfitFormatted', '-')} ({fin_summary.get('opProfitStatusText', '-')})"
                                 ).classes("text-[11px] font-semibold text-[#008e96]")
 
-            # Explore Mode: Business-Role & Theme-Relevance First Cards (UI01 / L02)
+            # Explore Mode: Business-Role & Theme-Relevance First Cards (UI01 / L02 / 계획05 P05-02)
             if intent == "explore" and companies:
                 with ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 gap-2.5"):
                     for c in companies[:4]:
@@ -381,11 +389,9 @@ class ChatViewController:
                                             "text-[10px] font-semibold px-1.5 py-0.5 rounded bg-teal-50 text-[#008e96]"
                                         )
                                 ui.label("상세 분석 →").classes("text-[11px] font-bold text-[#008e96]")
-                            ui.label(c.get("summary") or c.get("description", "")).classes(
+                            card_desc = c.get("summary") or c.get("SelectReason") or c.get("description", "")
+                            ui.label(card_desc).classes(
                                 "text-[11px] text-slate-700 font-medium leading-snug"
-                            )
-                            ui.label(f"테마 편입 근거: {c.get('SelectReason', '')}").classes(
-                                "text-[11px] text-slate-500 leading-snug"
                             )
                             if q:
                                 q_avail = bool(q.get("quoteAvailable", q.get("currentPrice") not in (None, "", "-", "0")))

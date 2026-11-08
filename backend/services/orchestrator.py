@@ -11,8 +11,8 @@ import time
 from copy import deepcopy
 from uuid import uuid4
 from typing import Any, Dict, List, Optional
-from backend.adapters.catalog import THEMES, COMPANIES_LIST
-from backend.services.context_resolver import resolve_context
+from backend.adapters.catalog import THEMES, COMPANIES, COMPANIES_LIST
+from backend.services.context_resolver import DEFAULT_REAL_PEER_MAP, resolve_context
 from backend.services.financial_service import plan_evidence
 from backend.services.financial_periods import requested_periods, row_matches_period
 from backend.llm.groq_engine import generate_groq_response
@@ -215,12 +215,6 @@ def synthesize_dynamic_financial_answer(
                 + "\n\n수집되지 않은 시세·재무 수치나 미검증 기업명을 임의로 생성하지 않았습니다. 개별 기업을 선택해 다시 조회하거나 비교 질문을 이어가실 수 있습니다."
             )
 
-        comp_lines = []
-        for c in companies[:4]:
-            comp_lines.append(
-                f"• {c['name']}({c.get('ticker', '-')} · {c.get('roleTag', '')}): {c.get('summary', '')} (테마 편입 근거: {c.get('SelectReason', '')})"
-            )
-
         lead_pair = (
             f"{companies[0]['name']}와 {companies[1]['name']}"
             if len(companies) >= 2
@@ -228,15 +222,41 @@ def synthesize_dynamic_financial_answer(
         )
         if evidence.get("isFollowUpExplore") and previous_companies:
             prev_names = ", ".join(c["name"] for c in previous_companies[:4] if c.get("name"))
+            new_role_parts = [f"{c['name']}({c.get('roleTag', '핵심 기업')})" for c in companies[:4]]
             return (
-                f"앞서 살펴본 {prev_names} 외에 {theme['name']} 테마에서 추가로 살펴볼 수 있는 상장 기업입니다.\n"
-                + "\n".join(comp_lines)
-                + f"\n\n아래 추가 상장사 카드에서 개별 종목을 선택하거나 {lead_pair}의 실적·밸류에이션 비교를 이어서 질문해 보세요."
+                f"앞서 살펴본 {prev_names} 외에 {theme['name']} 밸류체인에서 추가로 살펴볼 수 있는 상장 기업은 {', '.join(new_role_parts)}입니다.\n"
+                f"아래 카드에서 개별 기업의 핵심 역할과 실시간 시세를 확인하거나, {lead_pair}의 실적·밸류에이션 비교를 이어서 질문해 보세요."
             )
+
+        theme_id = theme.get("id", "")
+        c_names = [c["name"] for c in companies[:4]]
+        if theme_id == "secondary-battery" and len(c_names) >= 4:
+            intro = (
+                f"2차전지 테마는 전기차 및 에너지저장장치(ESS)에 탑재되는 '배터리 셀 제조사({c_names[0]}·{c_names[1]})'와 "
+                f"핵심 원료를 공급하는 '양·음극재 소재사({c_names[2]}·{c_names[3]})'로 밸류체인이 구성됩니다."
+            )
+        elif theme_id == "semiconductor" and len(c_names) >= 4:
+            intro = (
+                f"AI·반도체 테마는 HBM·선단 메모리를 공급하는 '종합·메모리 반도체 기업({c_names[0]}·{c_names[1]})'과 "
+                f"패키징·검사 공정을 뒷받침하는 '핵심 후공정 장비·부품사({c_names[2]}·{c_names[3]})'로 구성됩니다."
+            )
+        elif theme_id == "robotics" and len(c_names) >= 4:
+            intro = (
+                f"로봇·스마트팩토리 테마는 산업·협동·휴머노이드 로봇을 제작하는 '로봇 완제품 기업({c_names[0]}·{c_names[1]})'과 "
+                f"정밀 제어의 핵심인 '감속기·액추에이터 부품사({c_names[2]}·{c_names[3]})'로 구분됩니다."
+            )
+        elif theme_id == "power-infra" and len(c_names) >= 4:
+            intro = (
+                f"전력설비·그리드 테마는 AI 데이터센터와 북미 노후 전력망 교체 수요를 이끄는 '초고압 변압기·차단기 주력 기업({c_names[0]}·{c_names[1]}·{c_names[2]})'과 "
+                f"'배전·특수 변압기 강소기업({c_names[3]})'으로 나뉩니다."
+            )
+        else:
+            role_parts = [f"{c['name']}({c.get('roleTag', '핵심 기업')})" for c in companies[:4]]
+            intro = f"{theme['name']} 테마는 {', '.join(role_parts)} 등 핵심 밸류체인 상장사로 구성됩니다."
+
         return (
-            f"{theme['name']} 테마는 {theme.get('whyRelevant') or theme['description']}\n"
-            + "\n".join(comp_lines)
-            + f"\n\n아래 대표 상장사 카드에서 개별 종목을 선택하거나 {lead_pair}의 실적·밸류에이션 비교를 이어서 질문해 보세요."
+            f"{intro}\n"
+            f"아래 카드에서 대표 4개 상장사의 핵심 역할과 실시간 시세를 확인하고, 상세 분석할 기업을 선택해 보세요."
         )
 
     # 7. Peer Comparison ("삼성전자와 SK하이닉스 비교해줘", L05 / CT-03 / CT-04)
@@ -288,51 +308,73 @@ def synthesize_dynamic_financial_answer(
         w in msg_lower for w in ["뉴스", "기사", "이슈", "공시", "수주", "소식", "모멘텀"]
     )
 
+    has_financial_request = any(
+        word in msg_lower for word in ("실적", "재무", "매출", "영업이익", "순이익", "수익성", "추이", "분석", "현황")
+    )
+    is_price_only = is_price_focused and not has_financial_request and not is_news_focused
+
     if intent == "evaluate":
-        per_note = f" ({quote['perWarning']})" if (quote and quote.get("perWarning")) else ""
+        per_str = (quote.get("perDisplay") or quote.get("per", "-")) if quote else "-"
+        per_note = f" {quote['perWarning']}" if (quote and quote.get("perWarning")) else ""
+        sections_out: List[str] = [
+            f"{target['name']}({target.get('ticker', '-')})는 {target.get('roleTag', '핵심 사업')} 분야의 주요 상장사로, 최근 실적 추이와 밸류에이션·재무 지표를 종합한 평가입니다."
+        ]
+        if has_fin_rows:
+            latest_row = financials[-1] if financials else {}
+            ctrl_note = (
+                f", 지배주주순이익 {latest_row['controllingNetIncomeFormatted']}"
+                if latest_row.get("controllingNetIncomeFormatted")
+                else (f", 당기순이익 {latest_row['netIncomeFormatted']}" if latest_row.get("netIncomeFormatted") and latest_row.get("netIncomeFormatted") != "자료 없음" else "")
+            )
+            if fs.get("periodTransitions"):
+                change_text = explain_profit_change(evidence, message)
+                sections_out.append(f"실적 흐름:\n{change_text}{ctrl_note}")
+            else:
+                sections_out.append(f"실적 흐름:\n{fs['trendSummary']}{ctrl_note}")
+        else:
+            sections_out.append("실적 흐름:\n확정 결산 재무 데이터가 현재 일부 확인되지 않아 공시 원문을 함께 점검해야 합니다.")
+
         if quote:
             price_part = f"현재가 {quote['currentPrice']}원({quote.get('changeRate', '-')})" if quote_avail else "현재가 미확인"
-            quote_line = (
-                f"• 밸류에이션 및 수급 (조회 시각 {quote.get('fetchedAt', '-')}): {price_part}, 시가총액 {quote.get('marketCap', '-')}, PER {quote.get('per', '-')}, PBR {quote.get('pbr', '-')}, ROE {quote.get('roe', '-')}{per_note}\n"
+            opm_str = f"{fs['latestOperatingMargin']}%" if has_fin_rows else quote.get("operatingMarginLatest", "-")
+            sections_out.append(
+                f"밸류에이션:\n"
+                f"조회 시각 {quote.get('fetchedAt', '-')} 기준 {price_part}, 시가총액 {quote.get('marketCap', '-')}(외국인 지분율 {quote.get('foreignRate', '-')})이며, "
+                f"투자 지표는 PER {per_str}, PBR {quote.get('pbr', '-')}, ROE {quote.get('roe', '-')}, 영업이익률 {opm_str}, 부채비율 {quote.get('debtRatio', '-')}입니다."
+                f"{per_note}"
             )
         else:
-            quote_line = "• 밸류에이션 및 수급: 현재 시세 미확인\n"
-        fin_line = (
-            f"• 실적 펀더멘털: {fs['trendSummary']}\n"
-            if has_fin_rows
-            else "• 실적 펀더멘털: 확정 결산 재무 데이터 미수집\n"
-        )
-        news_line = (
-            f"• 최근 핵심 모멘텀: [{news[0]['date']}] {news[0]['title']}\n"
-            if news
-            else ""
-        )
+            sections_out.append("밸류에이션:\n현재 실시간 시세 및 투자 지표가 일부 미확인 상태입니다.")
+
+        if news:
+            news_items = [
+                f"• [{n['date']}{(' · ' + n['publisher']) if n.get('publisher') else ''}] {n['title']}: {n.get('summary', '')}"
+                for n in news[:3]
+            ]
+            sections_out.append("최근 소식:\n" + "\n".join(news_items))
+
         if quote and quote.get("perWarning"):
-            verdict = (
-                "조회된 PER이 높게 표시되더라도 같은 기간의 EPS와 일회성 손익 여부를 확인해야 의미를 해석할 수 있습니다. "
-                "영업이익률과 순이익의 흐름을 함께 살펴보는 것이 좋습니다."
+            risk_text = (
+                f"{quote['perWarning']} "
+                "영업이익 추이와 당기·지배주주순이익 및 부채비율 변화를 함께 점검하는 것이 중요합니다."
             )
         elif has_fin_rows and fs.get("latestOperatingProfit100M", 0) > 0:
-            verdict = (
-                "최근 확인된 기간에는 영업흑자를 기록했습니다. "
-                "이익이 늘어나는지와 매출에서 이익으로 남는 비중을 함께 살펴보는 것이 중요합니다."
+            risk_text = (
+                f"최근 결산 기준 영업흑자({fs.get('latestOperatingProfitFormatted')}, 영업이익률 {fs.get('latestOperatingMargin')}%)를 기록 중이며, "
+                f"향후 분기 실적에서도 매출 성장과 영업이익률 유지 여부, 부채비율({quote.get('debtRatio', '-') if quote else '-'}) 추이를 함께 확인할 필요가 있습니다."
             )
         elif has_fin_rows:
-            verdict = (
-                "영업손실이 확인되는 경우에는 매출과 이익률의 변화, 손실 축소 여부를 함께 확인해야 합니다. "
-                "손실의 사업상 원인은 해당 기간의 회사 설명이나 공시로 확인할 필요가 있습니다."
+            risk_text = (
+                "영업손실이 확인되는 구간이므로 매출 외형 회복과 손실 축소 속도, 재무 건전성 지표를 면밀히 점검해야 합니다."
             )
         else:
-            verdict = (
-                "일부 재무 또는 시세 섹션이 확인되지 않았으므로 확보된 공시·보도 근거 범위 내에서만 참고하시기 바랍니다."
-            )
-        return (
-            f"{target['name']}는 {target.get('roleTag', '핵심 사업')} 분야의 주요 상장사로, 실적 흐름과 밸류에이션 요인을 종합한 평가입니다.\n"
-            f"{quote_line}{fin_line}{news_line}"
-            f"• 종합 점검 의견: {verdict}"
-        )
+            risk_text = "일부 재무 또는 시세 섹션이 확인되지 않았으므로 확보된 공시·보도 근거 범위 내에서만 참고하시기 바랍니다."
 
-    if is_price_focused and quote:
+        sections_out.append(f"위험 요인:\n{risk_text}")
+        return "\n\n".join(sections_out)
+
+    if is_price_only and quote:
+        per_str = quote.get("perDisplay") or quote.get("per", "-")
         per_warn_bullet = f"\n• 밸류에이션 해석 유의점: {quote['perWarning']}" if quote.get("perWarning") else ""
         if quote_avail:
             head_line = (
@@ -345,13 +387,12 @@ def synthesize_dynamic_financial_answer(
         return (
             f"{head_line}\n"
             f"• 시가총액 및 외국인 수급: 시가총액 {quote.get('marketCap', '-')} (외국인 지분율 {quote.get('foreignRate', '-')})\n"
-            f"• 밸류에이션 지표: PER {quote.get('per', '-')} / PBR {quote.get('pbr', '-')} / EPS {quote.get('eps', '-')} / BPS {quote.get('bps', '-')}\n"
+            f"• 밸류에이션 지표: PER {per_str} / PBR {quote.get('pbr', '-')} / EPS {quote.get('eps', '-')} / BPS {quote.get('bps', '-')}\n"
             f"• 수익성 및 재무안정성: ROE {quote.get('roe', '-')} / 최근 영업이익률 {quote.get('operatingMarginLatest', '-')} / 부채비율 {quote.get('debtRatio', '-')}"
             f"{per_warn_bullet}"
         )
 
-    has_financial_request = any(word in msg_lower for word in ("실적", "재무", "매출", "영업이익", "수익성"))
-    if is_news_focused and news and not has_financial_request:
+    if is_news_focused and news and not has_financial_request and not is_price_focused:
         news_bullets = [
             f"• [{n['date']}{(' · ' + n['publisher']) if n.get('publisher') else ''}] {n['title']}: {n['summary']}"
             for n in news[:4]
@@ -360,6 +401,54 @@ def synthesize_dynamic_financial_answer(
             f"{target['name']}의 최근 기업 활동 및 업황과 관련된 주요 뉴스·공시 요약입니다.\n"
             + "\n최근 소식:\n" + "\n".join(news_bullets)
         )
+
+    # 계획02 D03: Comprehensive 3-part Single-Stock Analysis when both quote and financials exist
+    if quote and has_fin_rows:
+        per_str = quote.get("perDisplay") or quote.get("per", "-")
+        price_lead = (
+            f"현재가 {quote['currentPrice']}원(전일 대비 {quote.get('changePrice', '-')}원, {quote.get('changeRate', '-')})"
+            if quote_avail
+            else "현재가 미확인"
+        )
+        latest_row = financials[-1] if financials else {}
+        ctrl_net_part = (
+            f", 지배주주순이익 {latest_row['controllingNetIncomeFormatted']}"
+            if latest_row.get("controllingNetIncomeFormatted")
+            else (
+                f", 당기순이익 {latest_row['netIncomeFormatted']}"
+                if latest_row.get("netIncomeFormatted") and latest_row.get("netIncomeFormatted") != "자료 없음"
+                else ""
+            )
+        )
+        out_blocks: List[str] = []
+        if fs.get("periodTransitions"):
+            change_parts = explain_profit_change(evidence, message).split("\n\n", 1)
+            out_blocks.append(
+                f"조회 시각 {quote.get('fetchedAt', '-')} 기준 {target['name']}({quote.get('ticker', '-')})는 {price_lead}, "
+                f"시가총액 {quote.get('marketCap', '-')}(외국인 지분율 {quote.get('foreignRate', '-')})이며, {change_parts[0]}"
+            )
+            fin_detail = change_parts[1] if len(change_parts) > 1 else fs["trendSummary"]
+            out_blocks.append(f"실적 흐름:\n{fin_detail}{ctrl_net_part}")
+        else:
+            out_blocks.append(
+                f"조회 시각 {quote.get('fetchedAt', '-')} 기준 {target['name']}({quote.get('ticker', '-')})는 {price_lead}, "
+                f"시가총액 {quote.get('marketCap', '-')}(외국인 지분율 {quote.get('foreignRate', '-')})입니다."
+            )
+            out_blocks.append(f"실적 흐름:\n{fs['trendSummary']}{ctrl_net_part}")
+
+        per_warn_txt = f"\n{quote['perWarning']}" if quote.get("perWarning") else ""
+        out_blocks.append(
+            f"밸류에이션:\n"
+            f"PER {per_str}, PBR {quote.get('pbr', '-')}, EPS {quote.get('eps', '-')}, BPS {quote.get('bps', '-')}, "
+            f"ROE {quote.get('roe', '-')}, 부채비율 {quote.get('debtRatio', '-')}{per_warn_txt}"
+        )
+        if news:
+            news_lines = [
+                f"• [{item['date']}{(' · ' + item['publisher']) if item.get('publisher') else ''}] {item['title']}: {item.get('summary', '')}"
+                for item in news[:2]
+            ]
+            out_blocks.append("최근 소식:\n" + "\n".join(news_lines))
+        return "\n\n".join(out_blocks)
 
     paragraphs = []
     if has_fin_rows and fs.get("periodTransitions"):
@@ -457,23 +546,60 @@ def build_suggestions(intent: str, evidence: Dict[str, Any]) -> List[Dict[str, s
             return suggestions
 
     if intent == "compare" and c1 and c2:
-        return [
+        t_name = theme["name"] if theme and theme.get("name") else None
+        sug_list = [
             {"id": "sug-1", "text": f"{c1['name']} 최근 핵심 뉴스와 투자 매력도 평가해줘", "intent": "evaluate"},
             {"id": "sug-2", "text": f"{c2['name']} 실시간 주가와 재무 추이 자세히 보여줘", "intent": "analyze"},
             {"id": "sug-3", "text": "방금 비교한 내용 세 줄로 요약해줘", "intent": "summary"},
         ]
+        if t_name:
+            sug_list.append({"id": "sug-4", "text": f"{t_name} 다른 관련주는 더 없어?", "intent": "explore"})
+        return sug_list
 
-    if intent == "analyze" and c1:
-        return [
-            {"id": "sug-1", "text": f"{c1['name']} 종합 투자 매력도와 리스크 평가해줘", "intent": "evaluate"},
-            {"id": "sug-2", "text": f"{c1['name']}와 동종 업계 경쟁사 비교해줘", "intent": "compare"},
-            {"id": "sug-3", "text": f"{c1['name']} 핵심 내용 세 줄로 요약해줘", "intent": "summary"},
-        ]
+    if intent in ("analyze", "evaluate", "summary") and c1:
+        peer_id = DEFAULT_REAL_PEER_MAP.get(c1["id"])
+        peer_comp = COMPANIES.get(peer_id) if peer_id else None
+        if not peer_comp and theme:
+            same_theme_peers = [
+                c for c in COMPANIES_LIST
+                if c.get("themeId") == theme.get("id") and c["id"] != c1["id"] and not c.get("isVirtual")
+            ]
+            if same_theme_peers:
+                peer_comp = same_theme_peers[0]
+        peer_name = peer_comp["name"] if peer_comp else "동종 업계 경쟁사"
+        t_name = theme["name"] if theme and theme.get("name") else None
+
+        if intent == "analyze":
+            sugs = [
+                {"id": "sug-1", "text": f"{c1['name']} 종합 투자 매력도와 리스크 평가해줘", "intent": "evaluate"},
+                {"id": "sug-2", "text": f"{c1['name']}와 {peer_name} 실적·밸류에이션 비교해줘", "intent": "compare"},
+                {"id": "sug-3", "text": f"{c1['name']} 핵심 내용 세 줄로 요약해줘", "intent": "summary"},
+            ]
+        elif intent == "evaluate":
+            sugs = [
+                {"id": "sug-1", "text": f"{c1['name']}와 {peer_name} 실적·밸류에이션 비교해줘", "intent": "compare"},
+                {"id": "sug-2", "text": f"{c1['name']} 현재 주가와 실적 분석해줘", "intent": "analyze"},
+                {"id": "sug-3", "text": f"{c1['name']} 핵심 내용 세 줄로 요약해줘", "intent": "summary"},
+            ]
+        else:
+            if c2:
+                sugs = [
+                    {"id": "sug-1", "text": f"{c1['name']} 지금 투자 매력도 종합 평가해줘", "intent": "evaluate"},
+                    {"id": "sug-2", "text": f"{c2['name']} 현재 주가와 실적 분석해줘", "intent": "analyze"},
+                ]
+            else:
+                sugs = [
+                    {"id": "sug-1", "text": f"{c1['name']}와 {peer_name} 실적·밸류에이션 비교해줘", "intent": "compare"},
+                    {"id": "sug-2", "text": f"{c1['name']} 지금 투자 매력도 종합 평가해줘", "intent": "evaluate"},
+                ]
+            if t_name:
+                sugs.append({"id": "sug-3", "text": f"{t_name} 다른 관련주는 더 없어?", "intent": "explore"})
+        return sugs
 
     return [
         {"id": "sug-1", "text": f"{c1['name'] if c1 else '삼성전자'} 현재 주가와 실적 추이 분석해줘", "intent": "analyze"},
         {"id": "sug-2", "text": "SK하이닉스와 삼성전자 실적 비교해줘", "intent": "compare"},
-        {"id": "sug-3", "text": "두산로보틱스와 레인보우로보틱스 비교해줘", "intent": "compare"},
+        {"id": "sug-3", "text": "반도체 테마 대표 상장주 알려줘", "intent": "explore"},
     ]
 
 

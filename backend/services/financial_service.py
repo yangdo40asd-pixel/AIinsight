@@ -445,7 +445,7 @@ def _comparison_ratio_facts(bundle1: Dict[str, Any], bundle2: Dict[str, Any],
 
 
 def _select_comparison_periods(rows1: List[Dict[str, Any]], rows2: List[Dict[str, Any]],
-                               request_message: str) -> tuple:
+                               request_message: str, allow_basis_fallback: bool = False) -> tuple:
     requested = requested_periods(request_message)
     selection = dict(fromPeriod=None, toPeriod=None, basis=None, periodType=None, currency=None,
                      requested=requested, requestMessage=request_message)
@@ -465,6 +465,25 @@ def _select_comparison_periods(rows1: List[Dict[str, Any]], rows2: List[Dict[str
         return row_matches_period(row, requested_period) and ('Q' in requested_period or _period_type(row) == 'annual')
 
     candidates = [pair for pair in pairs if not requested or matches(pair[0], requested[-1])]
+    # 계획04: When comparing live KRX snapshots where DART basis is unconfirmed or CFS/OFS differs,
+    # allow pairing confirmed rows of the same period/periodType/currency with transparent basis labeling.
+    used_basis_fallback = False
+    if not candidates and allow_basis_fallback:
+        def eligible_relaxed(row):
+            return (_period_type(row) in {'annual', 'quarter'}
+                    and bool(requested_periods(str(row.get('period', ''))))
+                    and bool(re.fullmatch(r'[A-Z]{3}', str(row.get('currency', 'KRW')))))
+        relaxed_pairs = [
+            (a, b) for a in confirmed1 for b in confirmed2
+            if str(a.get('period', '')).strip() == str(b.get('period', '')).strip()
+            and _period_type(a) == _period_type(b)
+            and a.get('currency', 'KRW') == b.get('currency', 'KRW')
+            and eligible_relaxed(a) and eligible_relaxed(b)
+        ]
+        candidates = [pair for pair in relaxed_pairs if not requested or matches(pair[0], requested[-1])]
+        if candidates:
+            pairs = relaxed_pairs
+            used_basis_fallback = True
     if not candidates:
         reasons = []
         if requested:
@@ -487,24 +506,38 @@ def _select_comparison_periods(rows1: List[Dict[str, Any]], rows2: List[Dict[str
     target = max(candidates, key=lambda pair: _period_order(pair[0]))
     target_key = _comparison_key(target[0])
     # Do not choose CFS over OFS (or annual over quarterly) by list position.
-    if len({_comparison_key(pair[0]) for pair in candidates if pair[0]['period'] == target[0]['period']}) > 1:
+    if not used_basis_fallback and len({_comparison_key(pair[0]) for pair in candidates if pair[0]['period'] == target[0]['period']}) > 1:
         return [], [], selection, '동일 기간에 여러 비교 기준이 있어 연결/별도·기간 종류 선택 필요'
     def conflicting_values(repeated):
         return any(len({_comparison_values(pair[index]) for pair in repeated}) > 1 for index in (0, 1))
 
     repeated_targets = [pair for pair in candidates if _comparison_key(pair[0]) == target_key]
-    if conflicting_values(repeated_targets):
+    if not used_basis_fallback and conflicting_values(repeated_targets):
         return [], [], selection, f"종료 기간({target_key[0]})의 동일 기준 중복 재무 값 불일치"
-    selection.update(toPeriod=target_key[0], basis=target_key[1], periodType=target_key[2], currency=target_key[3])
-    starts = [pair for pair in pairs if _comparison_key(pair[0])[1:] == target_key[1:]
-              and ((len(requested) >= 2 and matches(pair[0], requested[-2]))
-                   or (not requested and _period_order(pair[0]) < _period_order(target[0])))]
+    resolved_basis = _basis(target[0]) if _basis(target[0]) == _basis(target[1]) else 'UNKNOWN'
+    selection.update(
+        toPeriod=target_key[0],
+        basis=resolved_basis,
+        periodType=target_key[2],
+        currency=target_key[3],
+    )
+    if used_basis_fallback:
+        starts = [
+            pair for pair in pairs
+            if _period_type(pair[0]) == target_key[2] and pair[0].get('currency', 'KRW') == target_key[3]
+            and ((len(requested) >= 2 and matches(pair[0], requested[-2]))
+                 or (not requested and _period_order(pair[0]) < _period_order(target[0])))
+        ]
+    else:
+        starts = [pair for pair in pairs if _comparison_key(pair[0])[1:] == target_key[1:]
+                  and ((len(requested) >= 2 and matches(pair[0], requested[-2]))
+                       or (not requested and _period_order(pair[0]) < _period_order(target[0])))]
     if len(requested) >= 2 and not starts:
         return [], [], selection, f"요청 시작 기간({requested[-2]})의 동일 기준 공통 확정 자료 미확보"
     if starts:
         before = max(starts, key=lambda pair: _period_order(pair[0]))
         repeated_starts = [pair for pair in starts if _comparison_key(pair[0]) == _comparison_key(before[0])]
-        if conflicting_values(repeated_starts):
+        if not used_basis_fallback and conflicting_values(repeated_starts):
             return [], [], selection, f"시작 기간({before[0]['period']})의 동일 기준 중복 재무 값 불일치"
         selection['fromPeriod'] = before[0]['period']
         return [before[0], target[0]], [before[1], target[1]], selection, None
@@ -521,9 +554,11 @@ def _build_dynamic_comparison(
 ) -> Dict[str, Any]:
     c1, c2 = bundle1["company"], bundle2["company"]
     live1, live2 = bundle1.get("liveSnapshot"), bundle2.get("liveSnapshot")
+    is_live_comparison = bool(bundle1.get("isLive") or bundle2.get("isLive") or (live1 and live2))
 
     selected1, selected2, selection, selection_error = _select_comparison_periods(
-        bundle1.get('financials') or [], bundle2.get('financials') or [], request_message)
+        bundle1.get('financials') or [], bundle2.get('financials') or [],
+        request_message, allow_basis_fallback=is_live_comparison)
     if selection_error:
         return {
             "themeId": c1.get("themeId"), "company1Id": c1['id'], "company2Id": c2['id'],
@@ -543,6 +578,8 @@ def _build_dynamic_comparison(
     if live1 and live2:
         q1_avail = bool(live1.get("quoteAvailable", live1.get("currentPrice") not in (None, "", "-", "0")))
         q2_avail = bool(live2.get("quoteAvailable", live2.get("currentPrice") not in (None, "", "-", "0")))
+        per1_str = live1.get("perDisplay") or live1.get("per", "-")
+        per2_str = live2.get("perDisplay") or live2.get("per", "-")
         metrics.append({
             "metricName": "현재 주가 (등락률)",
             "comp1Value": f"{live1['currentPrice']}원 ({live1['changeRate']})" if q1_avail else "현재가 미확인",
@@ -555,10 +592,11 @@ def _build_dynamic_comparison(
         })
         metrics.append({
             "metricName": "PER / PBR / ROE",
-            "comp1Value": f"PER {live1.get('per', '-')} / PBR {live1.get('pbr', '-')} / ROE {live1.get('roe', '-')}",
-            "comp2Value": f"PER {live2.get('per', '-')} / PBR {live2.get('pbr', '-')} / ROE {live2.get('roe', '-')}",
+            "comp1Value": f"PER {per1_str} / PBR {live1.get('pbr', '-')} / ROE {live1.get('roe', '-')}",
+            "comp2Value": f"PER {per2_str} / PBR {live2.get('pbr', '-')} / ROE {live2.get('roe', '-')}",
         })
 
+    op_period_label = f"최근 영업이익 ({sum1['latestPeriod']} 기준)"
     metrics.extend([
         {
             "metricName": f"최근 매출액 ({sum1['latestPeriod']} 기준)",
@@ -567,7 +605,7 @@ def _build_dynamic_comparison(
             "winner": c1["id"] if sum1.get("latestRevenue100M", 0) >= sum2.get("latestRevenue100M", 0) else c2["id"],
         },
         {
-            "metricName": "최근 영업이익 (각 비교 기간 명시)",
+            "metricName": op_period_label,
             "comp1Value": (f"{sum1['latestOperatingProfitFormatted']} ({sum1['prevPeriod']} 대비 {sum1['opProfitStatusText']})"
                            if selection['fromPeriod'] else sum1['latestOperatingProfitFormatted']),
             "comp2Value": (f"{sum2['latestOperatingProfitFormatted']} ({sum2['prevPeriod']} 대비 {sum2['opProfitStatusText']})"
@@ -597,6 +635,26 @@ def _build_dynamic_comparison(
     scale_winner = c1["name"] if sum1.get("latestRevenue100M", 0) >= sum2.get("latestRevenue100M", 0) else c2["name"]
     margin_winner = c1["name"] if sum1["latestOperatingMargin"] >= sum2["latestOperatingMargin"] else c2["name"]
 
+    base_summary = (
+        f"{theme_name} 대표 종목인 {c1['name']}와 {c2['name']}의 {sum1['latestPeriod']} 동일 결산 기준 비교 결과, "
+        f"매출 외형 규모에서는 {scale_winner}({sum1['latestRevenueFormatted'] if scale_winner == c1['name'] else sum2['latestRevenueFormatted']})가 앞서며, "
+        f"영업이익률(수익성) 측면에서는 {margin_winner}({sum1['latestOperatingMargin'] if margin_winner == c1['name'] else sum2['latestOperatingMargin']}%)가 우위를 보이고 있습니다."
+    )
+    if live1 and live2:
+        p1_str = live1.get("perDisplay") or live1.get("per", "-")
+        p2_str = live2.get("perDisplay") or live2.get("per", "-")
+        val_summary = (
+            f"\n\n실적 흐름:\n"
+            f"• {c1['name']}: {sum1['latestPeriod']} 매출액 {sum1['latestRevenueFormatted']}, 영업손익 {sum1['latestOperatingProfitFormatted']} (영업이익률 {sum1['latestOperatingMargin']}%)\n"
+            f"• {c2['name']}: {sum2['latestPeriod']} 매출액 {sum2['latestRevenueFormatted']}, 영업손익 {sum2['latestOperatingProfitFormatted']} (영업이익률 {sum2['latestOperatingMargin']}%)\n\n"
+            f"밸류에이션:\n"
+            f"• {c1['name']}: 시가총액 {live1.get('marketCap', '-')}, PER {p1_str}, PBR {live1.get('pbr', '-')}, ROE {live1.get('roe', '-')}\n"
+            f"• {c2['name']}: 시가총액 {live2.get('marketCap', '-')}, PER {p2_str}, PBR {live2.get('pbr', '-')}, ROE {live2.get('roe', '-')}"
+        )
+        full_summary = base_summary + val_summary
+    else:
+        full_summary = base_summary
+
     return {
         "themeId": c1.get("themeId"),
         "company1Id": c1["id"],
@@ -611,11 +669,7 @@ def _build_dynamic_comparison(
         "growthMismatchReason": None if growth_comparable else ("단일 요청 기간이므로 증감률 비교 미요청" if len(selection['requested']) == 1
                                                                 else "동일한 시작 기간의 공통 확정 자료 또는 비교 기준값 부족"),
         "status": "ok",
-        "summary": (
-            f"{theme_name} 대표 종목인 {c1['name']}와 {c2['name']}의 {sum1['latestPeriod']} 동일 결산 기준 비교 결과, "
-            f"매출 외형 규모에서는 {scale_winner}({sum1['latestRevenueFormatted'] if scale_winner == c1['name'] else sum2['latestRevenueFormatted']})가 앞서며, "
-            f"영업이익률(수익성) 측면에서는 {margin_winner}({sum1['latestOperatingMargin'] if margin_winner == c1['name'] else sum2['latestOperatingMargin']}%)가 우위를 보이고 있습니다."
-        ),
+        "summary": full_summary,
         "metrics": metrics,
         "sourceIds": [s["sourceId"] for s in (bundle1["sources"] + bundle2["sources"])],
     }
@@ -742,7 +796,9 @@ async def plan_evidence(
                         f"시총 {live['marketCap']} · {lf['period']} 매출 {lf['revenueFormatted']}"
                     )
                 if live.get("sources"):
-                    sources.extend(live["sources"][:1])
+                    explore_src = dict(live["sources"][0])
+                    explore_src["shortLabel"] = f"{rc['name']} · 사업개요/시세 ({explore_src.get('date', '-')})"
+                    sources.append(explore_src)
                 if live.get("news"):
                     all_news.extend(live["news"][:2])
             else:

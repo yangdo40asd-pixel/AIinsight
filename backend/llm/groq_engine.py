@@ -60,8 +60,9 @@ SYSTEM_PROMPT = """당신은 한국어 대화형 금융 리서치 어시스턴�
    - PER·PBR 숫자만으로 '안정적인 수준', '합리적인 가격', '매력적인 가격'이라고 평가하지 마세요. 시계열 또는 비교 기준이 없으면 확인된 수치와 그 뜻만 설명하세요.
    - 절대 '매수 권장', '매도 권장', '보수적 매수', '매도 후 추적' 등 직접적인 투자 자문·매매 권고 표현을 사용하지 마세요. 사용자가 평가를 요청한 경우에만 근거 있는 강점과 위험을 함께 설명하고, 실적·뉴스 등 다른 질문에 이 구성을 강제하지 마세요.
 5. [가독성 포맷]:
-   - 첫 문장에 핵심 결론을 제시하세요. 다음 설명은 질문에 필요한 역할만 '실적 흐름', '최근 소식', '밸류에이션', '시세', '사업상 원인' 같은 제목 한 줄과 그 아래 문단으로 구분하고, 역할 사이에는 빈 줄을 두세요.
+   - 첫 문장에 핵심 결론을 제시하세요. 다음 설명은 질문에 필요한 역할만 '실적 흐름', '최근 소식', '밸류에이션', '시세', '위험 요인' 같은 제목 한 줄과 그 아래 문단으로 구분하고, 역할 사이에는 빈 줄을 두세요. 사용자가 왜 변했는지 원인을 묻지 않았다면 '사업상 원인' 섹션을 만들거나 '사업상 원인은 확인되지 않았습니다'라는 문장을 쓰지 마세요.
    - 기업 종합 분석의 첫 결론은 변화의 방향과 의미를 설명하고, 금액·증감률의 묶음은 실적 설명에 한 번만 두세요. 특정 수치를 직접 묻는 질문에는 요청한 수치를 먼저 답하세요.
+   - 투자 매력도 평가(evaluate) 질문에서 '밸류에이션' 섹션을 작성할 때는 PER·PBR 2개 수치만 나열하지 말고, 현재가(등락률)·시가총액·ROE·영업이익률·부채비율을 함께 연결해 수익성과 재무구조 맥락을 입체적으로 설명하세요.
    - 모든 제목이나 고정 카드 수를 채우지 마세요. 하나의 질문에는 필요한 부분만 충분히 설명하고, 같은 숫자를 결론과 세부 문단에서 의미 없이 반복하지 마세요.
    - 절대 별표(**), 샵(#), 언더바(__), 백틱(`) 등 마크다운 강조 기호를 출력하지 마세요.
 """
@@ -148,14 +149,12 @@ def build_evidence_prompt(
                 prev_names = ", ".join(c["name"] for c in previous_companies[:4] if c.get("name"))
                 lines.append(
                     f"[추가 테마 탐색 지시사항]: 먼저 '앞서 살펴본 {prev_names} 외에'와 같이 직전 탐색 맥락을 짧게 이어받은 뒤, "
-                    f"이번에 새로 제시된 {len(companies[:4])}개 추가 기업({', '.join(c['name'] for c in companies[:4])}) 각각에 대해 "
-                    f"'주요 사업 역할'과 '왜 이 테마에 연결되는지'를 빠짐없이 설명하세요. "
-                    f"위 목록에 없는 미검증 기업명을 절대 추가하지 말고, 요청하지 않은 시세·재무 수치는 나열하지 마세요."
+                    f"이번에 새로 제시된 {len(companies[:4])}개 추가 기업({', '.join(c['name'] for c in companies[:4])})이 속한 밸류체인 역할을 1~2문장으로 간결하게 요약하세요. "
+                    f"하단 기업 카드에 개별 설명이 표시되므로 본문에서 기업별 상세 설명을 길게 나열하지 말고, 목록에 없는 미검증 기업명을 절대 추가하지 마세요."
                 )
             else:
                 lines.append(
-                    f"[테마 탐색 지시사항]: 위 {len(companies[:4])}개 대표 기업({', '.join(c['name'] for c in companies[:4])}) 모두에 대해 "
-                    f"'어떤 사업을 하는 기업인지'와 '왜 이 테마에 속하는지'를 본문에서 빠짐없이 설명하세요. "
+                    f"[테마 탐색 지시사항]: 하단에 2x2 대표 상장사 카드가 함께 렌더링되므로, 본문에서는 위 {len(companies[:4])}개 대표 기업({', '.join(c['name'] for c in companies[:4])})을 밸류체인 역할별로 묶어 1~2문장으로 간결하게 소개하고 카드 선택을 안내하세요. "
                     f"목록에 없는 기업명을 임의로 추가하지 말고, 요청하지 않은 시세·재무 수치는 나열하지 마세요."
                 )
 
@@ -207,8 +206,13 @@ def build_evidence_prompt(
                 "미공시" if f.get("netIncome") is None else f"{f.get('netIncome')}{f.get('unit', '조 원')}"
             )
             estimate_label = ' [예상·추정]' if is_forecast_row(f) else ''
+            ctrl_net_str = (
+                f", 지배주주순이익 {f['controllingNetIncomeFormatted']}"
+                if f.get("controllingNetIncomeFormatted")
+                else ""
+            )
             lines.append(
-                f"- {f['period']} ({f.get('basis') or 'UNKNOWN'}){estimate_label}: 매출액 {rev_str}, 영업이익 {op_str}, 당기순이익 {net_str}, 영업이익률 {f['operatingMargin']}%"
+                f"- {f['period']} ({f.get('basis') or 'UNKNOWN'}){estimate_label}: 매출액 {rev_str}, 영업이익 {op_str}, 당기순이익 {net_str}{ctrl_net_str}, 영업이익률 {f['operatingMargin']}%"
             )
             proof = f.get('basisEvidence') or {}
             if proof.get('status') == 'confirmed' and proof.get('sourceId'):
@@ -273,12 +277,15 @@ def build_evidence_prompt(
             pub_str = f", {n['publisher']}" if n.get("publisher") else ""
             lines.append(f"- [출처 {n.get('sourceId', '미확인')} / 기업 {n.get('companyName', '미확인')} / 기사 발행 {n['date']}{pub_str}] {n['title']}: {n['summary']}")
 
-    if (not scope or not (scope.get('newsOnly') or scope.get('quoteOnly'))) and (intent != "explore" or financials):
+    wants_cause = any(w in (user_message or "") for w in ("왜", "원인", "이유", "배경", "덕분", "때문", "요인"))
+    if (not scope or not (scope.get('newsOnly') or scope.get('quoteOnly'))) and intent in ("analyze", "evaluate") and financials:
         causes = supported_profit_causes(evidence, user_message)
-        lines.append("\n[기간이 확인된 사업상 원인 — 해당 기업·기간·출처의 확인 범위만 사용]:")
-        for cause in causes:
-            lines.append(f"- 기업={cause['companyId']} / 실적기간={cause['period']} / 자료종류={cause['sourceKind']} / 출처={cause['sourceId']}: {cause['text']}")
-        if not causes:
+        if causes:
+            lines.append("\n[기간이 확인된 사업상 원인 — 해당 기업·기간·출처의 확인 범위만 사용]:")
+            for cause in causes:
+                lines.append(f"- 기업={cause['companyId']} / 실적기간={cause['period']} / 자료종류={cause['sourceKind']} / 출처={cause['sourceId']}: {cause['text']}")
+        elif wants_cause:
+            lines.append("\n[기간이 확인된 사업상 원인 — 해당 기업·기간·출처의 확인 범위만 사용]:")
             lines.append("해당 기간에 연결할 수 있는 사업상 원인이 확인되지 않았습니다. 확인된 재무 변화와 그 의미를 설명하되, 배경 소개·새로운 투자 계획을 과거 실적 원인으로 만들지 마세요. 이 내부 안내문을 답변에 그대로 복사하지 마세요.")
 
     if intent == "summary":
@@ -325,7 +332,7 @@ async def generate_groq_response(
             "model": model,
             "messages": chat_messages,
             "temperature": 0.15,
-            "max_tokens": 900,
+            "max_tokens": 2048,
         }
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -334,7 +341,7 @@ async def generate_groq_response(
 
         try:
             if HAS_HTTPX:
-                async with httpx.AsyncClient(timeout=4.5) as client:
+                async with httpx.AsyncClient(timeout=10.0) as client:
                     resp = await client.post(
                         "https://api.groq.com/openai/v1/chat/completions",
                         headers=headers,
@@ -358,17 +365,21 @@ async def generate_groq_response(
                     headers=headers,
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=4.5) as r:
+                with urllib.request.urlopen(req, timeout=10.0) as r:
                     if r.status != 200:
                         continue
                     data = json.loads(r.read().decode("utf-8"))
 
+            choice = (data.get("choices") or [{}])[0]
+            finish_reason = choice.get("finish_reason")
             text = (
-                data.get("choices", [{}])[0]
-                .get("message", {})
+                (choice.get("message") or {})
                 .get("content", "")
                 .strip()
             )
+            if finish_reason == "length":
+                provider_errors.append({"model": model, "error": "finish_reason_length"})
+                continue
             if text:
                 findings = validate_generated_answer(text, evidence)
                 if findings:

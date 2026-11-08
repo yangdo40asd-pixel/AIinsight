@@ -197,6 +197,41 @@ def summarize_previous_answer(message: str, evidence: dict[str, Any]) -> str:
     comparison = evidence.get('comparison')
     if isinstance(comparison, dict) and comparison:
         return _comparison_summary(message, evidence, comparison)
+
+    target_lines = requested_summary_lines(message)
+    companies = evidence.get('companies') or []
+    live_quotes = evidence.get('liveQuotes') or {}
+    summary = evidence.get('financialSummary') or {}
+    news = evidence.get('news') or []
+
+    # 계획06 D03: When summarizing a single company with live market data into 3 lines,
+    # provide a non-overlapping 3-part summary ([시세 · 밸류에이션], [핵심 실적 추이], [최근 이슈 · 점검점]).
+    if target_lines == 3 and len(companies) == 1 and live_quotes and summary.get('latestPeriod') not in (None, '', '-'):
+        c0 = companies[0]
+        cname = c0.get('name', '해당 기업')
+        q0 = live_quotes.get(c0.get('id')) or next(iter(live_quotes.values()), {})
+        q_avail = bool(q0.get('quoteAvailable', q0.get('currentPrice') not in (None, '', '-', '0')))
+        price_str = f"현재가 {q0['currentPrice']}원({q0.get('changeRate', '-')})" if q_avail else "현재가 미확인"
+        per_str = q0.get('perDisplay') or q0.get('per', '-')
+        line1 = (
+            f"• [시세 · 밸류에이션] {cname}: {price_str}, 시가총액 {q0.get('marketCap', '-')}, "
+            f"외국인 지분율 {q0.get('foreignRate', '-')}, PER {per_str} · PBR {q0.get('pbr', '-')} · ROE {q0.get('roe', '-')}"
+        )
+        rev_gr = summary.get('revenueGrowthRate')
+        rev_gr_txt = f"({summary.get('prevPeriod')} 대비 {'+' if rev_gr > 0 else ''}{rev_gr}%)" if summary.get('revenueGrowthAvailable') and rev_gr is not None else ""
+        op_status = summary.get('opProfitStatusText', '-')
+        op_gr_txt = f"({summary.get('prevPeriod')} 대비 {op_status})" if summary.get('prevPeriod') not in (None, '', '-') and op_status != '-' else ""
+        line2 = (
+            f"• [핵심 실적 추이] {summary['latestPeriod']} 기준 매출액 {summary.get('latestRevenueFormatted', '-')}{rev_gr_txt}, "
+            f"영업이익 {summary.get('latestOperatingProfitFormatted', '-')}{op_gr_txt}, 영업이익률 {summary.get('latestOperatingMargin', '-')}%"
+        )
+        if news:
+            n0 = news[0]
+            line3 = f"• [최근 이슈 · 점검점] 최근 주요 보도({n0.get('date', '-')}): {n0.get('title', '')} — 실적 모멘텀 및 부채비율({q0.get('debtRatio', '-')}) 추이 함께 점검"
+        else:
+            line3 = f"• [재무 안정성 · 점검점] 부채비율 {q0.get('debtRatio', '-')}, ROE {q0.get('roe', '-')}로 수익성 추이와 밸류에이션 정합성을 함께 점검"
+        return "\n".join([line1, line2, line3])
+
     previous = str(evidence.get('previousAnswer') or '').strip()
     if previous:
         sections = evidence.get('previousSections') or build_answer_sections(previous, 'analyze')
@@ -214,11 +249,10 @@ def summarize_previous_answer(message: str, evidence: dict[str, Any]) -> str:
         candidates = summary_candidates(previous, sections)
         safe = [candidate for candidate in candidates if not validate_generated_answer(candidate, evidence)]
         if safe:
-            return '\n'.join(safe[:requested_summary_lines(message)])
+            return '\n'.join(safe[:target_lines])
         if (evidence.get('financialSummary') or {}).get('periodTransitions'):
-            return '\n'.join(summary_candidates(explain_profit_change(evidence), [])[:requested_summary_lines(message)])
+            return '\n'.join(summary_candidates(explain_profit_change(evidence), [])[:target_lines])
     comparison = evidence.get('comparison')
     if comparison and not comparison.get('comparable', True):
         return comparison['summary']
-    summary = evidence.get('financialSummary') or {}
     return summary.get('trendSummary') or '요약할 앞선 답변이 없습니다. 궁금한 기업이나 주제를 먼저 질문해 주세요.'

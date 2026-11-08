@@ -7,12 +7,18 @@ HEADINGS = {
     '재무 분석': ('financials', '실적과 수익성'), '실적': ('financials', '실적 흐름'),
     '최근 소식': ('news', '최근 주요 소식'), '주요 뉴스': ('news', '최근 주요 소식'),
     '뉴스': ('news', '최근 주요 소식'), '밸류에이션': ('valuation', '지표 해석'),
+    '지표 해석': ('valuation', '지표 해석'), '시세와 지표': ('valuation', '시세와 지표'),
     '시세': ('valuation', '시세와 지표'), '강점': ('context', '살펴볼 강점'),
     '위험 요인': ('context', '함께 볼 점'), '리스크': ('context', '함께 볼 점'),
+    '함께 볼 점': ('context', '함께 볼 점'), '종합 점검': ('context', '함께 볼 점'),
     '사업상 원인': ('context', '변화의 배경'), '종합 분석': ('conclusion', ''),
     '핵심 결론': ('conclusion', ''),
 }
 HEADING = re.compile(r'^\s*(?:[•*-]\s*)?(' + '|'.join(map(re.escape, HEADINGS)) + r')(?:\s*[:：]\s*(.*)|\s*)$')
+_EMPTY_CAUSE_BOILERPLATE = re.compile(
+    r'(?:사업상\s*원인|경영\s*원인|세부\s*원인)[은이]?\s*(?:현재\s*|제공된\s*자료에서\s*|공시에서\s*)?(?:확인되지\s*않|미확인)',
+    re.IGNORECASE,
+)
 
 
 def build_answer_sections(text: str, intent: str, reason: str = '') -> list[dict[str, str]]:
@@ -43,7 +49,12 @@ def build_answer_sections(text: str, intent: str, reason: str = '') -> list[dict
             body.append(line)
     if '\n'.join(body).strip():
         sections.append({'role': role, 'title': title, 'text': '\n'.join(body).strip()})
-    return sections
+    # 계획03 D01: Remove empty '변화의 배경' boilerplate section when no actual business cause is present
+    filtered_sections = [
+        sec for sec in sections
+        if not (sec.get('title') == '변화의 배경' and _EMPTY_CAUSE_BOILERPLATE.search(sec.get('text', '')))
+    ]
+    return filtered_sections or sections
 
 
 def summary_candidates(previous: str, sections: list[dict[str, Any]]) -> list[str]:
@@ -152,6 +163,7 @@ def build_comparison_table_view(
         basis_caption = ""
 
     wants_quote = bool(_QUOTE_METRIC_KEYWORDS.search(message or ''))
+    is_fin_only_query = bool(re.search(r'실적|재무|매출|영업이익|순이익', message or '')) and not wants_quote
     has_structured_selection = bool(selection)
 
     raw_metrics = comparison.get('metrics') or []
@@ -165,7 +177,7 @@ def build_comparison_table_view(
             continue
 
         is_quote = bool(_QUOTE_METRIC_KEYWORDS.search(m_name)) or '부채비율' in m_name
-        if is_quote and has_structured_selection and not wants_quote:
+        if is_quote and has_structured_selection and is_fin_only_query:
             continue
 
         c1_val = _strip_company_prefix(m.get('comp1Value', '-'), comp1_name)

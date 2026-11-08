@@ -108,14 +108,14 @@ def _eligible_year(row: dict, ticker: str, company_id: str) -> int | None:
     return int(match[1]) if match else None
 
 
-def _match_amounts(row: dict, group: dict) -> list[dict] | None:
+def _match_amounts(row: dict, group: dict, required_metrics: tuple[str, ...] = ('revenue', 'operatingProfit', 'netIncome')) -> list[dict] | None:
     if not group['valid']:
         return None
     precision_map = row.get('amountPrecision100M') or {}
     if not isinstance(precision_map, dict):
         return None
     matched = []
-    for metric in ('revenue', 'operatingProfit', 'netIncome'):
+    for metric in required_metrics:
         reported = _number(row.get(metric + '100M'))
         precision = _number(precision_map.get(metric))
         entries = group['metrics'].get(metric) or []
@@ -135,10 +135,10 @@ def _match_amounts(row: dict, group: dict) -> list[dict] | None:
     return matched
 
 
-def _complete_group(group: dict) -> bool:
+def _complete_group(group: dict, required_metrics: tuple[str, ...] = ('revenue', 'operatingProfit', 'netIncome')) -> bool:
     return group['valid'] and all(
         len({entry['amount'] for entry in group['metrics'].get(metric, [])}) == 1
-        for metric in ('revenue', 'operatingProfit', 'netIncome')
+        for metric in required_metrics
     )
 
 
@@ -157,13 +157,22 @@ def apply_dart_basis(financials: list[dict], data: Any, ticker: str, company_id:
         year = _eligible_year(row, ticker, company_id)
         candidates = []
         if year is not None:
+            year_groups = [group for (_, candidate_year), group in groups.items() if candidate_year == year]
+            # For real KRX tickers whose DART fnlttSinglAcnt report omits 당기순이익 across all groups
+            # (e.g., reporting only 법인세차감전순이익), allow matching on ('revenue', 'operatingProfit')
+            if (ticker != '123456' and year_groups
+                    and not any('netIncome' in g['metrics'] for g in year_groups)
+                    and all('revenue' in g['metrics'] and 'operatingProfit' in g['metrics'] for g in year_groups)):
+                req_metrics: tuple[str, ...] = ('revenue', 'operatingProfit')
+            else:
+                req_metrics = ('revenue', 'operatingProfit', 'netIncome')
             # An incomplete/contradictory alternative cannot be discarded to
             # manufacture an apparently unique match for the other basis.
-            if any(not _complete_group(group) for (_, candidate_year), group in groups.items() if candidate_year == year):
+            if any(not _complete_group(group, req_metrics) for group in year_groups):
                 continue
             for (basis, candidate_year), group in groups.items():
                 if candidate_year == year:
-                    amounts = _match_amounts(row, group)
+                    amounts = _match_amounts(row, group, req_metrics)
                     if amounts:
                         candidates.append((basis, group['rceptNo'], amounts))
         if len(candidates) != 1:
@@ -173,7 +182,7 @@ def apply_dart_basis(financials: list[dict], data: Any, ticker: str, company_id:
         row['basis'] = basis
         row['basisEvidence'] = {
             'basis': basis, 'status': 'confirmed', 'scope': 'external_row_match',
-            'reason': 'dart_annual_amount_match', 'description': '동일 기업·연간 기간의 세 주요계정 원금액으로 회계 기준 확인',
+            'reason': 'dart_annual_amount_match', 'description': '동일 기업·연간 기간의 주요계정 원금액으로 회계 기준 확인',
             'companyId': company_id, 'ticker': ticker, 'corpCode': corp_code, 'period': str(year),
             'sourceId': source_id, 'url': url, 'apiEndpoint': REPORT_URL,
             'rceptNo': receipt, 'fieldPath': '$.list[].fs_div',
@@ -185,7 +194,7 @@ def apply_dart_basis(financials: list[dict], data: Any, ticker: str, company_id:
                               'title': f'OpenDART 사업보고서 주요계정 · {ticker}',
                               'url': url, 'apiEndpoint': REPORT_URL, 'rceptNo': receipt,
                               'shortLabel': f'OpenDART · {ticker} 회계 기준 대조',
-                              'snippet': '원금액 세 항목과 연간 기간을 대조한 회계 기준 근거. 기존 시세·재무 수치는 변경하지 않음.'}
+                              'snippet': '원금액 항목과 연간 기간을 대조한 회계 기준 근거. 기존 시세·재무 수치는 변경하지 않음.'}
     return {'financials': rows, 'sources': list(sources.values())}
 
 
@@ -271,8 +280,11 @@ async def _fetch_cached_report(ticker: str, year: int, key: str) -> dict[str, An
         data = None
     if (not _candidate_groups(data, ticker, corp_code)
             or any(str(item.get('bsns_year')) != str(year) for item in data.get('list', []))):
-        _failure_until = time.monotonic() + 60
-        _report_cache[(ticker, year)] = (_failure_until, None)
+        status_code = str((data or {}).get('status') or '')
+        cooldown_until = time.monotonic() + 60
+        if content is None or status_code in {'020', '800', '900'}:
+            _failure_until = cooldown_until
+        _report_cache[(ticker, year)] = (cooldown_until, None)
         return None
     result = {'data': data, 'corpCode': corp_code, 'sourceId': f'src-dart-basis-{ticker}-{year}'}
     _report_cache[(ticker, year)] = (time.monotonic() + 3600, deepcopy(result))

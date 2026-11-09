@@ -270,6 +270,10 @@ def review_operating_causes(text: str, evidence: dict[str, Any]) -> list[str]:
             # financial table elsewhere; no operating cause was asserted.
             if not claim.topics and re.search(r'매출.{0,15}(?:증가|감소).{0,15}영업이익률', sentence):
                 continue
+            if (not claim.topics
+                    and not any(direction == 'none' for _, direction in claim.effects)
+                    and re.search(r'보도|기사|뉴스|증시|코스피|코스닥|투자심리|매도세|최저가|변동성|수급', sentence)):
+                continue
             if any(direction == 'none' for _, direction in claim.effects):
                 findings.append('unsupported_impact_absence')
             else:

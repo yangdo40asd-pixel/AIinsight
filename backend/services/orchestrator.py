@@ -62,6 +62,29 @@ def verify_and_refine_answer(
         cleaned = re.sub(r"\s*아래\s*(?:2x2\s*)?카드에서[^.\n]*(?:\.|$)", "", cleaned)
         cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
+    # 계획07 (P07-01): If LLM outputs raw bullet snippets (`• [2026...`) or trailing `...` under 최근 소식, replace with summarized briefing
+    news_list = evidence.get("news") or []
+    if intent in ("analyze", "evaluate") and news_list:
+        comp_name = ((evidence.get("companies") or [{}])[0]).get("name", "")
+        news_heading_match = re.search(
+            r"(?:^|\n)((?:최근\s*주요\s*소식|최근\s*소식|주요\s*뉴스|뉴스)\s*[:：]?\s*\n)([\s\S]*?)(?=\n\s*\n(?:실적|밸류에이션|지표|시세|강점|위험|리스크|함께|종합)|$)",
+            cleaned,
+        )
+        if news_heading_match:
+            news_body = news_heading_match.group(2).strip()
+            if (
+                re.search(r"•\s*\[20\d{2}", news_body)
+                or re.search(r"(?:\.{2,}|…+)", news_body)
+                or news_body.count("• ") >= 2
+            ):
+                summarized_news = summarize_news_articles(news_list, comp_name)
+                if summarized_news:
+                    cleaned = (
+                        cleaned[:news_heading_match.start(2)]
+                        + summarized_news
+                        + cleaned[news_heading_match.end(2):]
+                    )
+
     # 3. For "why did operating profit / earnings change?" questions, enforce exact period transitions and no invented causes (L04 / Q02 / Q03)
     msg_lower = (message or "").lower()
     is_why_profit_query = (
@@ -78,6 +101,161 @@ def verify_and_refine_answer(
 def _build_verified_profit_change_answer(evidence: Dict[str, Any], message: str = "") -> str:
     """Explain the observed direction, without inventing an operational cause."""
     return explain_profit_change(evidence, message)
+
+
+def _news_topic_tokens(text: str, company_name: str = "") -> set[str]:
+    stop = {
+        "지난주", "지난", "올해", "국내", "증시", "한국거래소", "한국거래소에", "따르면", "코스피", "코스닥",
+        "장중", "기록했다", "기록했습니다", "나타났다", "밝혔다", "보인다", "전했다", "대비", "기준", "관련",
+        "소식", "보도", "기사", "최근", "이번", "통해", "대한", "위해", "있는", "있다", "있습니다",
+    }
+    if company_name:
+        stop.add(company_name.lower())
+    words = re.findall(r"[가-힣A-Za-z0-9]{2,}", (text or "").lower())
+    return {w for w in words if w not in stop and not w.isdigit()}
+
+
+def _polite_news_sentence(sentence: str) -> str:
+    s = re.sub(r"\s+", " ", (sentence or "").strip())
+    s = re.sub(r"(?:\.{2,}|…+)\s*$", "", s).strip()
+    if not s:
+        return ""
+    replacements = [
+        (r"기록했다\.?$", "기록했습니다."),
+        (r"떨어졌다\.?$", "떨어졌습니다."),
+        (r"밀렸다\.?$", "밀렸습니다."),
+        (r"받고\s*있다\.?$", "받고 있습니다."),
+        (r"모습이다\.?$", "모습입니다."),
+        (r"밝혔다\.?$", "밝혔습니다."),
+        (r"전했다\.?$", "전했습니다."),
+        (r"나타났다\.?$", "나타났습니다."),
+        (r"분석했다\.?$", "분석했습니다."),
+        (r"전망이다\.?$", "전망입니다."),
+        (r"추진한다\.?$", "추진합니다."),
+        (r"예정이다\.?$", "예정입니다."),
+        (r"보인다\.?$", "보입니다."),
+        (r"늘었다\.?$", "늘었습니다."),
+        (r"줄었다\.?$", "줄었습니다."),
+        (r"올랐다\.?$", "올랐습니다."),
+        (r"내렸다\.?$", "내렸습니다."),
+        (r"됐다\.?$", "됐습니다."),
+        (r"되었다\.?$", "되었습니다."),
+        (r"있다\.?$", "있습니다."),
+        (r"이다\.?$", "입니다."),
+        (r"했다\.?$", "했습니다."),
+    ]
+    for pat, repl in replacements:
+        if re.search(pat, s):
+            return re.sub(pat, repl, s)
+    if not s.endswith((".", "다.", "요.", "음.", "함.")):
+        s = s.rstrip("., ") + " 관련 소식이 보도되었습니다."
+    return s
+
+
+def _extract_complete_news_sentences(summary: str) -> List[str]:
+    raw = re.sub(r"\s+", " ", (summary or "").strip())
+    if not raw:
+        return []
+    # Strip trailing incomplete fragment ending with ellipsis ('...' or '…')
+    cleaned = re.sub(r"[^.!?。]*?(?:\.{2,}|…+)\s*$", "", raw).strip()
+    if not cleaned:
+        fallback = re.sub(r"(?:\.{2,}|…+)\s*$", "", raw).strip()
+        return [_polite_news_sentence(fallback)] if fallback else []
+    parts = [p.strip() for p in re.split(r"(?<=[다요음함])\.(?=\s|$)", cleaned) if p.strip()]
+    out: List[str] = []
+    for p in parts:
+        if re.search(r"(?:\.{2,}|…+)\s*$", p):
+            continue
+        polite = _polite_news_sentence(p if p.endswith(".") else p + ".")
+        if polite and polite not in out:
+            out.append(polite)
+    return out
+
+
+def summarize_news_articles(news: List[Dict[str, Any]], company_name: str = "") -> str:
+    """
+    계획07 (P07-01, P07-02): Summarizes collected news articles into a clean, complete 1~2 sentence
+    Korean briefing paragraph without raw `• [date · publisher] title: snippet...` dumps or duplicate stories.
+    """
+    valid_news = [n for n in (news or []) if isinstance(n, dict) and (n.get("title") or n.get("summary"))]
+    if not valid_news:
+        return ""
+
+    # 1. Group overlapping press-release / wire articles into topic clusters
+    clusters: List[List[Dict[str, Any]]] = []
+    cluster_title_tokens: List[set[str]] = []
+    cluster_all_tokens: List[set[str]] = []
+
+    for item in valid_news[:4]:
+        t_tokens = _news_topic_tokens(str(item.get("title") or ""), company_name)
+        a_tokens = _news_topic_tokens(f"{item.get('title', '')} {str(item.get('summary') or '')[:90]}", company_name)
+        matched_idx = None
+        for idx, (ct_tok, ca_tok) in enumerate(zip(cluster_title_tokens, cluster_all_tokens)):
+            title_overlap = len(t_tokens & ct_tok)
+            all_overlap = len(a_tokens & ca_tok)
+            union_len = len(a_tokens | ca_tok) or 1
+            if title_overlap >= 2 or all_overlap >= 3 or (all_overlap / union_len) >= 0.28:
+                matched_idx = idx
+                break
+        if matched_idx is not None:
+            clusters[matched_idx].append(item)
+            cluster_title_tokens[matched_idx] |= t_tokens
+            cluster_all_tokens[matched_idx] |= a_tokens
+        else:
+            clusters.append([item])
+            cluster_title_tokens.append(set(t_tokens))
+            cluster_all_tokens.append(set(a_tokens))
+
+    # 2. Synthesize up to 2 distinct topic clusters into natural briefing sentences
+    briefing_paragraphs: List[str] = []
+    for cluster in clusters[:2]:
+        primary = cluster[0]
+        date_str = str(primary.get("date") or "").strip()
+        pubs = list(dict.fromkeys(str(a.get("publisher") or "").strip() for a in cluster if a.get("publisher")))
+        if len(pubs) >= 3:
+            pub_label = f"{pubs[0]}·{pubs[1]} 등 주요 보도에 따르면"
+        elif len(pubs) == 2:
+            pub_label = f"{pubs[0]}·{pubs[1]} 보도에 따르면"
+        elif len(pubs) == 1:
+            pub_label = f"{pubs[0]} 보도에 따르면"
+        else:
+            pub_label = "관련 보도에 따르면"
+        prefix = f"{date_str} {pub_label}" if date_str and date_str != "미확인" else pub_label
+
+        clean_title = re.sub(r"(?:\.{2,}|…+)", " ", str(primary.get("title") or "")).strip()
+        clean_title = re.sub(r"\s+", " ", clean_title).strip(" '‘’\"“”")
+
+        cluster_sentences: List[str] = []
+        seen_sent_tokens: List[set[str]] = []
+        for art in cluster:
+            for sent in _extract_complete_news_sentences(str(art.get("summary") or "")):
+                if re.search(r"한국거래소에\s*따르면.*?\d+곳\s*관련\s*소식이", sent):
+                    continue
+                s_tok = _news_topic_tokens(sent, company_name)
+                if any(len(s_tok & prev_tok) >= max(2, int(len(s_tok) * 0.6)) for prev_tok in seen_sent_tokens):
+                    continue
+                cluster_sentences.append(sent)
+                seen_sent_tokens.append(s_tok)
+                if len(cluster_sentences) >= 2:
+                    break
+            if len(cluster_sentences) >= 2:
+                break
+
+        if cluster_sentences:
+            first_sent = cluster_sentences[0]
+            title_core = clean_title[:10].strip()
+            if clean_title and len(clean_title) <= 22 and title_core not in first_sent:
+                lead = f"{prefix} '{clean_title}' 소식과 관련하여 {first_sent}"
+            else:
+                lead = f"{prefix} {first_sent}"
+            if len(cluster_sentences) > 1:
+                briefing_paragraphs.append(f"{lead} 또한 {cluster_sentences[1]}")
+            else:
+                briefing_paragraphs.append(lead)
+        elif clean_title:
+            briefing_paragraphs.append(f"{prefix} '{clean_title}' 관련 동향이 전해졌습니다.")
+
+    return " ".join(briefing_paragraphs).strip()
 
 
 def synthesize_dynamic_financial_answer(
@@ -353,11 +531,9 @@ def synthesize_dynamic_financial_answer(
             sections_out.append("밸류에이션:\n현재 실시간 시세 및 투자 지표가 일부 미확인 상태입니다.")
 
         if news:
-            news_items = [
-                f"• [{n['date']}{(' · ' + n['publisher']) if n.get('publisher') else ''}] {n['title']}: {n.get('summary', '')}"
-                for n in news[:3]
-            ]
-            sections_out.append("최근 소식:\n" + "\n".join(news_items))
+            summarized_news = summarize_news_articles(news, target["name"])
+            if summarized_news:
+                sections_out.append("최근 소식:\n" + summarized_news)
 
         if quote and quote.get("perWarning"):
             risk_text = (
@@ -399,13 +575,10 @@ def synthesize_dynamic_financial_answer(
         )
 
     if is_news_focused and news and not has_financial_request and not is_price_focused:
-        news_bullets = [
-            f"• [{n['date']}{(' · ' + n['publisher']) if n.get('publisher') else ''}] {n['title']}: {n['summary']}"
-            for n in news[:4]
-        ]
+        summarized_news = summarize_news_articles(news, target["name"])
         return (
             f"{target['name']}의 최근 기업 활동 및 업황과 관련된 주요 뉴스·공시 요약입니다.\n"
-            + "\n최근 소식:\n" + "\n".join(news_bullets)
+            + "\n최근 소식:\n" + summarized_news
         )
 
     # 계획02 D03: Comprehensive 3-part Single-Stock Analysis when both quote and financials exist
@@ -449,11 +622,9 @@ def synthesize_dynamic_financial_answer(
             f"ROE {quote.get('roe', '-')}, 부채비율 {quote.get('debtRatio', '-')}{per_warn_txt}"
         )
         if news:
-            news_lines = [
-                f"• [{item['date']}{(' · ' + item['publisher']) if item.get('publisher') else ''}] {item['title']}: {item.get('summary', '')}"
-                for item in news[:2]
-            ]
-            out_blocks.append("최근 소식:\n" + "\n".join(news_lines))
+            summarized_news = summarize_news_articles(news, target["name"])
+            if summarized_news:
+                out_blocks.append("최근 소식:\n" + summarized_news)
         return "\n\n".join(out_blocks)
 
     paragraphs = []
@@ -472,8 +643,10 @@ def synthesize_dynamic_financial_answer(
         paragraphs.append(
             f"{target['name']}의 실시간 시세 및 결산 재무 표가 현재 일부 미확인 상태여서, 확인된 최근 주요 소식을 먼저 안내해 드립니다."
         )
-    for item in news[:2]:
-        paragraphs.append(f"최근 소식:\n관련 보도 ({item['date']}): {item['title']}\n{item.get('summary', '')}")
+    if news:
+        summarized_news = summarize_news_articles(news, target["name"])
+        if summarized_news:
+            paragraphs.append(f"최근 소식:\n{summarized_news}")
     return "\n\n".join(paragraphs)
 
 

@@ -786,12 +786,33 @@ def _build_live_snapshot(
                     seen_titles.add(title)
                     fallback_articles.append((item, title, body))
 
-        selected_articles = candidate_articles[:4]
-        if len(selected_articles) < 2 and fallback_articles:
-            for fb in fallback_articles:
-                if len(selected_articles) >= 4:
+        def _title_topic_words(t_str: str) -> set[str]:
+            words = re.findall(r"[가-힣A-Za-z0-9]{2,}", (t_str or "").lower())
+            stop = {"상장", "증시", "코스피", "코스닥", "주가", "주식", "오늘", "장중", "국내", company_name.lower()}
+            return {w for w in words if w not in stop and not w.isdigit()}
+
+        def _append_dedup_articles(target_list: List[ Any], source_list: List[Any], max_count: int = 4) -> None:
+            existing_token_sets = [_title_topic_words(t) for _, t, _ in target_list]
+            deferred_dups = []
+            for entry in source_list:
+                if len(target_list) >= max_count:
                     break
-                selected_articles.append(fb)
+                _, t_str, _ = entry
+                t_words = _title_topic_words(t_str)
+                if any(len(t_words & ex_set) >= 2 for ex_set in existing_token_sets if ex_set):
+                    deferred_dups.append(entry)
+                else:
+                    target_list.append(entry)
+                    existing_token_sets.append(t_words)
+            for dup_entry in deferred_dups:
+                if len(target_list) >= max_count:
+                    break
+                target_list.append(dup_entry)
+
+        selected_articles: List[Any] = []
+        _append_dedup_articles(selected_articles, candidate_articles, max_count=4)
+        if len(selected_articles) < 2 and fallback_articles:
+            _append_dedup_articles(selected_articles, fallback_articles, max_count=4)
 
         for item, title, body in selected_articles[:4]:
             raw_dt = str(item.get("datetime", ""))

@@ -22,6 +22,7 @@ from backend.services.financial_service import _build_dynamic_comparison, calcul
 from backend.services.orchestrator import (
     build_suggestions,
     process_chat_message,
+    summarize_news_articles,
     synthesize_dynamic_financial_answer,
     verify_and_refine_answer,
 )
@@ -632,6 +633,90 @@ class Plan06FollowUpExploreUnlistedBlockAndSummaryTests(unittest.TestCase):
             self.assertNotIn("두산로보틱스", sug_texts)
             self.assertNotIn("동종 업계 경쟁사", sug_texts)
             self.assertIn("삼성전자", sug_texts)
+
+
+class Plan07NewsSummarizationAndValidationTests(unittest.TestCase):
+    """계획07: 최근 주요 소식 뉴스 요약 브리핑 생성, 중복 기사 통합, 말줄임표(...) 스니펫 날것 노출 및 검증기 오탐 해소."""
+
+    def test_p07_01_and_02_duplicate_wire_news_clustered_into_complete_briefing_without_ellipsis(self):
+        leeno_news = [
+            {
+                "date": "2026.11.08",
+                "publisher": "파이낸셜뉴스",
+                "title": "상장사 10곳 중 3곳 '연중 최저가'",
+                "summary": "지난주 증시 상장사 10곳 중 3곳이 장중 연중 최저가를 기록했다. 코스피가 장중 5000선 아래로 밀린 6일에는 720개 상장사의 주가가 올해 들어 가장 낮은 수준까지 떨어졌다. 8일 한국거래소에 따르면 지난 2~6일 코스피·코스닥 상장사 2659곳...",
+                "companyName": "리노공업",
+            },
+            {
+                "date": "2026.11.08",
+                "publisher": "데일리안",
+                "title": "지금이 바닥일까…코스피 급락에 상장사 3곳 중 1곳 ‘연중 최저가’",
+                "summary": "코스피가 장중 5000선 밑으로 떨어진 11월 첫째 주, 국내 증시 상장사 중 3분의 1이 올해 가장 낮은 주가를 기록했다. 8일 한국거래소에 따르면 지난주(2~6일) 국내 증시 상장사 2659곳(코스피 911곳·코스닥 1748곳) 중 올해 최저가를 장중...",
+                "companyName": "리노공업",
+            },
+            {
+                "date": "2026.11.08",
+                "publisher": "조세일보",
+                "title": "상장사 3곳 중 1곳 연중 '최저'...외국인 삼전·닉스 투매에 지분율 '뚝...",
+                "summary": "국내 증시가 급격한 조정 국면에 접어들면서 개별 종목은 물론 상장지수펀드(ETF)까지 동반 충격을 받고 있다. 외국인의 반도체 매도세까지 더해져 투자심리도 빠르게 위축되는 모습이다. 8일 한국거래소에 따르면 지난 2~6일 국내 증시...",
+                "companyName": "리노공업",
+            },
+        ]
+        summary_briefing = summarize_news_articles(leeno_news, "리노공업")
+        self.assertIn("2026.11.08", summary_briefing)
+        self.assertIn("파이낸셜뉴스·데일리안 등 주요 보도에 따르면", summary_briefing)
+        self.assertIn("기록했습니다.", summary_briefing)
+        self.assertNotIn("...", summary_briefing)
+        self.assertNotIn("…", summary_briefing)
+        self.assertNotIn("• [", summary_briefing)
+        self.assertEqual(summary_briefing.count("연중 최저가"), 1)
+
+        # Verify evaluate & analyze responses use the clean briefing and pass answer validation
+        fin_rows = [
+            {"period": "2024.12", "periodType": "annual", "basis": "CFS", "unit": "억 원", "revenue": 2782.0, "operatingProfit": 1242.0, "operatingMargin": 44.65, "revenue100M": 2782.0, "operatingProfit100M": 1242.0, "revenueFormatted": "2,782억 원", "operatingProfitFormatted": "1,242억 원"},
+            {"period": "2025.12", "periodType": "annual", "basis": "CFS", "unit": "억 원", "revenue": 3725.0, "operatingProfit": 1770.0, "operatingMargin": 47.51, "revenue100M": 3725.0, "operatingProfit100M": 1770.0, "revenueFormatted": "3,725억 원", "operatingProfitFormatted": "1,770억 원", "controllingNetIncomeFormatted": "1,520억 원"},
+        ]
+        evidence = {
+            "companies": [{"id": "leeno-industrial", "name": "리노공업", "ticker": "058470", "roleTag": "반도체 검사용 소켓·핀"}],
+            "financials": fin_rows,
+            "annualFinancials": fin_rows,
+            "financialSummary": calculate_financial_summary(fin_rows),
+            "liveQuotes": {
+                "leeno-industrial": {
+                    "ticker": "058470",
+                    "companyName": "리노공업",
+                    "fetchedAt": "2026.11.09 07:33",
+                    "currentPrice": "48,000",
+                    "changePrice": "-2,300",
+                    "changeRate": "-4.57%",
+                    "quoteAvailable": True,
+                    "marketCap": "3조 6,582억",
+                    "foreignRate": "26.21%",
+                    "per": "19.47배",
+                    "perDisplay": "19.47배",
+                    "pbr": "4.69배",
+                    "roe": "22.45%",
+                    "debtRatio": "8.3%",
+                }
+            },
+            "news": leeno_news,
+        }
+        eval_ans = synthesize_dynamic_financial_answer("리노공업 종합 투자 매력도 평가해줘", "evaluate", False, evidence)
+        self.assertNotIn("• [2026.11.08", eval_ans)
+        self.assertNotIn("2659곳...", eval_ans)
+        self.assertEqual(validate_generated_answer(eval_ans, evidence), [])
+
+        # Also verify raw LLM bullet dump under 최근 소식 is refined into a clean summary
+        raw_llm_eval = (
+            "리노공업은 수익성이 개선되었습니다.\n\n"
+            "최근 소식:\n"
+            "• [2026.11.08 · 파이낸셜뉴스] 상장사 10곳 중 3곳 '연중 최저가': 지난주 증시 상장사 2659곳...\n"
+            "• [2026.11.08 · 데일리안] 코스피 급락에 연중 최저가...\n"
+        )
+        refined = verify_and_refine_answer(raw_llm_eval, "리노공업 평가해줘", "evaluate", evidence)
+        self.assertNotIn("• [2026.11.08", refined)
+        self.assertNotIn("2659곳...", refined)
+        self.assertIn("파이낸셜뉴스·데일리안 등 주요 보도에 따르면", refined)
 
 
 if __name__ == "__main__":

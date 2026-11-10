@@ -15,6 +15,7 @@ from backend.adapters.market_client import (
     COMPANY_NAME_MAP,
     search_krx_stock_sync,
 )
+from backend.services.term_glossary import match_glossary_terms, resolve_concept_entry
 
 THEME_SYNONYMS: Dict[str, List[str]] = {
     "semiconductor": ["반도체", "ai 반도체", "ai반도체", "hbm", "칩", "파운드리", "메모리", "패키징", "웨이퍼"],
@@ -401,9 +402,33 @@ def _match_companies_in_message(msg_lower: str) -> List[Dict[str, Any]]:
     return [c for _, c in matched_with_pos]
 
 
+_BARE_ACCEPTANCE_PHRASES = {
+    "응", "네", "예", "그래", "그래요", "좋아", "좋아요", "ㅇㅇ", "어", "웅",
+    "살펴볼래", "살펴볼래요", "살펴보자", "볼래", "볼래요",
+}
+_PENDING_ACCEPTANCE_PHRASES = _BARE_ACCEPTANCE_PHRASES | {
+    "알려줘", "알려주세요", "보여줘", "보여주세요",
+    "네 알려줘", "응 알려줘", "예 알려줘", "그래 알려줘", "좋아 알려줘",
+    "네 보여줘", "응 보여줘", "예 보여줘", "그래 보여줘", "좋아 보여줘",
+    "네 살펴볼래", "응 살펴볼래", "네 살펴볼래요", "부탁해", "그렇게 해줘",
+}
+_SHORT_REJECTION_OR_ACK_PHRASES = {
+    "아니", "아니요", "아뇨", "괜찮아", "괜찮아요", "괜찮습니다",
+    "됐어", "됐어요", "됐습니다", "안 볼래", "안볼래", "필요 없어", "필요없어",
+    "충분해", "충분해요", "아직 괜찮아", "그만", "패스", "넣어둬",
+    "아니 괜찮아", "아뇨 괜찮아요", "아니 됐어", "아뇨 됐어요",
+}
+
+
 def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, Any]:
     msg = (message or "").strip()
     msg_lower = msg.lower()
+    msg_norm = re.sub(r"\s+", " ", re.sub(r"[?？!！.,~]+", " ", msg_lower)).strip()
+
+    pending_action = current_context.get("pendingAction")
+    next_context = dict(current_context)
+    # Always consume/clear pendingAction on the next turn so stale proposals never resurrect
+    next_context["pendingAction"] = None
 
     is_canvas_explicit = any(
         w in msg_lower
@@ -435,15 +460,73 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     # 1. Match Companies (preserving order of appearance in message, substring-safe)
     matched_companies: List[Dict[str, Any]] = _match_companies_in_message(msg_lower)
 
+    # 1.1 Handle one-shot pendingAction acceptance/rejection and short confirm/decline before theme/stock fallback
+    if not matched_companies:
+        if (
+            msg_norm in _PENDING_ACCEPTANCE_PHRASES
+            and isinstance(pending_action, dict)
+            and pending_action.get("type") == "explore_theme"
+            and pending_action.get("themeId")
+        ):
+            target_tid = str(pending_action["themeId"])
+            effective_msg = str(pending_action.get("effectiveMessage") or f"{target_tid} 관련 대표 기업 알려줘")
+            topic_switched = bool(
+                current_context.get("themeId") and current_context.get("themeId") != target_tid
+            )
+            res = _resolve_theme_explore_batch(
+                theme_id=target_tid,
+                msg_lower=effective_msg.lower(),
+                current_context=current_context,
+                next_context=next_context,
+                is_follow_up=False,
+                topic_switched=topic_switched,
+                preferred_canvas_tab=preferred_canvas_tab,
+                is_canvas_explicit=is_canvas_explicit,
+            )
+            res["originalMessage"] = msg
+            res["effectiveMessage"] = effective_msg
+            return res
+
+        if msg_norm in _BARE_ACCEPTANCE_PHRASES and not pending_action:
+            return {
+                "nextContext": next_context,
+                "intent": "general",
+                "shortAck": "no_pending_proposal",
+                "targetThemeId": next_context.get("themeId"),
+                "targetCompanyIds": [],
+                "topicSwitched": False,
+                "preferredCanvasTab": preferred_canvas_tab,
+                "isCanvasExplicit": False,
+            }
+
+        if msg_norm in _SHORT_REJECTION_OR_ACK_PHRASES:
+            return {
+                "nextContext": next_context,
+                "intent": "general",
+                "shortAck": "proposal_declined" if pending_action else "ack_only",
+                "targetThemeId": next_context.get("themeId"),
+                "targetCompanyIds": [],
+                "topicSwitched": False,
+                "preferredCanvasTab": preferred_canvas_tab,
+                "isCanvasExplicit": False,
+            }
+
+    # Strip leading rejection interjection when followed by an explicit request (e.g., "아니 삼성전자 분석해줘")
+    msg_intent_lower = re.sub(
+        r"^(?:아니요|아니|아뇨|괜찮아요|괜찮아|괜찮고|됐고|됐어)\s*[,，]?\s*",
+        "",
+        msg_lower,
+    ).strip() or msg_lower
+
     # 2. Match Themes
     matched_theme = None
     for t in THEMES:
         tid = t["id"]
         synonyms = THEME_SYNONYMS.get(tid, [])
         if (
-            t["name"].lower() in msg_lower
-            or tid.lower() in msg_lower
-            or any(k in msg_lower for k in synonyms)
+            t["name"].lower() in msg_intent_lower
+            or tid.lower() in msg_intent_lower
+            or any(k in msg_intent_lower for k in synonyms)
         ):
             matched_theme = t
             break
@@ -452,63 +535,97 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     is_broad_theme_query = (
         (
             any(
-                w in msg_lower
+                w in msg_intent_lower
                 for w in [
                     "어떤 테마", "유망한 테마", "테마 추천", "살펴볼 만한 테마", "주목받는 테마",
                     "주목받고 있", "전체 테마", "관심 가질 만한 테마", "관심 가질만한 테마",
                     "주목할 테마", "테마주 알려줘", "테마 알려줘", "테마주 추천", "무슨 테마", "요즘 테마",
                 ]
             )
-            or ("테마" in msg_lower and any(w in msg_lower for w in ["알려줘", "추천", "어때", "뭐가", "무엇", "요즘", "관심"]))
+            or ("테마" in msg_intent_lower and any(w in msg_intent_lower for w in ["알려줘", "추천", "어때", "뭐가", "무엇", "요즘", "관심", "뭐야"]))
         )
         and not matched_company_in_list(matched_companies)
         and not matched_theme
     )
 
-    # If no catalog company matched, no theme matched, and not a broad theme query, check external KRX stock
-    if not matched_companies and not matched_theme and not is_broad_theme_query:
-        matched_companies = _try_resolve_external_krx_stock(msg, msg_lower)
-
-    matched_company = matched_companies[0] if matched_companies else None
-
-    # 3. Check for Greetings, System/Data-Mode Meta Questions, Concept Questions, Broad Theme Discovery
     is_greeting_or_meta = any(
-        w in msg_lower
+        w in msg_intent_lower
         for w in [
             "안녕", "반가워", "반갑", "하이", "hello", "hi",
             "넌 누구", "누구야", "무슨 기능", "도움말", "사용법",
-            "mock", "모크", "목데이터", "가짜 데이터", "실제 데이터", "무슨 데이터", "어디 데이터", "데이터 출처",
+            "mock", "모크", "목데이터", "가짜 데이터", "실제 데이터", "무슨 데이터", "어디 데이터", "데이터 출처", "자료 출처", "출처가 뭐",
             "고마워", "감사합니다", "오케이", "알겠어",
         ]
-    ) and not matched_company and not matched_theme
-
-    is_concept_query = (
-        any(
-            w in msg_lower
-            for w in [
-                "per이 뭐", "per가 뭐", "pbr이 뭐", "pbr가 뭐", "roe가 뭐", "roe이 뭐",
-                "eps가 뭐", "eps이 뭐", "bps가 뭐", "bps이 뭐",
-                "부채비율이 뭐", "영업이익률이 뭐",
-            ]
-        )
-        or (
-            any(w in msg_lower for w in ["뭐야", "무엇", "뜻", "개념", "설명해"])
-            and any(k in msg_lower for k in ["per", "pbr", "roe", "eps", "bps", "부채비율", "영업이익률"])
-            and not has_fin_keyword
-        )
-    ) and not matched_company
+    ) and not matched_companies and not matched_theme
 
     is_summary_keyword = any(
-        w in msg_lower
+        w in msg_intent_lower
         for w in [
             "세 줄", "세줄", "3줄", "한 줄", "한줄", "한 문장",
             "다시 요약", "짧게 요약", "핵심만 요약", "간단히 요약", "요약해줘", "요약해 줘", "쉽게 요약",
         ]
     )
 
-    next_context = dict(current_context)
+    # Mask financial metric names that contain '영업이익', '주가', '주식' as substrings before checking stock target keywords
+    masked_for_stock_target = re.sub(
+        r"영업이익률|주가수익비율|주가순자산비율|주당순이익|주당순자산(?:가치)?|주식\s*할\s*때|주식\s*시장|주식\s*용어|주식\s*기초",
+        " ",
+        msg_intent_lower,
+    )
+    has_stock_target_keyword = any(
+        w in masked_for_stock_target
+        for w in [
+            "관련주", "대표주", "테마주", "수혜주", "대장주", "상장주", "상장사", "상장기업",
+            "종목", "기업", "회사", "후보", "실적", "재무", "매출", "영업이익", "순이익",
+            "현재가", "시세", "주가", "시가총액", "시총",
+        ]
+    )
 
-    if is_greeting_or_meta:
+    matched_glossary = match_glossary_terms(msg_intent_lower) if not matched_companies else []
+    has_concept_comparison_cue = any(
+        w in msg_intent_lower for w in ["차이", "비교", "다른 점", "다른점", "구분", "vs", "어떻게 달라"]
+    )
+    has_definition_cue = any(
+        w in msg_intent_lower
+        for w in [
+            "뭐야", "뭔가", "무엇", "뭔지", "뜻", "개념", "의미", "정의",
+            "이란", "란?", "란 ", "알려", "설명", "소개", "원리",
+        ]
+    )
+    has_general_term_pattern = bool(
+        re.search(
+            r"(?:이\s*뭐야|가\s*뭐야|은\s*뭐야|는\s*뭐야|이\s*뭔가요|가\s*뭔가요|은\s*뭔가요|는\s*뭔가요|이\s*무엇|가\s*무엇|은\s*무엇|는\s*무엇|이란\s*뭐|란\s*뭐|이란\?|란\?|이란\s*무엇|란\s*무엇|의?\s*뜻이?\s*뭐|의?\s*개념이?\s*뭐|뜻\s*알려|개념\s*알려|개념\s*설명|뜻\s*설명)",
+            msg_intent_lower,
+        )
+    )
+    is_concept_deep_dive = (
+        current_context.get("intent") == "concept"
+        and any(p in msg_intent_lower for p in _DEEP_DIVE_EXCLUSION_PATTERNS)
+        and not has_stock_target_keyword
+    )
+
+    is_concept_query = (
+        not matched_companies
+        and not is_broad_theme_query
+        and not is_greeting_or_meta
+        and not is_summary_keyword
+        and not has_stock_target_keyword
+        and "테마" not in msg_intent_lower
+        and (
+            is_concept_deep_dive
+            or (len(matched_glossary) >= 2 and (has_concept_comparison_cue or has_definition_cue))
+            or (len(matched_glossary) == 1 and (has_definition_cue or msg.endswith("?")))
+            or (has_general_term_pattern and not _is_follow_up_explore_query(msg_intent_lower, current_context))
+        )
+    )
+
+    # If no catalog company matched, no theme matched, and not a broad theme or concept query, check external KRX stock
+    if not matched_companies and not matched_theme and not is_broad_theme_query and not is_concept_query:
+        matched_companies = _try_resolve_external_krx_stock(msg, msg_intent_lower)
+
+    matched_company = matched_companies[0] if matched_companies else None
+
+    if is_greeting_or_meta and not matched_company:
         return {
             "nextContext": next_context,
             "intent": "general",
@@ -519,7 +636,11 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             "isCanvasExplicit": False,
         }
 
-    if is_concept_query:
+    if is_concept_query and not matched_company:
+        concept_info = resolve_concept_entry(msg, current_context)
+        next_context["intent"] = "concept"
+        next_context["conceptKey"] = concept_info.get("conceptKey")
+        next_context["pendingAction"] = concept_info.get("pendingAction")
         return {
             "nextContext": next_context,
             "intent": "concept",
@@ -528,6 +649,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             "topicSwitched": False,
             "preferredCanvasTab": preferred_canvas_tab,
             "isCanvasExplicit": False,
+            "conceptInfo": concept_info,
         }
 
     if is_broad_theme_query:
@@ -550,22 +672,23 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         }
 
     is_compare_keyword = any(
-        w in msg_lower for w in ["비교", "어느", "누가", "vs", "차이", "경쟁", "대비", "양사", "두 기업", "둘 중"]
+        w in msg_intent_lower for w in ["비교", "어느", "누가", "vs", "차이", "경쟁", "대비", "양사", "두 기업", "둘 중"]
     )
     # Comparing a company with its prior period is not a request for another company.
-    period_comparison = re.search(r"전년|전분기|작년|지난해|20\d{2}", msg_lower)
-    peer_comparison = any(w in msg_lower for w in ["경쟁사", "동종", "다른 기업", "두 기업", "둘 중"])
+    period_comparison = re.search(r"전년|전분기|작년|지난해|20\d{2}", msg_intent_lower)
+    peer_comparison = any(w in msg_intent_lower for w in ["경쟁사", "동종", "다른 기업", "두 기업", "둘 중"])
     if period_comparison and len(matched_companies) <= 1 and not peer_comparison:
         is_compare_keyword = False
     is_evaluate_keyword = any(
-        w in msg_lower
+        w in msg_intent_lower
         for w in [
-            "평가", "어때", "괜찮", "전망", "투자", "매력", "매력도", "결론", "의견",
+            "평가", "어때", "괜찮을까", "괜찮나", "괜찮은지", "사도 괜찮", "투자해도 괜찮", "괜찮아?",
+            "전망", "투자", "매력", "매력도", "결론", "의견",
             "생각", "판단", "살까", "사도", "좋을까", "어떨까", "장단점", "강점", "리스크 평가",
         ]
     )
     is_analyze_keyword = any(
-        w in msg_lower
+        w in msg_intent_lower
         for w in [
             "실적", "재무", "매출", "영업이익", "수익성", "성장", "뉴스", "추이", "이유", "원인", "왜",
             "분석", "주가", "시세", "현재가", "얼마", "시총", "시가총액", "per", "pbr", "roe", "부채",
@@ -573,7 +696,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         ]
     )
     is_follow_up_explore = _is_follow_up_explore_query(
-        msg_lower,
+        msg_intent_lower,
         current_context,
         has_analyze_or_eval_keyword=(is_analyze_keyword or is_evaluate_keyword),
         is_compare_keyword=is_compare_keyword,

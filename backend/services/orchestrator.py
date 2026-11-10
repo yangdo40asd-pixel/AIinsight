@@ -13,6 +13,14 @@ from uuid import uuid4
 from typing import Any, Dict, List, Optional
 from backend.adapters.catalog import THEMES, COMPANIES, COMPANIES_LIST
 from backend.services.context_resolver import DEFAULT_REAL_PEER_MAP, resolve_context
+from backend.services.term_glossary import resolve_concept_entry
+from backend.services.conversation_history import compute_conversation_title
+from backend.services.attachment_service import (
+    prepare_turn_attachments,
+    is_document_summary_intent,
+    is_reattachment_needed_query,
+    summarize_attached_documents,
+)
 from backend.services.financial_service import plan_evidence
 from backend.services.financial_periods import requested_periods, row_matches_period
 from backend.llm.groq_engine import generate_groq_response
@@ -267,8 +275,19 @@ def synthesize_dynamic_financial_answer(
     msg_lower = (message or "").strip().lower()
     live_quotes = evidence.get("liveQuotes") or {}
 
-    # 1. General Greeting / System / Data Source Meta Question
+    # 1. General Greeting / System / Data Source Meta Question / Short Confirmation or Rejection / Attachment Summary
     if intent == "general":
+        if evidence.get("reattachmentNotice"):
+            return str(evidence["reattachmentNotice"])
+        if evidence.get("documentSummaryText"):
+            return str(evidence["documentSummaryText"])
+        short_ack = evidence.get("shortAck")
+        if short_ack == "proposal_declined":
+            return "네, 관련 종목 탐색은 생략하겠습니다. 다른 궁금한 용어나 상장 기업·테마가 있으시면 언제든 말씀해 주세요."
+        if short_ack == "ack_only":
+            return "네, 확인했습니다. 추가로 궁금한 종목이나 산업 테마, 금융 용어가 생기면 언제든 편하게 질문해 주세요."
+        if short_ack == "no_pending_proposal":
+            return "네, 듣고 있습니다. 살펴보고 싶은 상장 기업명이나 산업 테마, 또는 궁금한 금융 용어를 말씀해 주세요."
         if any(w in msg_lower for w in ["mock", "모크", "목데이터", "가짜", "실제 데이터", "무슨 데이터", "어디 데이터", "출처"]):
             return (
                 "현재 네이버 증권에서 시세·재무·뉴스 자료를 조회합니다.\n"
@@ -284,61 +303,12 @@ def synthesize_dynamic_financial_answer(
             "• 아래 추천 질문을 눌러보시거나 궁금한 종목명·테마를 자유롭게 입력해 보세요."
         )
 
-    # 2. Financial Concept Explanation (EPS, BPS, PER, PBR, ROE, Debt Ratio, Operating Margin) — CT-05, CT-06, L01
+    # 2. Industry & Financial Term / Concept Explanation (Plan 08 Step 1: P08-01 ~ P08-06, P08-16, P08-18)
     if intent == "concept":
-        if "eps" in msg_lower:
-            return (
-                "EPS(주당순이익, Earnings Per Share)는 기업이 일정 기간 벌어들인 당기순이익을 유통 주식수로 나눈 값으로, 주식 1주가 창출한 순이익 규모를 나타냅니다.\n"
-                "• 산출 공식: EPS(원) = 당기순이익 ÷ 발행주식수\n"
-                "• 해석 기준: EPS가 꾸준히 증가하면 기업의 주당 이익 창출력이 높아지고 있음을 의미하며, 주가수익비율(PER = 주가 ÷ EPS)을 계산하는 기초 지표로 활용됩니다.\n"
-                "• 주의할 점: 일회성 처분이익이나 평가손실로 당기순이익이 일시 변동할 수 있으므로 영업이익 추이를 함께 확인해야 합니다."
-            )
-        if "bps" in msg_lower:
-            return (
-                "BPS(주당순자산가치, Book-value Per Share)는 기업의 총자산에서 총부채를 차감한 순자산(자본총계)을 발행주식수로 나눈 값입니다.\n"
-                "• 산출 공식: BPS(원) = 순자산(자본총계) ÷ 발행주식수\n"
-                "• 해석 기준: 기업이 활동을 중단하고 자산을 주주에게 배분할 때 1주당 돌아가는 장부상 가치를 뜻하며, 주가순자산비율(PBR = 주가 ÷ BPS) 산출의 기준이 됩니다.\n"
-                "• 주의할 점: 무형자산 비중이나 자산 재평가 여부에 따라 실제 청산가치와 차이가 날 수 있으므로 ROE(자기자본이익률)와 함께 살펴보아야 합니다."
-            )
-        if "per" in msg_lower and "pbr" in msg_lower:
-            return (
-                "PER(주가수익비율)과 PBR(주가순자산비율)은 주식이 기업의 이익·자산 대비 어느 수준에 거래되는지 보여주는 대표 가치평가 지표입니다.\n"
-                "• PER(주가수익비율 = 주가 ÷ 주당순이익 EPS): 기업이 1년간 벌어들이는 순이익 대비 시가총액이 몇 배인지 나타냅니다. 성장 기대감이 높은 업종일수록 높게 형성되며, 일시적 순이익 급감 시 왜곡될 수 있어 영업이익 추이를 함께 봐야 합니다.\n"
-                "• PBR(주가순자산비율 = 주가 ÷ 주당순자산 BPS): 기업의 장부상 순자산(자본총계) 대비 주가 수준을 뜻합니다. PBR 1배 미만은 주가가 순자산보다 낮은 상태를 의미합니다.\n"
-                "• 함께 보는 법: 자본효율성 지표인 ROE(자기자본이익률)가 높으면서 PER·PBR이 동종 업계 평균 대비 합리적인지 나란히 비교하는 것이 정석입니다."
-            )
-        if "pbr" in msg_lower:
-            return (
-                "PBR(주가순자산비율)은 현재 주가를 1주당 순자산(BPS, 장부가치)으로 나눈 가치평가 지표입니다.\n"
-                "• 산출 공식: PBR(배) = 현재 주가 ÷ 주당순자산(BPS) = 시가총액 ÷ 자본총계\n"
-                "• 해석 기준: PBR이 1배 미만이면 주가가 장부상 순자산보다 낮게 거래되는 상태이며, 자본효율성(ROE)이 높은 성장 기업은 1배 이상의 프리미엄을 적용받습니다.\n"
-                "• 주의할 점: 업종별 자본 집약도에 따라 적정 PBR 수준이 다르므로 동종 업계 평균 및 ROE 추이와 함께 비교해야 합니다."
-            )
-        if "roe" in msg_lower:
-            return (
-                "ROE(자기자본이익률)는 기업이 자기자본을 활용해 1년간 얼마만큼의 당기순이익을 벌어들였는지 나타내는 대표 수익성 지표입니다.\n"
-                "• 산출 공식: ROE(%) = (당기순이익 ÷ 평균 자기자본) × 100\n"
-                "• 해석 기준: ROE가 높을수록 주주 자본을 효율적으로 운용해 이익을 내고 있음을 뜻하며, PBR과 PER을 연결하는 핵심 지표입니다.\n"
-                "• 주의할 점: 차입금(부채)을 과도하게 늘려도 자기자본 비중이 작아져 ROE가 높아질 수 있으므로 부채비율과 영업이익률을 함께 점검해야 합니다."
-            )
-        if "부채비율" in msg_lower:
-            return (
-                "부채비율은 기업의 자기자본(자본총계) 대비 타인자본(부채총계)의 비율을 나타내는 재무안정성 지표입니다.\n"
-                "• 산출 공식: 부채비율(%) = (부채총계 ÷ 자본총계) × 100\n"
-                "• 해석 기준: 통상 100% 이하를 안정적인 수준으로 보지만, 대규모 설비투자가 진행되는 제조·인프라 업종은 업종 평균 및 이자보상배율(영업이익 ÷ 이자비용)을 함께 확인해야 합니다."
-            )
-        if "영업이익률" in msg_lower:
-            return (
-                "영업이익률은 매출액 대비 본업에서 남긴 영업이익의 비중을 나타내는 핵심 수익성 지표입니다.\n"
-                "• 산출 공식: 영업이익률(%) = (영업이익 ÷ 매출액) × 100\n"
-                "• 해석 기준: 매출 외형이 커질 때 고정비 부담이 완화되며 영업이익률이 상승하는지(영업레버리지 효과) 확인하는 데 활용됩니다."
-            )
-        return (
-            "PER(주가수익비율)은 현재 주가를 1주당 순이익(EPS)으로 나눈 수익가치 평가 지표입니다.\n"
-            "• 산출 공식: PER(배) = 현재 주가 ÷ 주당순이익(EPS) = 시가총액 ÷ 당기순이익\n"
-            "• 해석 기준: 기업이 연간 벌어들이는 순이익 대비 시가총액이 몇 배에 거래되는지 보여주며, 성장 기대감이 높은 업종일수록 상대적으로 높은 PER에 거래됩니다.\n"
-            "• 해석 시 유의점: PER이 낮다고 무조건 저평가이거나 높다고 무조건 고평가인 것은 아닙니다. 경기 저점이나 일시적 비용 반영으로 분모인 순이익(EPS)이 급감한 해에는 PER이 수백~수천 배로 왜곡될 수 있으므로, 반드시 동종 업종 평균 및 영업이익·PBR 추이를 함께 비교해야 합니다."
-        )
+        concept_info = evidence.get("conceptInfo") or resolve_concept_entry(message)
+        if concept_info and concept_info.get("answerText"):
+            return str(concept_info["answerText"])
+        return "지금은 이 용어의 설명을 제공하기 어렵습니다. 잠시 후 다시 물어봐 주세요."
 
     # 3. Clarification for ambiguous pronoun follow-up after comparing multiple companies (CT-07)
     if intent == "clarify":
@@ -670,6 +640,16 @@ def build_suggestions(intent: str, evidence: Dict[str, Any]) -> List[Dict[str, s
     if not active_list and previous_companies:
         active_list = [c for c in previous_companies if not c.get("isVirtual")] or previous_companies
 
+    if intent == "concept":
+        concept_info = evidence.get("conceptInfo")
+        if concept_info and concept_info.get("suggestions"):
+            return list(concept_info["suggestions"])
+        req_msg = str(evidence.get("requestMessage") or "")
+        if req_msg:
+            resolved_c = resolve_concept_entry(req_msg)
+            if resolved_c.get("suggestions"):
+                return list(resolved_c["suggestions"])
+
     if intent in ("general", "concept", "broad_theme"):
         if theme and intent == "general":
             theme_comps = active_list or [
@@ -782,180 +762,382 @@ def build_suggestions(intent: str, evidence: Dict[str, Any]) -> List[Dict[str, s
     ]
 
 
+def _build_attachment_reference_note(evidence: Dict[str, Any]) -> str:
+    turn_atts = evidence.get("_turnAttachments") or []
+    if not turn_atts:
+        return ""
+    att_names = ", ".join(a["filename"] for a in turn_atts if a.get("filename"))
+    notes: List[str] = []
+    for a in turn_atts:
+        first_line = next((ln.strip() for ln in str(a.get("text") or "").splitlines() if ln.strip()), "")
+        if first_line:
+            notes.append(f"{a.get('filename', '첨부 문서')}({first_line[:120]})")
+    detail = " / ".join(notes) if notes else att_names
+    return (
+        f"첨부 문서 참고 ({att_names}):\n"
+        f"사용자가 첨부한 문서 {detail} 내용을 참고 맥락으로 반영했으며, "
+        f"위의 시세·재무 수치는 공식 조회 자료를 기준으로 구분해 표시했습니다."
+    )
+
+
 async def process_chat_message(
     message: str,
     conversation_id: Optional[str] = None,
     client_context: Optional[Dict[str, Any]] = None,
+    session_id: Optional[str] = None,
+    attachments: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    conversation = await conversation_repo.get_or_create_conversation(conversation_id)
+    runtime_attachments: List[Dict[str, Any]] = []
+    attachment_meta_list: List[Dict[str, Any]] = []
+    if attachments:
+        att_prep = prepare_turn_attachments(attachments)
+        if not att_prep.get("ok"):
+            return {
+                "error": str(att_prep.get("error") or "첨부 파일을 처리할 수 없습니다."),
+                "conversationId": conversation_id or "",
+            }
+        runtime_attachments = att_prep.get("attachments") or []
+        attachment_meta_list = att_prep.get("metadata") or []
+
+    raw_message = (message or "").strip()
+    if not raw_message and runtime_attachments:
+        raw_message = "첨부한 문서를 요약해줘"
+    message = raw_message
+
+    try:
+        conversation = await conversation_repo.get_or_create_conversation(conversation_id, session_id=session_id)
+    except PermissionError as exc:
+        return {
+            "error": str(exc),
+            "forbidden": True,
+            "conversationId": conversation_id or "",
+        }
     conv_id = conversation["id"]
 
-    if client_context:
-        await conversation_repo.update_context(conv_id, client_context)
-        conversation = await conversation_repo.get_or_create_conversation(conv_id)
+    if not conversation_repo.try_acquire_conversation_lock(conv_id):
+        return {
+            "error": "이전 질문의 답변을 생성하고 있습니다. 잠시만 기다려 주세요.",
+            "busy": True,
+            "conversationId": conv_id,
+        }
 
-    prior_messages = list(conversation.get("messages") or [])
+    try:
+        if client_context:
+            await conversation_repo.update_context(conv_id, client_context)
+            conversation = await conversation_repo.get_or_create_conversation(conv_id, session_id=session_id)
 
-    resolution = resolve_context(message, conversation["context"])
-    intent = resolution["intent"]
-    target_theme_id = resolution["targetThemeId"]
-    target_company_ids = resolution["targetCompanyIds"]
-    candidate_company_ids = resolution.get("candidateCompanyIds") or []
-    previous_company_ids = resolution.get("previousCompanyIds") or []
-    is_follow_up_explore = bool(resolution.get("isFollowUpExplore", False))
-    candidate_exhausted = bool(resolution.get("candidateExhausted", False))
-    topic_switched = resolution["topicSwitched"]
-    preferred_canvas_tab = resolution["preferredCanvasTab"]
-    is_canvas_explicit = bool(resolution.get("isCanvasExplicit", False))
+        prior_messages = list(conversation.get("messages") or [])
+        had_prior_attachments = any(bool(m.get("attachments")) for m in prior_messages)
+        reattachment_needed = is_reattachment_needed_query(
+            message, bool(runtime_attachments), had_prior_attachments
+        )
+        doc_summary_only = is_document_summary_intent(message, bool(runtime_attachments))
 
-    await conversation_repo.update_context(conv_id, resolution["nextContext"])
+        if reattachment_needed or doc_summary_only:
+            intent = "general"
+            target_theme_id = conversation["context"].get("themeId")
+            target_company_ids: List[str] = []
+            candidate_company_ids: List[str] = []
+            previous_company_ids: List[str] = []
+            is_follow_up_explore = False
+            candidate_exhausted = False
+            topic_switched = False
+            preferred_canvas_tab = "overview"
+            is_canvas_explicit = False
+            effective_message = message
+            short_ack = None
+            concept_info = None
+            next_context = deepcopy(conversation["context"])
+            next_context["intent"] = "general"
+            await conversation_repo.update_context(conv_id, next_context)
+        else:
+            resolution = resolve_context(message, conversation["context"])
+            intent = resolution["intent"]
+            target_theme_id = resolution["targetThemeId"]
+            target_company_ids = resolution["targetCompanyIds"]
+            candidate_company_ids = resolution.get("candidateCompanyIds") or []
+            previous_company_ids = resolution.get("previousCompanyIds") or []
+            is_follow_up_explore = bool(resolution.get("isFollowUpExplore", False))
+            candidate_exhausted = bool(resolution.get("candidateExhausted", False))
+            topic_switched = resolution["topicSwitched"]
+            preferred_canvas_tab = resolution["preferredCanvasTab"]
+            is_canvas_explicit = bool(resolution.get("isCanvasExplicit", False))
+            effective_message = str(resolution.get("effectiveMessage") or message)
+            short_ack = resolution.get("shortAck")
+            concept_info = resolution.get("conceptInfo")
+            await conversation_repo.update_context(conv_id, resolution["nextContext"])
 
-    user_msg_id = f"msg-user-{int(time.time() * 1000)}"
-    await conversation_repo.append_message(
-        conv_id,
-        {
+        user_msg_id = f"msg-user-{int(time.time() * 1000)}"
+        user_msg_record: Dict[str, Any] = {
             "id": user_msg_id,
             "role": "user",
             "content": message,
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        },
-    )
+        }
+        if attachment_meta_list:
+            user_msg_record["attachments"] = deepcopy(attachment_meta_list)
+        await conversation_repo.append_message(conv_id, user_msg_record)
 
-    evidence = None
-    reuse_previous_answer = False
-    previous_answer = next((m for m in reversed(prior_messages) if m.get("role") == "assistant"), {})
-    if intent == "summary" and previous_answer.get("resultId"):
-        previous_result = await analysis_result_repo.get_result(previous_answer["resultId"])
-        previous_ids = [c["id"] for c in (previous_result or {}).get("companies", [])]
-        requested = requested_periods(message)
-        comparison = (previous_result or {}).get('comparison')
-        same_periods = True  # Preserve the existing single-company reuse policy.
-        if requested and isinstance(comparison, dict):
-            selection = comparison.get('selection') or {}
-            # A legacy comparison without selection still reuses ordinary
-            # summaries. An explicit period needs a fresh, verifiable selection.
-            same_periods = False
-            if isinstance(selection, dict):
-                selected = [p for p in (selection.get('fromPeriod'), selection.get('toPeriod')) if p]
-                same_periods = requested == selection.get('requested') or (
-                    len(requested[-2:]) == len(selected)
-                    and all(row_matches_period({'period': period, 'periodType': selection.get('periodType')}, wanted)
-                            and ('Q' in wanted or selection.get('periodType') == 'annual')
-                            for period, wanted in zip(selected, requested[-2:])))
-        if previous_result and set(previous_ids) == set(target_company_ids) and same_periods:
-            evidence = deepcopy(previous_result)
-            reuse_previous_answer = True
-    if evidence is None:
-        if is_follow_up_explore or candidate_exhausted or previous_company_ids:
-            try:
+        evidence = None
+        reuse_previous_answer = False
+        previous_answer = next((m for m in reversed(prior_messages) if m.get("role") == "assistant"), {})
+
+        if reattachment_needed:
+            evidence = {
+                "intent": "general",
+                "theme": None,
+                "companies": [],
+                "financials": [],
+                "news": [],
+                "sources": [],
+                "liveQuotes": {},
+                "isLive": False,
+                "reattachmentNotice": (
+                    "첨부 문서는 업로드한 해당 질문 턴에서만 일회성으로 사용되며 서버나 대화 기록에 원문이 저장되지 않습니다. "
+                    "이전 첨부 파일에 대해 추가로 질문하시려면 파일을 다시 첨부해 주세요."
+                ),
+            }
+        elif doc_summary_only:
+            doc_summary_text = summarize_attached_documents(runtime_attachments, effective_message)
+            evidence = {
+                "intent": "general",
+                "theme": None,
+                "companies": [],
+                "financials": [],
+                "news": [],
+                "sources": [
+                    {
+                        "id": f"att-src-{i}",
+                        "sourceId": f"att-src-{i}",
+                        "type": "attachment",
+                        "title": f"사용자 첨부 문서 ({att['filename']})",
+                        "shortLabel": f"사용자 첨부 문서 · {att['filename']}",
+                        "publisher": "사용자 직접 첨부 (외부 검증 출처 아님)",
+                        "date": "현재 턴 일회성 참고",
+                        "snippet": "첨부 파일 내용은 현재 질문 답변에만 일회성으로 사용되며 공식 공시·보도 출처가 아닙니다.",
+                    }
+                    for i, att in enumerate(runtime_attachments)
+                ],
+                "liveQuotes": {},
+                "isLive": False,
+                "documentSummaryText": doc_summary_text,
+            }
+        elif intent == "summary" and previous_answer.get("resultId"):
+            previous_result = await analysis_result_repo.get_result(previous_answer["resultId"])
+            previous_ids = [c["id"] for c in (previous_result or {}).get("companies", [])]
+            requested = requested_periods(effective_message)
+            comparison = (previous_result or {}).get('comparison')
+            same_periods = True  # Preserve the existing single-company reuse policy.
+            if requested and isinstance(comparison, dict):
+                selection = comparison.get('selection') or {}
+                same_periods = False
+                if isinstance(selection, dict):
+                    selected = [p for p in (selection.get('fromPeriod'), selection.get('toPeriod')) if p]
+                    same_periods = requested == selection.get('requested') or (
+                        len(requested[-2:]) == len(selected)
+                        and all(row_matches_period({'period': period, 'periodType': selection.get('periodType')}, wanted)
+                                and ('Q' in wanted or selection.get('periodType') == 'annual')
+                                for period, wanted in zip(selected, requested[-2:])))
+            if previous_result and set(previous_ids) == set(target_company_ids) and same_periods:
+                evidence = deepcopy(previous_result)
+                reuse_previous_answer = True
+
+        if evidence is None:
+            if is_follow_up_explore or candidate_exhausted or previous_company_ids:
+                try:
+                    evidence = await plan_evidence(
+                        intent, target_theme_id, target_company_ids,
+                        candidate_company_ids=candidate_company_ids,
+                        request_message=effective_message,
+                        previous_company_ids=previous_company_ids,
+                        is_follow_up_explore=is_follow_up_explore,
+                        candidate_exhausted=candidate_exhausted,
+                    )
+                except TypeError:
+                    evidence = await plan_evidence(
+                        intent, target_theme_id, target_company_ids,
+                        candidate_company_ids=candidate_company_ids,
+                        request_message=effective_message,
+                    )
+            else:
                 evidence = await plan_evidence(
                     intent, target_theme_id, target_company_ids,
                     candidate_company_ids=candidate_company_ids,
-                    request_message=message,
-                    previous_company_ids=previous_company_ids,
-                    is_follow_up_explore=is_follow_up_explore,
-                    candidate_exhausted=candidate_exhausted,
+                    request_message=effective_message,
                 )
-            except TypeError:
-                evidence = await plan_evidence(
-                    intent, target_theme_id, target_company_ids,
-                    candidate_company_ids=candidate_company_ids,
-                    request_message=message,
-                )
-        else:
-            evidence = await plan_evidence(
-                intent, target_theme_id, target_company_ids,
-                candidate_company_ids=candidate_company_ids,
-                request_message=message,
+
+        evidence["intent"] = intent
+        evidence["requestMessage"] = effective_message
+        evidence["originalMessage"] = message
+        if short_ack:
+            evidence["shortAck"] = short_ack
+        if concept_info:
+            evidence["conceptInfo"] = concept_info
+        if runtime_attachments:
+            evidence["_turnAttachments"] = runtime_attachments
+            evidence["_turnAttachmentTexts"] = [a["text"] for a in runtime_attachments]
+            if not doc_summary_only:
+                existing_sources = list(evidence.get("sources") or [])
+                for i, att in enumerate(runtime_attachments):
+                    existing_sources.append({
+                        "id": f"att-src-{i}",
+                        "type": "attachment",
+                        "title": f"사용자 첨부 문서 ({att['filename']})",
+                        "shortLabel": f"사용자 첨부 문서 · {att['filename']}",
+                        "publisher": "사용자 직접 첨부 (외부 검증 출처 아님)",
+                        "date": "현재 턴 일회성 참고",
+                        "snippet": "첨부 파일 내용은 현재 질문 답변에만 일회성으로 사용되며 공식 공시·보도 출처가 아닙니다.",
+                    })
+                evidence["sources"] = existing_sources
+
+        if intent == "summary":
+            evidence["previousAnswer"] = previous_answer.get("content", "") if reuse_previous_answer else ""
+            evidence["previousSections"] = deepcopy(previous_answer.get("answerSections") or []) if reuse_previous_answer else ""
+            evidence["previousQuestion"] = next((m.get("content", "") for m in reversed(prior_messages) if m.get("role") == "user"), "") if reuse_previous_answer else ""
+
+        # For clarify, candidate exhaustion, short ack, known glossary terms, document summary, or failed fetch, use deterministic response directly; otherwise call Groq and verify
+        groq_out = None
+        calculated_profit = uses_calculated_profit_explanation(effective_message, intent, evidence)
+        incompatible_comparison = (evidence.get("comparison") or {}).get("comparable") is False
+        is_known_concept = bool(intent == "concept" and concept_info and concept_info.get("isKnownGlossaryTerm"))
+        if (
+            not evidence.get("fetchFailed")
+            and not evidence.get("candidateExhausted")
+            and not calculated_profit
+            and not incompatible_comparison
+            and not short_ack
+            and not is_known_concept
+            and not reattachment_needed
+            and not doc_summary_only
+            and intent not in ("clarify", "broad_theme", "summary")
+        ):
+            groq_out = await generate_groq_response(
+                user_message=effective_message,
+                intent=intent,
+                topic_switched=topic_switched,
+                evidence=evidence,
+                history=prior_messages,
             )
-    evidence["intent"] = intent
-    if intent == "summary":
-        evidence["previousAnswer"] = previous_answer.get("content", "") if reuse_previous_answer else ""
-        evidence["previousSections"] = deepcopy(previous_answer.get("answerSections") or []) if reuse_previous_answer else ""
-        evidence["previousQuestion"] = next((m.get("content", "") for m in reversed(prior_messages) if m.get("role") == "user"), "") if reuse_previous_answer else ""
 
-    # For clarify, candidate exhaustion, or failed fetch, use deterministic response directly; otherwise call Groq and verify
-    groq_out = None
-    calculated_profit = uses_calculated_profit_explanation(message, intent, evidence)
-    incompatible_comparison = (evidence.get("comparison") or {}).get("comparable") is False
-    if (
-        not evidence.get("fetchFailed")
-        and not evidence.get("candidateExhausted")
-        and not calculated_profit
-        and not incompatible_comparison
-        and intent not in ("clarify", "concept", "broad_theme", "summary")
-    ):
-        groq_out = await generate_groq_response(
-            user_message=message,
-            intent=intent,
-            topic_switched=topic_switched,
-            evidence=evidence,
-            history=prior_messages,
+        if groq_out and groq_out.get("text"):
+            raw_answer = groq_out["text"]
+            gen_meta = {
+                "mode": "groq",
+                "model": groq_out.get("model", "openai/gpt-oss-20b"),
+            }
+        else:
+            raw_answer = synthesize_dynamic_financial_answer(
+                message=effective_message,
+                intent=intent,
+                topic_switched=topic_switched,
+                evidence=evidence,
+            )
+            gen_meta = {
+                "mode": "rule_based",
+                "model": "deterministic-financial-engine",
+            }
+            if calculated_profit:
+                gen_meta["reason"] = "calculated_financial_change"
+            elif incompatible_comparison:
+                gen_meta["reason"] = "incompatible_comparison"
+            elif evidence.get("candidateExhausted"):
+                gen_meta["reason"] = "candidate_exhausted"
+            elif short_ack:
+                gen_meta["reason"] = f"short_ack:{short_ack}"
+            elif is_known_concept:
+                gen_meta["reason"] = "verified_glossary_term"
+            elif doc_summary_only:
+                gen_meta["reason"] = "document_summary"
+            elif reattachment_needed:
+                gen_meta["reason"] = "reattachment_needed"
+            if groq_out:
+                gen_meta["reason"] = groq_out.get("mode", "empty_response")
+                gen_meta["validationErrors"] = groq_out.get("validationErrors", [])
+                gen_meta["providerStatus"] = groq_out.get("status")
+                gen_meta["providerErrors"] = groq_out.get("providerErrors", [])
+                gen_meta["retryAfter"] = groq_out.get("retryAfter")
+
+        answer_text = verify_and_refine_answer(raw_answer, effective_message, intent, evidence)
+        if runtime_attachments and intent in ("analyze", "evaluate", "compare"):
+            att_note = _build_attachment_reference_note(evidence)
+            if att_note and "첨부 문서 참고" not in answer_text:
+                answer_text = f"{answer_text}\n\n{att_note}"
+
+        # Strip transient attachment raw text before persisting anywhere (P08-13)
+        evidence.pop("_turnAttachments", None)
+        evidence.pop("_turnAttachmentTexts", None)
+
+        answer_sections = build_answer_sections(answer_text, intent, gen_meta.get('reason', ''))
+
+        canvas_available = (
+            intent in ("explore", "analyze", "compare", "evaluate", "summary")
+            and bool(evidence.get("companies"))
+            and not evidence.get("fetchFailed")
         )
+        result_id = f"res-{uuid4().hex}" if canvas_available else ""
 
-    if groq_out and groq_out.get("text"):
-        raw_answer = groq_out["text"]
-        gen_meta = {
-            "mode": "groq",
-            "model": groq_out.get("model", "openai/gpt-oss-20b"),
-        }
-    else:
-        raw_answer = synthesize_dynamic_financial_answer(
-            message=message,
-            intent=intent,
-            topic_switched=topic_switched,
-            evidence=evidence,
-        )
-        gen_meta = {
-            "mode": "rule_based",
-            "model": "deterministic-financial-engine",
-        }
-        if calculated_profit:
-            gen_meta["reason"] = "calculated_financial_change"
-        elif incompatible_comparison:
-            gen_meta["reason"] = "incompatible_comparison"
-        elif evidence.get("candidateExhausted"):
-            gen_meta["reason"] = "candidate_exhausted"
-        if groq_out:
-            gen_meta["reason"] = groq_out.get("mode", "empty_response")
-            gen_meta["validationErrors"] = groq_out.get("validationErrors", [])
-            gen_meta["providerStatus"] = groq_out.get("status")
-            gen_meta["providerErrors"] = groq_out.get("providerErrors", [])
-            gen_meta["retryAfter"] = groq_out.get("retryAfter")
+        stored_result = None
+        if canvas_available:
+            stored_result = {
+                "resultId": result_id,
+                "conversationId": conv_id,
+                "sessionId": (session_id or "default-session").strip() or "default-session",
+                "question": effective_message,
+                "originalQuestion": message,
+                "effectiveQuestion": effective_message,
+                "intent": intent,
+                "preferredCanvasTab": preferred_canvas_tab,
+                "openCanvasByDefault": is_canvas_explicit,
+                "theme": evidence.get("theme"),
+                "companies": evidence.get("companies") or [],
+                "financials": evidence.get("financials") or [],
+                "annualFinancials": evidence.get("annualFinancials") or [],
+                "quarterlyFinancials": evidence.get("quarterlyFinancials") or [],
+                "priceHistory": evidence.get("priceHistory") or [],
+                "financialSummary": evidence.get("financialSummary"),
+                "peerFinancials": evidence.get("peerFinancials") or [],
+                "peerFinancialSummary": evidence.get("peerFinancialSummary"),
+                "peerPriceHistory": evidence.get("peerPriceHistory") or [],
+                "peerNews": evidence.get("peerNews") or [],
+                "primaryNews": evidence.get("primaryNews") or [],
+                "news": evidence.get("news") or [],
+                "comparison": evidence.get("comparison"),
+                "sources": evidence.get("sources") or [],
+                "liveQuotes": evidence.get("liveQuotes") or {},
+                "isLive": evidence.get("isLive", True),
+                "missingSections": list(evidence.get("missingSections") or []),
+                "collectionIssues": list(evidence.get("collectionIssues") or []),
+                "generationMeta": gen_meta,
+                "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
+                "answerSections": deepcopy(answer_sections),
+                "attachments": deepcopy(attachment_meta_list),
+                "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            await analysis_result_repo.save_result(stored_result)
 
-    answer_text = verify_and_refine_answer(raw_answer, message, intent, evidence)
-    answer_sections = build_answer_sections(answer_text, intent, gen_meta.get('reason', ''))
-
-    canvas_available = (
-        intent in ("explore", "analyze", "compare", "evaluate", "summary")
-        and bool(evidence.get("companies"))
-        and not evidence.get("fetchFailed")
-    )
-    result_id = f"res-{uuid4().hex}" if canvas_available else ""
-
-    stored_result = None
-    if canvas_available:
-        stored_result = {
-            "resultId": result_id,
-            "conversationId": conv_id,
-            "question": message,
+        suggestions = build_suggestions(intent, evidence)
+        assistant_msg = {
+            "id": f"msg-ai-{int(time.time() * 1000)}",
+            "role": "assistant",
+            "content": answer_text,
+            "question": effective_message,
+            "originalQuestion": message,
+            "effectiveQuestion": effective_message,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "intent": intent,
-            "preferredCanvasTab": preferred_canvas_tab,
+            "resultId": result_id,
+            "canvasAvailable": canvas_available,
             "openCanvasByDefault": is_canvas_explicit,
+            "preferredCanvasTab": preferred_canvas_tab,
             "theme": evidence.get("theme"),
             "companies": evidence.get("companies") or [],
+            "comparison": evidence.get("comparison"),
             "financials": evidence.get("financials") or [],
             "annualFinancials": evidence.get("annualFinancials") or [],
             "quarterlyFinancials": evidence.get("quarterlyFinancials") or [],
             "priceHistory": evidence.get("priceHistory") or [],
             "financialSummary": evidence.get("financialSummary"),
-            "peerFinancials": evidence.get("peerFinancials") or [],
-            "peerFinancialSummary": evidence.get("peerFinancialSummary"),
-            "peerPriceHistory": evidence.get("peerPriceHistory") or [],
-            "peerNews": evidence.get("peerNews") or [],
-            "primaryNews": evidence.get("primaryNews") or [],
             "news": evidence.get("news") or [],
-            "comparison": evidence.get("comparison"),
             "sources": evidence.get("sources") or [],
             "liveQuotes": evidence.get("liveQuotes") or {},
             "isLive": evidence.get("isLive", True),
@@ -963,48 +1145,27 @@ async def process_chat_message(
             "collectionIssues": list(evidence.get("collectionIssues") or []),
             "generationMeta": gen_meta,
             "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
-            "answerSections": deepcopy(answer_sections),
-            "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "answerSections": answer_sections,
+            "attachments": deepcopy(attachment_meta_list),
+            "suggestions": suggestions,
         }
-        await analysis_result_repo.save_result(stored_result)
+        await conversation_repo.append_message(conv_id, assistant_msg)
 
-    suggestions = build_suggestions(intent, evidence)
-    assistant_msg = {
-        "id": f"msg-ai-{int(time.time() * 1000)}",
-        "role": "assistant",
-        "content": answer_text,
-        "question": message,
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "intent": intent,
-        "resultId": result_id,
-        "canvasAvailable": canvas_available,
-        "openCanvasByDefault": is_canvas_explicit,
-        "preferredCanvasTab": preferred_canvas_tab,
-        "theme": evidence.get("theme"),
-        "companies": evidence.get("companies") or [],
-        "comparison": evidence.get("comparison"),
-        "financials": evidence.get("financials") or [],
-        "annualFinancials": evidence.get("annualFinancials") or [],
-        "quarterlyFinancials": evidence.get("quarterlyFinancials") or [],
-        "priceHistory": evidence.get("priceHistory") or [],
-        "financialSummary": evidence.get("financialSummary"),
-        "news": evidence.get("news") or [],
-        "sources": evidence.get("sources") or [],
-        "liveQuotes": evidence.get("liveQuotes") or {},
-        "isLive": evidence.get("isLive", True),
-        "missingSections": list(evidence.get("missingSections") or []),
-        "collectionIssues": list(evidence.get("collectionIssues") or []),
-        "generationMeta": gen_meta,
-        "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
-        "answerSections": answer_sections,
-        "suggestions": suggestions,
-    }
-    await conversation_repo.append_message(conv_id, assistant_msg)
+        computed_title = compute_conversation_title(
+            intent=intent,
+            first_question=effective_message,
+            theme=evidence.get("theme"),
+            companies=evidence.get("companies") or [],
+        )
+        await conversation_repo.finalize_turn_metadata(conv_id, computed_title)
 
-    updated_conv = await conversation_repo.get_or_create_conversation(conv_id)
-    return {
-        "conversationId": conv_id,
-        "context": updated_conv["context"],
-        "message": assistant_msg,
-        "result": stored_result,
-    }
+        updated_conv = await conversation_repo.get_or_create_conversation(conv_id, session_id=session_id)
+        return {
+            "conversationId": conv_id,
+            "context": updated_conv["context"],
+            "message": assistant_msg,
+            "result": stored_result,
+        }
+    finally:
+        conversation_repo.release_conversation_lock(conv_id)
+

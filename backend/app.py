@@ -103,9 +103,11 @@ def get_project_docs() -> List[Dict[str, str]]:
 
 if HAS_FASTAPI:
     class ChatPayload(BaseModel):
-        message: str
+        message: str = ""
         conversationId: Optional[str] = None
         context: Optional[Dict[str, Any]] = None
+        sessionId: Optional[str] = None
+        attachments: Optional[List[Dict[str, Any]]] = None
 
     app = FastAPI(
         title="AI 금융 인사이트 리서치 API (FastAPI + NiceGUI)",
@@ -146,17 +148,33 @@ if HAS_FASTAPI:
 
     @app.post("/api/chat")
     async def chat_endpoint(payload: ChatPayload) -> Dict[str, Any]:
-        if not payload.message or not payload.message.strip():
+        if (not payload.message or not payload.message.strip()) and not payload.attachments:
             raise HTTPException(status_code=400, detail="질문 내용(message)을 입력해 주세요.")
-        return await process_chat_message(
+        resp = await process_chat_message(
             message=payload.message,
             conversation_id=payload.conversationId,
             client_context=payload.context,
+            session_id=payload.sessionId,
+            attachments=payload.attachments,
         )
+        if resp.get("forbidden"):
+            raise HTTPException(status_code=403, detail=resp.get("error", "접근 권한이 없습니다."))
+        if resp.get("busy"):
+            raise HTTPException(status_code=409, detail=resp.get("error", "이전 질문 처리 중입니다."))
+        if resp.get("error"):
+            raise HTTPException(status_code=400, detail=resp.get("error"))
+        return resp
 
     @app.get("/api/results/{result_id}")
-    async def get_result_endpoint(result_id: str) -> Dict[str, Any]:
-        res = await analysis_result_repo.get_result(result_id)
+    async def get_result_endpoint(
+        result_id: str,
+        session_id: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
+    ) -> Dict[str, Any]:
+        res = (
+            analysis_result_repo.get_for_session(result_id, session_id)
+            if session_id
+            else await analysis_result_repo.get_result(result_id)
+        )
         if not res:
             raise HTTPException(status_code=404, detail="요청하신 분석 결과(resultId)를 찾을 수 없습니다.")
         return res
@@ -166,8 +184,13 @@ if HAS_FASTAPI:
         result_id: str,
         format: str = Query(default="xlsx", description="xlsx 또는 csv"),
         company_id: Optional[str] = Query(default=None, description="선택 종목 ID"),
+        session_id: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
     ) -> Response:
-        res = await analysis_result_repo.get_result(result_id)
+        res = (
+            analysis_result_repo.get_for_session(result_id, session_id)
+            if session_id
+            else await analysis_result_repo.get_result(result_id)
+        )
         if not res:
             raise HTTPException(status_code=404, detail="내보낼 분석 결과(resultId)를 찾을 수 없습니다.")
         prefer_xlsx = format.lower() != "csv"

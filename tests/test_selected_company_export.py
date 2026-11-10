@@ -151,6 +151,7 @@ class SelectedCompanyExportTests(unittest.TestCase):
 
     def test_canvas_switcher_updates_export_url_with_selected_company_id(self):
         result = multi_company_result_fixture()
+        result["sessionId"] = "sess-export"
         downloads = []
         buttons = []
         fake_ui = MagicMock()
@@ -174,14 +175,20 @@ class SelectedCompanyExportTests(unittest.TestCase):
             # Trigger download for initial company (samsung-elec)
             dl_cb_0 = next(kw["on_click"] for lbl, kw in buttons if lbl == "엑셀 다운로드")
             dl_cb_0(None)
-            self.assertEqual(downloads[-1], "/api/export/res-multi-001?format=xlsx&company_id=samsung-elec")
+            self.assertEqual(
+                downloads[-1],
+                "/api/export/res-multi-001?format=xlsx&session_id=sess-export&company_id=samsung-elec",
+            )
 
             # Switch to 2nd company (sk-hynix)
             buttons.clear()
             ctrl._set_company_idx(1)
             dl_cb_1 = next(kw["on_click"] for lbl, kw in buttons if lbl == "엑셀 다운로드")
             dl_cb_1(None)
-            self.assertEqual(downloads[-1], "/api/export/res-multi-001?format=xlsx&company_id=sk-hynix")
+            self.assertEqual(
+                downloads[-1],
+                "/api/export/res-multi-001?format=xlsx&session_id=sess-export&company_id=sk-hynix",
+            )
 
 
 if __name__ == "__main__":

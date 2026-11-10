@@ -16,7 +16,31 @@ except ImportError:
     ui = None  # type: ignore[assignment]
 from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
 from backend.services.answer_presentation import build_comparison_table_view, partition_turn_sources
+from backend.services.attachment_service import (
+    ATTACHMENT_GROQ_NOTICE,
+    MAX_ATTACHMENT_BYTES,
+    MAX_ATTACHMENT_COUNT,
+    truncation_chip_suffix,
+    validate_and_decode_attachment,
+)
 from backend.services.orchestrator import process_chat_message
+from db.repositories import conversation_repo
+from uuid import uuid4
+
+
+def direct_file_input_click_js(uploader_id: object) -> str:
+    """Open the uploader's file input in the same browser click, without a server round-trip."""
+    if isinstance(uploader_id, int) and not isinstance(uploader_id, bool):
+        ref = str(uploader_id)
+    else:
+        ref = "null"
+    return (
+        "() => {"
+        f" const root = getHtmlElement({ref});"
+        " const input = root && root.querySelector('input[type=\"file\"]');"
+        " if (input) input.click();"
+        " }"
+    )
 
 
 ANSWER_SECTION_TITLES = {
@@ -62,14 +86,25 @@ class ChatViewController:
         on_open_canvas: Callable[[Dict[str, Any], Optional[str]], None],
         on_open_source: Callable[[Dict[str, Any]], None],
         is_canvas_visible: Optional[Callable[[], bool]] = None,
+        *,
+        session_id: Optional[str] = None,
+        on_close_canvas: Optional[Callable[[], None]] = None,
+        on_close_history: Optional[Callable[[], None]] = None,
     ) -> None:
         self.on_open_canvas = on_open_canvas
         self.on_open_source = on_open_source
         self.is_canvas_visible = is_canvas_visible
+        self.on_close_canvas = on_close_canvas
+        self.on_close_history = on_close_history
+        self.session_id: str = (session_id or f"sess-{uuid4().hex[:12]}").strip()
         self.conversation_id: Optional[str] = None
         self.context: Dict[str, Any] = {"companyIds": [], "intent": "explore"}
         self.messages: List[Dict[str, Any]] = []
         self.results_by_id: Dict[str, Dict[str, Any]] = {}
+        self.pending_attachments: List[Dict[str, Any]] = []
+        self.attachment_notice: str = ""
+        self._landing_draft: str = ""
+        self.is_uploading: bool = False
         self.is_loading: bool = False
         self._conversation_generation = 0
 
@@ -77,7 +112,9 @@ class ChatViewController:
         self.stream_box: Optional[ui.column] = None
         self.input_field: Optional[ui.input] = None
         self.bottom_input_bar: Optional[Any] = None
+        self.bottom_attachment_bar: Optional[Any] = None
         self.landing_input_field: Optional[ui.input] = None
+        self.file_uploader: Optional[Any] = None
 
     def reset_chat(self) -> None:
         self._conversation_generation += 1
@@ -85,13 +122,121 @@ class ChatViewController:
         self.context = {"companyIds": [], "intent": "explore"}
         self.messages.clear()
         self.results_by_id.clear()
+        self.pending_attachments.clear()
+        self.attachment_notice = ""
+        self.is_uploading = False
         self.is_loading = False
         if self.input_field:
             self.input_field.value = ""
         if self.landing_input_field:
             self.landing_input_field.value = ""
+        if self.on_close_canvas:
+            self.on_close_canvas()
+        if self.on_close_history:
+            self.on_close_history()
         self.render_context_bar()
+        self.render_bottom_attachment_bar()
         self.render_stream()
+
+    def restore_conversation(self, conv_id: str) -> bool:
+        if self.is_loading:
+            self.attachment_notice = "이전 질문의 답변을 생성하고 있습니다. 완료된 후 대화를 전환해 주세요."
+            self.render_bottom_attachment_bar()
+            self.render_stream()
+            return False
+        restored = conversation_repo.restore_conversation_for_session(conv_id, self.session_id)
+        if not restored:
+            return False
+        self._conversation_generation += 1
+        self.conversation_id = restored["id"]
+        self.context = restored["context"]
+        self.messages = list(restored["messages"])
+        self.results_by_id = dict(restored.get("resultsById") or {})
+        self.pending_attachments.clear()
+        self.attachment_notice = ""
+        self.is_uploading = False
+        self.is_loading = False
+        if self.input_field:
+            self.input_field.value = ""
+        if self.landing_input_field:
+            self.landing_input_field.value = ""
+        if self.on_close_canvas:
+            self.on_close_canvas()
+        if self.on_close_history:
+            self.on_close_history()
+        self.render_context_bar()
+        self.render_bottom_attachment_bar()
+        self.render_stream()
+        return True
+
+    def add_uploaded_attachment(self, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
+        current_chars = sum(int(a.get("charCount") or 0) for a in self.pending_attachments)
+        res = validate_and_decode_attachment(
+            filename=filename,
+            raw_bytes=raw_bytes,
+            current_count=len(self.pending_attachments),
+            current_total_chars=current_chars,
+        )
+        if not res.get("ok"):
+            self.attachment_notice = str(res.get("error") or "첨부 파일을 추가할 수 없습니다.")
+            self.render_bottom_attachment_bar()
+            self.render_stream()
+            return res
+        att = res["attachment"]
+        self.pending_attachments.append(att)
+        self.attachment_notice = str(att.get("scopeNotice") or "")
+        self.render_bottom_attachment_bar()
+        self.render_stream()
+        return res
+
+    def remove_pending_attachment(self, index: int) -> None:
+        if 0 <= index < len(self.pending_attachments):
+            self.pending_attachments.pop(index)
+        if not self.pending_attachments:
+            self.attachment_notice = ""
+        self.render_bottom_attachment_bar()
+        self.render_stream()
+
+    def clear_pending_attachments(self) -> None:
+        self.pending_attachments.clear()
+        self.attachment_notice = ""
+        self.is_uploading = False
+        self.render_bottom_attachment_bar()
+        self.render_stream()
+
+    def note_upload_rejected(self) -> None:
+        kb = MAX_ATTACHMENT_BYTES // 1024
+        self.attachment_notice = (
+            f"파일은 한 번에 최대 {MAX_ATTACHMENT_COUNT}개, 각 {kb}KB까지만 업로드됩니다. "
+            "한도를 넘는 파일은 전송 전에 제외되었습니다."
+        )
+        self.render_bottom_attachment_bar()
+        self.render_stream()
+
+    def trigger_file_picker(self) -> None:
+        """Programmatic opener. Buttons should use `direct_file_input_click_js` in the click itself."""
+        uploader = self.file_uploader
+        if uploader is None:
+            return
+        script = direct_file_input_click_js(getattr(uploader, "id", None))
+        client = getattr(uploader, "client", None)
+        runner = getattr(client, "run_javascript", None)
+        if callable(runner):
+            runner(script)
+
+    def _bind_direct_file_picker(self, button: Any) -> Any:
+        uploader = self.file_uploader
+        uploader_id = getattr(uploader, "id", None) if uploader is not None else None
+        if uploader_id is None or not hasattr(button, "on"):
+            return button
+        button.on("click", js_handler=direct_file_input_click_js(uploader_id))
+        return button
+
+    def _capture_landing_draft(self) -> None:
+        field = self.landing_input_field
+        if field is None:
+            return
+        self._landing_draft = str(getattr(field, "value", "") or "")
 
     def bind_containers(
         self,
@@ -99,27 +244,98 @@ class ChatViewController:
         stream_box: ui.column,
         input_field: ui.input,
         bottom_input_bar: Optional[Any] = None,
+        bottom_attachment_bar: Optional[Any] = None,
+        file_uploader: Optional[Any] = None,
     ) -> None:
         self.context_bar = context_bar
         self.stream_box = stream_box
         self.input_field = input_field
         self.bottom_input_bar = bottom_input_bar
+        self.bottom_attachment_bar = bottom_attachment_bar
+        self.file_uploader = file_uploader
         self.render_context_bar()
+        self.render_bottom_attachment_bar()
         self.render_stream()
 
+    def render_bottom_attachment_bar(self) -> None:
+        if self.bottom_attachment_bar is None or ui is None:
+            return
+        self.bottom_attachment_bar.clear()
+        if not self.pending_attachments and not self.attachment_notice:
+            self.bottom_attachment_bar.set_visibility(False)
+            return
+        self.bottom_attachment_bar.set_visibility(True)
+        with self.bottom_attachment_bar:
+            self._render_attachment_chips_block()
+
+    def _render_attachment_chips_block(self) -> None:
+        if ui is None:
+            return
+        if not self.pending_attachments and not self.attachment_notice:
+            return
+        with ui.column().classes("w-full gap-1.5 pt-1 text-left"):
+            if self.pending_attachments:
+                with ui.row().classes("w-full items-center gap-1.5 flex-wrap"):
+                    for idx, att in enumerate(self.pending_attachments):
+                        kb_str = f"{max(1, round(int(att.get('sizeBytes', 0)) / 1024))}KB"
+                        trunc_tag = truncation_chip_suffix(att)
+                        with ui.row().classes(
+                            "items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-xs text-slate-700"
+                        ):
+                            ui.icon("description", size="14px").classes("text-[#008e96]")
+                            ui.label(f"{att.get('filename', '문서')} ({kb_str}{trunc_tag})").classes(
+                                "text-[11px] font-semibold text-slate-800"
+                            )
+                            ui.button(
+                                icon="close",
+                                on_click=lambda _, i=idx: self.remove_pending_attachment(i),
+                            ).props("flat round dense size=xs").classes("text-slate-400 hover:text-slate-700")
+                ui.label(ATTACHMENT_GROQ_NOTICE).classes("text-[11px] text-slate-500")
+            if self.attachment_notice:
+                ui.label(self.attachment_notice).classes("text-[11px] font-medium text-[#008e96]")
+
     async def send_prompt(self, text: Optional[str] = None) -> None:
+        if self.is_loading or self.is_uploading:
+            return
         prompt = (text if text is not None else (self.input_field.value if self.input_field else "")).strip()
-        if not prompt or self.is_loading:
+        if not prompt and self.pending_attachments:
+            prompt = "첨부한 문서를 요약해줘"
+        if not prompt:
             return
         if self.input_field and text is None:
             self.input_field.value = ""
+        if self.landing_input_field:
+            self.landing_input_field.value = ""
+
+        turn_attachments_payload = [
+            {
+                "filename": a["filename"],
+                "contentBytes": a["text"].encode("utf-8"),
+            }
+            for a in self.pending_attachments
+        ]
+        user_attachment_meta = [
+            {
+                "filename": a["filename"],
+                "sizeBytes": a["sizeBytes"],
+                "truncated": bool(a.get("truncated")),
+                "scopeNotice": a.get("scopeNotice", ""),
+            }
+            for a in self.pending_attachments
+        ]
+        self.pending_attachments.clear()
+        self.attachment_notice = ""
+        self.render_bottom_attachment_bar()
 
         self.is_loading = True
         generation = self._conversation_generation
-        self.messages.append({
+        user_msg_entry: Dict[str, Any] = {
             "role": "user",
             "content": prompt,
-        })
+        }
+        if user_attachment_meta:
+            user_msg_entry["attachments"] = user_attachment_meta
+        self.messages.append(user_msg_entry)
         self.render_stream()
         self._scroll_to_latest()
 
@@ -128,8 +344,18 @@ class ChatViewController:
                 message=prompt,
                 conversation_id=self.conversation_id,
                 client_context=self.context,
+                session_id=self.session_id,
+                attachments=turn_attachments_payload if turn_attachments_payload else None,
             )
             if generation != self._conversation_generation:
+                return
+            if resp.get("error"):
+                self.messages.append({
+                    "role": "assistant",
+                    "content": str(resp["error"]),
+                    "intent": "general",
+                })
+                self.render_stream()
                 return
             self.conversation_id = resp["conversationId"]
             self.context = resp["context"]
@@ -198,6 +424,7 @@ class ChatViewController:
             )
 
     def render_stream(self) -> None:
+        self._capture_landing_draft()
         if not self.stream_box:
             return
         self.stream_box.clear()
@@ -216,9 +443,13 @@ class ChatViewController:
                 if msg.get("role") == "user":
                     with ui.row().classes("w-full justify-end my-2"):
                         with ui.card().classes(
-                            "max-w-xl bg-[#008e96] text-white px-4 py-3 rounded-2xl rounded-tr-sm shadow-sm"
+                            "max-w-xl bg-[#008e96] text-white px-4 py-3 rounded-2xl rounded-tr-sm shadow-sm gap-1.5"
                         ):
                             ui.label(msg.get("content", "")).classes("text-sm font-medium leading-relaxed")
+                            for att in msg.get("attachments") or []:
+                                ui.label(f"첨부 문서: {att.get('filename', '문서')}").classes(
+                                    "text-[11px] text-teal-100 font-normal"
+                                )
                 else:
                     self._render_assistant_card(msg)
 
@@ -255,13 +486,15 @@ class ChatViewController:
                     .classes("w-full text-sm sm:text-[15px] text-slate-800")
                 )
                 self.landing_input_field = hero_input
+                if self._landing_draft:
+                    hero_input.value = self._landing_draft
                 hero_input.on("keydown.enter", lambda: self.send_prompt(hero_input.value))
+                self._render_attachment_chips_block()
                 with ui.row().classes("w-full items-center justify-between pt-1"):
-                    ui.button(
-                        icon="add",
-                        on_click=lambda: self.send_prompt(quick_queries[0]),
-                    ).props("flat round dense").classes(
-                        "w-8 h-8 rounded-full border border-slate-200 text-slate-400 hover:text-slate-600 hover:bg-slate-50"
+                    self._bind_direct_file_picker(
+                        ui.button(icon="add").props("flat round dense").classes(
+                            "w-8 h-8 rounded-full border border-slate-200 text-slate-500 hover:text-[#008e96] hover:bg-teal-50"
+                        )
                     )
                     ui.button(
                         icon="send",
@@ -305,7 +538,7 @@ class ChatViewController:
 
         intent_badge_map = {
             "general": ("금융 어시스턴트", "bg-teal-50 text-[#008e96] border-teal-200"),
-            "concept": ("금융 지표 · 용어 해설", "bg-sky-50 text-sky-700 border-sky-200"),
+            "concept": ("용어 해설", "bg-sky-50 text-sky-700 border-sky-200"),
             "broad_theme": ("사업 분야별 테마 소개", "bg-emerald-50 text-emerald-700 border-emerald-200"),
             "explore": ("테마 대표 상장주 탐색", "bg-emerald-50 text-emerald-700 border-emerald-200"),
             "analyze": ("기업 실적 · 주요 소식", "bg-teal-50 text-[#008e96] border-teal-200"),

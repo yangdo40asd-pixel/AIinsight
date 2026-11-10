@@ -41,6 +41,21 @@ CUSTOM_CSS = """
     background-color: #cbd5e1;
     border-radius: 3px;
   }
+  .attachment-uploader-host {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    clip-path: inset(50%) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+    opacity: 0.01 !important;
+  }
   .canvas-scroll-body {
     flex: 1 1 0% !important;
     min-height: 0 !important;

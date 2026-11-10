@@ -60,8 +60,8 @@ cp .env.example .env
 
 ### 2. 로컬 실행
 * **Windows:** `start.bat` 더블 클릭 (원클릭 자동 실행)
-* **터미널:** `npm install && npm run dev`
-* 브라우저에서 `http://localhost:3000` 접속
+* **터미널:** `python -m pip install -r requirements.txt` 실행 후 `python main.py`
+* 브라우저에서 `http://localhost:8080` 접속
 
 ---
 

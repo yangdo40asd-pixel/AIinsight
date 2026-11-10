@@ -718,6 +718,34 @@ class Plan07NewsSummarizationAndValidationTests(unittest.TestCase):
         self.assertNotIn("2659곳...", refined)
         self.assertIn("파이낸셜뉴스·데일리안 등 주요 보도에 따르면", refined)
 
+    def test_company_news_keeps_the_company_event_and_drops_a_quoted_name_drop(self):
+        news = [
+            {
+                "date": "2026.11.10",
+                "publisher": "노컷뉴스",
+                "title": "2026 C팁 스타트업 데모데이",
+                "summary": (
+                    "삼성전자가 10일 서울 서초구 삼성전자 서울R&D캠퍼스에서 '2026 C팁 스타트업 데모데이'를 개최했다. "
+                    "삼성전자가 육성한 스타트업의 기술과 성과를 공유하고, 투자 유치와 사업 협력 기회를 제공하기 위해 마련된 행사다."
+                ),
+            },
+            {
+                "date": "2026.11.10",
+                "publisher": "연합뉴스",
+                "title": "디지털자산 정책 콘퍼런스 디콘 개최",
+                "summary": (
+                    "김형년 두나무 부회장은 10일 \"우리나라 대표 주식인 삼성전자와 하이닉스가 "
+                    "해외 거래소에서 거래된다는 것 자체가 굉장히 가슴 아프다\"라고..."
+                ),
+            },
+        ]
+        briefing = summarize_news_articles(news, "삼성전자")
+        self.assertIn("데모데이", briefing)
+        self.assertIn("개최했습니다", briefing)
+        self.assertNotIn("가슴 아프다", briefing)
+        self.assertNotIn("관련 소식이 보도되었습니다", briefing)
+        self.assertNotIn("디콘", briefing)
+
 
 if __name__ == "__main__":
     unittest.main()

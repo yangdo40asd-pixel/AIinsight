@@ -155,9 +155,10 @@ def _polite_news_sentence(sentence: str) -> str:
     for pat, repl in replacements:
         if re.search(pat, s):
             return re.sub(pat, repl, s)
-    if not s.endswith((".", "다.", "요.", "음.", "함.")):
-        s = s.rstrip("., ") + " 관련 소식이 보도되었습니다."
-    return s
+    if s.endswith(("습니다.", "입니다.", "됩니다.", "다.", "요.", "음.", "함.")):
+        return s
+    # A snippet fragment or a cut-off quotation is not a finished news sentence.
+    return ""
 
 
 def _extract_complete_news_sentences(summary: str) -> List[str]:
@@ -168,7 +169,8 @@ def _extract_complete_news_sentences(summary: str) -> List[str]:
     cleaned = re.sub(r"[^.!?。]*?(?:\.{2,}|…+)\s*$", "", raw).strip()
     if not cleaned:
         fallback = re.sub(r"(?:\.{2,}|…+)\s*$", "", raw).strip()
-        return [_polite_news_sentence(fallback)] if fallback else []
+        polite = _polite_news_sentence(fallback) if fallback else ""
+        return [polite] if polite else []
     parts = [p.strip() for p in re.split(r"(?<=[다요음함])\.(?=\s|$)", cleaned) if p.strip()]
     out: List[str] = []
     for p in parts:
@@ -180,12 +182,35 @@ def _extract_complete_news_sentences(summary: str) -> List[str]:
     return out
 
 
+_QUOTED_SPAN = re.compile(r"[\"“”'‘’「」『』][^\"“”'‘’「」『』]{0,500}[\"“”'‘’「」『』]")
+_VALUATION_READING = (
+    "이 배수는 조회 시각의 주가를 최근 이익·자산 지표와 나눈 값입니다. "
+    "실적이 늘거나 줄었다는 사실만으로 주가가 이익 대비 어느 수준인지는 정하지 않습니다."
+)
+
+
+def _company_mentioned_as_news_subject(item: Dict[str, Any], company_name: str) -> bool:
+    """A name that appears only inside someone else's quotation is not that company's news."""
+    if not company_name:
+        return True
+    title = str(item.get("title") or "")
+    summary = str(item.get("summary") or "")
+    if company_name in title or company_name not in summary:
+        return True
+    unquoted = _QUOTED_SPAN.sub(" ", summary)
+    return company_name in unquoted
+
+
 def summarize_news_articles(news: List[Dict[str, Any]], company_name: str = "") -> str:
     """
     계획07 (P07-01, P07-02): Summarizes collected news articles into a clean, complete 1~2 sentence
     Korean briefing paragraph without raw `• [date · publisher] title: snippet...` dumps or duplicate stories.
     """
-    valid_news = [n for n in (news or []) if isinstance(n, dict) and (n.get("title") or n.get("summary"))]
+    valid_news = [
+        n for n in (news or [])
+        if isinstance(n, dict) and (n.get("title") or n.get("summary"))
+        and _company_mentioned_as_news_subject(n, company_name)
+    ]
     if not valid_news:
         return ""
 
@@ -263,7 +288,7 @@ def summarize_news_articles(news: List[Dict[str, Any]], company_name: str = "") 
         elif clean_title:
             briefing_paragraphs.append(f"{prefix} '{clean_title}' 관련 동향이 전해졌습니다.")
 
-    return " ".join(briefing_paragraphs).strip()
+    return "\n".join(briefing_paragraphs).strip()
 
 
 def synthesize_dynamic_financial_answer(
@@ -494,7 +519,8 @@ def synthesize_dynamic_financial_answer(
             sections_out.append(
                 f"밸류에이션:\n"
                 f"조회 시각 {quote.get('fetchedAt', '-')} 기준 {price_part}, 시가총액 {quote.get('marketCap', '-')}(외국인 지분율 {quote.get('foreignRate', '-')})이며, "
-                f"투자 지표는 PER {per_str}, PBR {quote.get('pbr', '-')}, ROE {quote.get('roe', '-')}, 영업이익률 {opm_str}, 부채비율 {quote.get('debtRatio', '-')}입니다."
+                f"투자 지표는 PER {per_str}, PBR {quote.get('pbr', '-')}, ROE {quote.get('roe', '-')}, 영업이익률 {opm_str}, 부채비율 {quote.get('debtRatio', '-')}입니다. "
+                f"{_VALUATION_READING}"
                 f"{per_note}"
             )
         else:
@@ -589,7 +615,8 @@ def synthesize_dynamic_financial_answer(
         out_blocks.append(
             f"밸류에이션:\n"
             f"PER {per_str}, PBR {quote.get('pbr', '-')}, EPS {quote.get('eps', '-')}, BPS {quote.get('bps', '-')}, "
-            f"ROE {quote.get('roe', '-')}, 부채비율 {quote.get('debtRatio', '-')}{per_warn_txt}"
+            f"ROE {quote.get('roe', '-')}, 부채비율 {quote.get('debtRatio', '-')}{per_warn_txt}\n"
+            f"{_VALUATION_READING}"
         )
         if news:
             summarized_news = summarize_news_articles(news, target["name"])

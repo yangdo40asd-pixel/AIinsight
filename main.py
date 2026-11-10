@@ -82,7 +82,6 @@ def register_nicegui_pages() -> None:
         history_drawer = HistoryDrawerController(
             session_id=chat_ctrl.session_id,
             on_select_conversation=chat_ctrl.restore_conversation,
-            on_open_docs=docs_modal.open_modal,
             is_loading=lambda: chat_ctrl.is_loading,
             get_active_conversation_id=lambda: chat_ctrl.conversation_id,
             on_before_open=canvas_ctrl.close,

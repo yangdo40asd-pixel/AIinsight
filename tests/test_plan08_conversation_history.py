@@ -104,11 +104,9 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
         - Date label uses KST MM.DD format.
         """
         session_a = "sess-history-a"
-        opened_docs = []
         drawer = HistoryDrawerController(
             session_id=session_a,
             on_select_conversation=lambda cid: True,
-            on_open_docs=lambda: opened_docs.append(True),
         )
         self.assertFalse(drawer.is_open, "Drawer must be closed by default (H01)")
         self.assertEqual(drawer.get_items(), [], "Initial history list must be empty (H01)")
@@ -116,13 +114,8 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
         self.assertIn("서버 프로세스가 재시작되면", IN_MEMORY_HISTORY_NOTICE)
         self.assertNotIn("브라우저 세션", IN_MEMORY_HISTORY_NOTICE)
         self.assertEqual(EMPTY_HISTORY_MESSAGE, "저장된 대화가 없습니다.")
-
-        # H05: Technical docs trigger from bottom of drawer closes drawer and invokes callback
-        drawer.open()
-        self.assertTrue(drawer.is_open)
-        drawer._handle_open_docs()
-        self.assertFalse(drawer.is_open)
-        self.assertEqual(len(opened_docs), 1)
+        self.assertFalse(hasattr(drawer, "on_open_docs"))
+        self.assertFalse(hasattr(drawer, "_handle_open_docs"))
 
         with patch("backend.services.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot):
             # 1) Explore conversation -> title '반도체'

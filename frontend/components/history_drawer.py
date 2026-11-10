@@ -5,7 +5,6 @@ Left Conversation History Sidebar Drawer Component (`frontend/components/history
   in latest-first order with `{title}` and `{MM.DD}` (`P08-09`, `P08-21`).
 - Blocks conversation switching with a wait notice while an answer is currently generating (`P08-19`).
 - Displays in-memory session storage notice (`P08-11`).
-- Places the "기술 문서 보기" button at the bottom of the drawer (`P08-08`).
 """
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
@@ -30,14 +29,12 @@ class HistoryDrawerController:
         self,
         session_id: str,
         on_select_conversation: Callable[[str], bool],
-        on_open_docs: Optional[Callable[[], None]] = None,
         is_loading: Optional[Callable[[], bool]] = None,
         get_active_conversation_id: Optional[Callable[[], Optional[str]]] = None,
         on_before_open: Optional[Callable[[], None]] = None,
     ) -> None:
         self.session_id = session_id
         self.on_select_conversation = on_select_conversation
-        self.on_open_docs = on_open_docs
         self.is_loading = is_loading
         self.get_active_conversation_id = get_active_conversation_id
         self.on_before_open = on_before_open
@@ -79,16 +76,6 @@ class HistoryDrawerController:
                     "w-full flex-1 min-h-0 overflow-y-auto gap-1.5 pr-1"
                 )
 
-            with ui.column().classes("w-full pt-3 border-t border-slate-200 gap-1.5 shrink-0"):
-                if self.on_open_docs is not None:
-                    ui.button(
-                        "기술 문서 보기",
-                        icon="menu_book",
-                        on_click=self._handle_open_docs,
-                    ).props("flat dense no-caps").classes(
-                        "w-full justify-start text-xs font-semibold text-slate-600 hover:bg-slate-100 px-3 py-2 rounded-xl"
-                    )
-
     def get_items(self) -> List[Dict[str, Any]]:
         return conversation_repo.list_conversations_for_session(self.session_id)
 
@@ -123,11 +110,6 @@ class HistoryDrawerController:
             self.status_notice = ""
             self.close()
         return switched
-
-    def _handle_open_docs(self) -> None:
-        self.close()
-        if self.on_open_docs is not None:
-            self.on_open_docs()
 
     def refresh(self) -> None:
         if ui is None or self.list_container is None:

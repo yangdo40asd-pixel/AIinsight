@@ -17,8 +17,10 @@ except ImportError:
 from db.repositories import conversation_repo
 
 IN_MEMORY_HISTORY_NOTICE = (
-    "대화 기록은 현재 브라우저 세션에서만 보이며, 서버가 재시작되면 초기화됩니다."
+    "대화 기록은 이 브라우저에서만 이어지며, 새로고침 후에도 같은 목록을 볼 수 있습니다. "
+    "서버 프로세스가 재시작되면 메모리에서 사라집니다."
 )
+HISTORY_DRAWER_WIDTH_PX = 288
 EMPTY_HISTORY_MESSAGE = "저장된 대화가 없습니다."
 LOADING_SWITCH_NOTICE = "이전 질문의 답변을 생성하고 있습니다. 완료된 후 대화를 전환해 주세요."
 
@@ -31,12 +33,14 @@ class HistoryDrawerController:
         on_open_docs: Optional[Callable[[], None]] = None,
         is_loading: Optional[Callable[[], bool]] = None,
         get_active_conversation_id: Optional[Callable[[], Optional[str]]] = None,
+        on_before_open: Optional[Callable[[], None]] = None,
     ) -> None:
         self.session_id = session_id
         self.on_select_conversation = on_select_conversation
         self.on_open_docs = on_open_docs
         self.is_loading = is_loading
         self.get_active_conversation_id = get_active_conversation_id
+        self.on_before_open = on_before_open
         self.is_open: bool = False
         self.status_notice: str = ""
         self.drawer: Optional[Any] = None
@@ -46,8 +50,18 @@ class HistoryDrawerController:
     def _init_ui(self) -> None:
         if ui is None:
             return
-        with ui.left_drawer(value=False, fixed=True, bordered=True).classes(
-            "w-72 bg-white p-4 flex flex-col justify-between z-[2050]"
+        try:
+            from nicegui import context
+            if not context.slot_stack:
+                return
+        except Exception:
+            return
+        with ui.left_drawer(value=False, fixed=True, bordered=True).props(
+            f"width={HISTORY_DRAWER_WIDTH_PX}"
+        ).style(
+            f"width: {HISTORY_DRAWER_WIDTH_PX}px; min-width: {HISTORY_DRAWER_WIDTH_PX}px; max-width: {HISTORY_DRAWER_WIDTH_PX}px"
+        ).classes(
+            "bg-white p-4 flex flex-col justify-between z-[2050]"
         ) as drawer:
             self.drawer = drawer
             with ui.column().classes("w-full flex-1 min-h-0 gap-3 overflow-hidden"):
@@ -79,6 +93,8 @@ class HistoryDrawerController:
         return conversation_repo.list_conversations_for_session(self.session_id)
 
     def open(self) -> None:
+        if self.on_before_open is not None:
+            self.on_before_open()
         self.is_open = True
         self.status_notice = ""
         self.refresh()

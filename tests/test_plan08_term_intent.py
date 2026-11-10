@@ -12,6 +12,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from db.repositories import conversation_repo
 from backend.services.context_resolver import resolve_context
 from backend.services.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
 from frontend.components.chat_view import ChatViewController
@@ -126,6 +127,22 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_decl_2["message"]["companies"], [])
         self.assertIsNone(r_decl_2["context"].get("pendingAction"))
 
+        # '오케이' accepts a one-turn proposal the same way '응' does, and the transcript keeps the short reply.
+        r_ok_1 = await process_chat_message("반도체가 뭐야?")
+        r_ok_2 = await process_chat_message("오케이", conversation_id=r_ok_1["conversationId"])
+        self.assertEqual(r_ok_2["message"]["intent"], "explore")
+        self.assertEqual(r_ok_2["message"]["originalQuestion"], "오케이")
+        self.assertEqual(r_ok_2["message"]["effectiveQuestion"], "반도체 관련 대표 기업 알려줘")
+        stored_ok = conversation_repo._conversations[r_ok_1["conversationId"]]
+        user_turns = [m for m in stored_ok["messages"] if m.get("role") == "user"]
+        self.assertEqual(user_turns[-1]["content"], "오케이")
+        self.assertIsNone(r_ok_2["context"].get("pendingAction"))
+
+        # Without a pending proposal, '오케이' stays a short greeting and does not start exploration.
+        r_ok_plain = await process_chat_message("오케이")
+        self.assertEqual(r_ok_plain["message"]["intent"], "general")
+        self.assertEqual(r_ok_plain["message"]["companies"], [])
+
         # Separate conversation: Override proposal with '아니 삼성전자 분석해줘'
         r_ovr_1 = await process_chat_message("반도체가 뭐야?")
         res_ctx = resolve_context("아니 삼성전자 분석해줘", r_ovr_1["context"])
@@ -164,6 +181,43 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
         r_deep_analyze = resolve_context("더 자세히 설명해줘", ctx_analyze)
         self.assertEqual(r_deep_analyze["intent"], "analyze")
         self.assertEqual(r_deep_analyze["targetCompanyIds"], ["samsung-elec"])
+
+    async def test_follow_up_keeps_the_subject_the_user_just_asked_about(self) -> None:
+        """A short follow-up stays on the term, theme, or comparison already on screen."""
+        hbm = await process_chat_message("HBM이 뭐야?")
+        related = await process_chat_message("관련주 알려줘", conversation_id=hbm["conversationId"])
+        self.assertEqual(related["message"]["intent"], "explore")
+        self.assertEqual(related["message"]["originalQuestion"], "관련주 알려줘")
+        self.assertIn("삼성전자", related["message"]["content"])
+        self.assertNotIn("대화형 금융 리서치 어시스턴트", related["message"]["content"])
+
+        switched = resolve_context("2차전지 관련주 알려줘", hbm["context"])
+        self.assertEqual(switched["intent"], "explore")
+        self.assertEqual(switched["targetThemeId"], "secondary-battery")
+
+        bare = resolve_context("관련주 알려줘", {"companyIds": [], "intent": "explore"})
+        self.assertEqual(bare["intent"], "general")
+
+        broad = await process_chat_message("요즘 테마가 뭐야?")
+        picked = await process_chat_message("반도체만 알려줘", conversation_id=broad["conversationId"])
+        self.assertEqual(picked["message"]["intent"], "explore")
+        self.assertIn("삼성전자", picked["message"]["content"])
+
+        concept = await process_chat_message("반도체가 뭐야?")
+        accepted = await process_chat_message("응", conversation_id=concept["conversationId"])
+        deeper = await process_chat_message("더 자세히 설명해줘", conversation_id=accepted["conversationId"])
+        self.assertEqual(deeper["message"]["intent"], "concept")
+        self.assertIn("메모리", deeper["message"]["content"])
+        self.assertNotIn("현재가", deeper["message"]["content"])
+
+        compared = resolve_context("삼성전자와 SK하이닉스 실적 비교해줘", {})
+        with patch(
+            "backend.services.context_resolver.search_krx_stock_sync",
+            side_effect=AssertionError("pronoun must not search"),
+        ):
+            pronoun = resolve_context("그 회사는 어때?", compared["nextContext"])
+        self.assertEqual(pronoun["intent"], "clarify")
+        self.assertEqual(pronoun["candidateCompanyIds"], ["samsung-elec", "sk-hynix"])
 
     def test_concept_badge_renders_as_term_explanation(self) -> None:
         """Verify UI badge for concept intent displays '용어 해설'."""

@@ -18,11 +18,29 @@ from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
 from backend.services.answer_presentation import build_comparison_table_view, partition_turn_sources
 from backend.services.attachment_service import (
     ATTACHMENT_GROQ_NOTICE,
+    MAX_ATTACHMENT_BYTES,
+    MAX_ATTACHMENT_COUNT,
+    truncation_chip_suffix,
     validate_and_decode_attachment,
 )
 from backend.services.orchestrator import process_chat_message
 from db.repositories import conversation_repo
 from uuid import uuid4
+
+
+def direct_file_input_click_js(uploader_id: object) -> str:
+    """Open the uploader's file input in the same browser click, without a server round-trip."""
+    if isinstance(uploader_id, int) and not isinstance(uploader_id, bool):
+        ref = str(uploader_id)
+    else:
+        ref = "null"
+    return (
+        "() => {"
+        f" const root = getHtmlElement({ref});"
+        " const input = root && root.querySelector('input[type=\"file\"]');"
+        " if (input) input.click();"
+        " }"
+    )
 
 
 ANSWER_SECTION_TITLES = {
@@ -85,6 +103,7 @@ class ChatViewController:
         self.results_by_id: Dict[str, Dict[str, Any]] = {}
         self.pending_attachments: List[Dict[str, Any]] = []
         self.attachment_notice: str = ""
+        self._landing_draft: str = ""
         self.is_uploading: bool = False
         self.is_loading: bool = False
         self._conversation_generation = 0
@@ -185,9 +204,39 @@ class ChatViewController:
         self.render_bottom_attachment_bar()
         self.render_stream()
 
+    def note_upload_rejected(self) -> None:
+        kb = MAX_ATTACHMENT_BYTES // 1024
+        self.attachment_notice = (
+            f"파일은 한 번에 최대 {MAX_ATTACHMENT_COUNT}개, 각 {kb}KB까지만 업로드됩니다. "
+            "한도를 넘는 파일은 전송 전에 제외되었습니다."
+        )
+        self.render_bottom_attachment_bar()
+        self.render_stream()
+
     def trigger_file_picker(self) -> None:
-        if self.file_uploader is not None and hasattr(self.file_uploader, "run_method"):
-            self.file_uploader.run_method("pickFiles")
+        """Programmatic opener. Buttons should use `direct_file_input_click_js` in the click itself."""
+        uploader = self.file_uploader
+        if uploader is None:
+            return
+        script = direct_file_input_click_js(getattr(uploader, "id", None))
+        client = getattr(uploader, "client", None)
+        runner = getattr(client, "run_javascript", None)
+        if callable(runner):
+            runner(script)
+
+    def _bind_direct_file_picker(self, button: Any) -> Any:
+        uploader = self.file_uploader
+        uploader_id = getattr(uploader, "id", None) if uploader is not None else None
+        if uploader_id is None or not hasattr(button, "on"):
+            return button
+        button.on("click", js_handler=direct_file_input_click_js(uploader_id))
+        return button
+
+    def _capture_landing_draft(self) -> None:
+        field = self.landing_input_field
+        if field is None:
+            return
+        self._landing_draft = str(getattr(field, "value", "") or "")
 
     def bind_containers(
         self,
@@ -229,7 +278,7 @@ class ChatViewController:
                 with ui.row().classes("w-full items-center gap-1.5 flex-wrap"):
                     for idx, att in enumerate(self.pending_attachments):
                         kb_str = f"{max(1, round(int(att.get('sizeBytes', 0)) / 1024))}KB"
-                        trunc_tag = " · 앞부분 6,000자 반영" if att.get("truncated") else ""
+                        trunc_tag = truncation_chip_suffix(att)
                         with ui.row().classes(
                             "items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-xs text-slate-700"
                         ):
@@ -375,6 +424,7 @@ class ChatViewController:
             )
 
     def render_stream(self) -> None:
+        self._capture_landing_draft()
         if not self.stream_box:
             return
         self.stream_box.clear()
@@ -436,14 +486,15 @@ class ChatViewController:
                     .classes("w-full text-sm sm:text-[15px] text-slate-800")
                 )
                 self.landing_input_field = hero_input
+                if self._landing_draft:
+                    hero_input.value = self._landing_draft
                 hero_input.on("keydown.enter", lambda: self.send_prompt(hero_input.value))
                 self._render_attachment_chips_block()
                 with ui.row().classes("w-full items-center justify-between pt-1"):
-                    ui.button(
-                        icon="add",
-                        on_click=self.trigger_file_picker,
-                    ).props("flat round dense").classes(
-                        "w-8 h-8 rounded-full border border-slate-200 text-slate-500 hover:text-[#008e96] hover:bg-teal-50"
+                    self._bind_direct_file_picker(
+                        ui.button(icon="add").props("flat round dense").classes(
+                            "w-8 h-8 rounded-full border border-slate-200 text-slate-500 hover:text-[#008e96] hover:bg-teal-50"
+                        )
                     )
                     ui.button(
                         icon="send",

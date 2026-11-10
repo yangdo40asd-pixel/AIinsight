@@ -10,6 +10,7 @@ Provides:
 """
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import quote as url_quote
 try:
     from nicegui import ui
 except ImportError:
@@ -119,11 +120,13 @@ class CanvasPanelController:
                 with ui.row().classes("items-center gap-1.5 shrink-0 no-wrap"):
                     if result_id:
                         selected_cid = target_comp.get("id", "")
-                        export_url = (
-                            f"/api/export/{result_id}?format=xlsx&company_id={selected_cid}"
-                            if selected_cid and selected_cid != "-"
-                            else f"/api/export/{result_id}?format=xlsx"
-                        )
+                        session_q = url_quote(str(res.get("sessionId") or "").strip(), safe="")
+                        query = ["format=xlsx"]
+                        if session_q:
+                            query.append(f"session_id={session_q}")
+                        if selected_cid and selected_cid != "-":
+                            query.append(f"company_id={url_quote(str(selected_cid), safe='')}")
+                        export_url = f"/api/export/{url_quote(str(result_id), safe='')}?{'&'.join(query)}"
                         ui.button(
                             "엑셀 다운로드",
                             icon="download",

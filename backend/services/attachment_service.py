@@ -7,6 +7,7 @@ Text Attachment Validation, Decoding & Single-Turn Scoping Service (`backend/ser
   - Neutralizes prompt-injection directives inside attached documents and keeps attachment bodies strictly single-turn (never persisted in conversation history or result storage).
 """
 from __future__ import annotations
+import inspect
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -139,7 +140,7 @@ def validate_and_decode_attachment(
     sanitized = sanitize_document_directives(sliced)
     used_chars = len(sanitized)
     scope_notice = (
-        f"'{safe_name}' 파일이 길어 전체 {original_chars:,}자 중 앞부분 6,000자({used_chars:,}자)만 반영됩니다."
+        f"'{safe_name}' 파일이 길어 전체 {original_chars:,}자 중 앞부분 {per_file_limit:,}자({used_chars:,}자)만 반영됩니다."
         if truncated
         else f"'{safe_name}' ({used_chars:,}자) 첨부됨 · 현재 질문 턴에만 사용됩니다."
     )
@@ -154,6 +155,7 @@ def validate_and_decode_attachment(
         "originalChars": original_chars,
         "usedChars": used_chars,
         "charCount": used_chars,
+        "appliedCharLimit": per_file_limit,
         "truncated": truncated,
         "scopeNotice": scope_notice,
     }
@@ -256,31 +258,87 @@ def _prompt_mentions_catalog_company_or_theme(user_message: str) -> bool:
     return False
 
 
+_FILE_SUBJECT_CUES = (
+    "첨부", "이 문서", "이문서", "이 메모", "이메모", "이 파일", "이파일",
+    "올린 파일", "올린 문서", "올린 메모", "첨부파일", "첨부 파일", "첨부한",
+)
+_FILE_ACTION_CUES = ("요약", "정리", "설명", "읽어", "해설", "내용", "핵심", "뭐야", "무엇")
+_REFERENCE_CUES = ("참고", "바탕으로", "기반으로")
+_BARE_SUMMARY_RE = re.compile(
+    r"^(?:좀\s*)?(?:핵심만\s*|간단히\s*|짧게\s*)?(?:요약|정리|설명)\s*(?:해\s*줘|해줘|해주세요|해\s*주세요|부탁(?:해|합니다)?)$"
+)
+_OTHER_SUBJECT_CUES = (
+    "관련주", "대표주", "테마주", "수혜주", "대장주", "종목", "실적", "주가", "시세", "재무",
+)
+
+
+def _mentions_attached_file(msg_lower: str) -> bool:
+    return any(cue in msg_lower for cue in _FILE_SUBJECT_CUES)
+
+
+def _wants_file_action(msg_lower: str) -> bool:
+    return any(cue in msg_lower for cue in _FILE_ACTION_CUES)
+
+
+def _uses_attachment_as_reference(msg_lower: str) -> bool:
+    return any(cue in msg_lower for cue in _REFERENCE_CUES)
+
+
+def _asks_about_theme_or_term(msg_lower: str) -> bool:
+    """True when the user's own words name a theme, glossary term, or stock request."""
+    from backend.services.context_resolver import THEME_SYNONYMS
+    from backend.services.term_glossary import match_glossary_terms
+
+    if match_glossary_terms(msg_lower):
+        return True
+    if any(cue in msg_lower for cue in _OTHER_SUBJECT_CUES):
+        return True
+    for synonyms in THEME_SYNONYMS.values():
+        if any(synonym and synonym in msg_lower for synonym in synonyms):
+            return True
+    return False
+
+
+def _is_bare_summary_request(msg_lower: str) -> bool:
+    compact = re.sub(r"\s+", " ", msg_lower).strip(" ?？!！.")
+    return bool(_BARE_SUMMARY_RE.match(compact))
+
+
 def is_document_summary_intent(
     user_message: str,
     has_attachments: bool,
     matched_companies_in_prompt: Optional[bool] = None,
 ) -> bool:
     """
-    Determines whether the user is asking to summarize/explain the attached document itself
-    rather than analyzing a specific listed company mentioned in the user's prompt.
+    True only when the user is asking about the attached file itself.
+
+    An attachment does not retarget a theme, company, or term question.
+    "이 메모를 참고해서 …" keeps the question's own intent.
     """
     if not has_attachments:
         return False
+    msg = (user_message or "").strip()
+    if not msg:
+        return True
     has_company_in_prompt = (
         matched_companies_in_prompt
         if matched_companies_in_prompt is not None
-        else _prompt_mentions_catalog_company_or_theme(user_message)
+        else _prompt_mentions_catalog_company_or_theme(msg)
     )
     if has_company_in_prompt:
         return False
-    msg_lower = (user_message or "").strip().lower()
-    if not msg_lower:
+    msg_lower = msg.lower()
+    about_other = _asks_about_theme_or_term(msg_lower)
+    mentions_file = _mentions_attached_file(msg_lower)
+    wants_action = _wants_file_action(msg_lower)
+    as_reference = _uses_attachment_as_reference(msg_lower)
+    if about_other and (as_reference or not mentions_file):
+        return False
+    if mentions_file and wants_action:
         return True
-    doc_cues = (
-        "첨부", "문서", "메모", "파일", "내용", "요약", "정리", "핵심", "무슨 내용", "어떤 내용", "설명해", "읽어",
-    )
-    return any(cue in msg_lower for cue in doc_cues)
+    if about_other:
+        return False
+    return _is_bare_summary_request(msg_lower)
 
 
 def is_reattachment_needed_query(
@@ -306,48 +364,55 @@ def is_reattachment_needed_query(
     return any(bool(m.get("attachments")) for m in (prior_messages_or_flag or []))
 
 
-def summarize_attached_documents(
-    first_arg: Union[str, List[Dict[str, Any]]],
-    second_arg: Union[str, List[Dict[str, Any]]] = "",
-) -> str:
-    """Deterministic document summary that summarizes only the attached text without executing directives."""
-    if isinstance(first_arg, list):
-        runtime_attachments = first_arg
-    elif isinstance(second_arg, list):
-        runtime_attachments = second_arg
-    else:
-        runtime_attachments = []
+def truncation_chip_suffix(att: Dict[str, Any]) -> str:
+    """Chip label uses the limit actually applied to this file, not a fixed 6,000."""
+    if not att.get("truncated"):
+        return ""
+    limit = att.get("appliedCharLimit")
+    if not isinstance(limit, int) or limit <= 0:
+        return ""
+    return f" · 앞부분 {limit:,}자 반영"
 
-    if not runtime_attachments:
-        return "첨부된 텍스트 파일이 확인되지 않았습니다. 텍스트 문서(.txt, .md)를 첨부한 뒤 다시 질문해 주세요."
 
-    file_headers: List[str] = []
-    bullet_points: List[str] = []
-    trunc_notices: List[str] = []
+def text_upload_limits() -> Dict[str, int]:
+    """Client-side Quasar limits so oversized files are rejected before the body is uploaded."""
+    return {
+        "max_file_size": MAX_ATTACHMENT_BYTES,
+        "max_total_size": MAX_ATTACHMENT_BYTES * MAX_ATTACHMENT_COUNT,
+        "max_files": MAX_ATTACHMENT_COUNT,
+    }
 
-    for att in runtime_attachments:
-        name = str(att.get("filename") or att.get("name") or "첨부 문서")
-        scope_txt = str(att.get("scopeNotice") or "")
-        file_headers.append(name)
-        if att.get("truncated"):
-            trunc_notices.append(f"• {name}: {scope_txt}")
-        raw_lines = [
-            re.sub(r"^\s*[\-\*•#]+\s*", "", ln).strip()
-            for ln in str(att.get("text") or "").splitlines()
-            if ln.strip() and "[문서 내 지시문 형식 문구 제외됨]" not in ln
-        ]
-        if raw_lines:
-            preview = " / ".join(raw_lines[:3])
-            if len(preview) > 220:
-                preview = preview[:220].rstrip() + "..."
-            bullet_points.append(f"• {name} 핵심 내용: {preview}")
-        else:
-            bullet_points.append(f"• {name}: 요약 가능한 일반 본문 문장이 확인되지 않았습니다.")
 
-    header_str = ", ".join(file_headers)
-    out = [f"사용자 첨부 문서({header_str})의 주요 내용을 정리해 드립니다."]
-    out.extend(bullet_points)
-    if trunc_notices:
-        out.extend(trunc_notices)
-    out.append("• 안내: 첨부 본문은 이번 질문 답변에만 일회성으로 사용되며 대화 기록에는 파일명만 남습니다.")
-    return "\n".join(out)
+async def _consume_reader(read: Any) -> bytes:
+    if read is None or not callable(read):
+        return b""
+    result = read()
+    if inspect.isawaitable(result):
+        result = await result
+    if isinstance(result, str):
+        return result.encode("utf-8")
+    if isinstance(result, (bytes, bytearray)):
+        return bytes(result)
+    return b""
+
+
+async def read_upload_event_bytes(event: object) -> tuple[str, bytes]:
+    """Read a NiceGUI 3.x upload event (`e.file.name` and `await e.file.read()`).
+
+    NiceGUI 3.19 `UploadEventArguments` exposes `file` (a `FileUpload`). It does not
+    expose top-level `name` or `content`. Older events that still carry `content`
+    remain readable so a missing `file` is not reported as an empty document.
+    """
+    upload = getattr(event, "file", None)
+    if upload is not None:
+        name = str(getattr(upload, "name", "") or "")
+        return name, await _consume_reader(getattr(upload, "read", None))
+    name = str(getattr(event, "name", "") or "")
+    content = getattr(event, "content", None)
+    reader = getattr(content, "read", None) if content is not None else None
+    return name, await _consume_reader(reader)
+
+
+DOCUMENT_SUMMARY_UNAVAILABLE = (
+    "지금은 첨부 문서를 요약하기 어렵습니다. 잠시 후 다시 시도해 주세요."
+)

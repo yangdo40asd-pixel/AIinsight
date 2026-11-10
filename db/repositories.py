@@ -125,14 +125,16 @@ class InMemoryConversationRepository(IConversationRepository):
         session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         eff_session = (session_id or "default-session").strip() or "default-session"
-        cid = conversation_id or f"conv-{int(time.time() * 1000)}-{len(self._conversations) + 1}"
-        if cid in self._conversations:
-            existing = self._conversations[cid]
+        if conversation_id:
+            existing = self._conversations.get(conversation_id)
+            if existing is None:
+                raise UnknownConversationError("요청한 대화를 찾을 수 없습니다.")
             owner = existing.get("sessionId") or "default-session"
             if session_id is not None and owner != eff_session:
                 raise PermissionError("다른 세션의 대화에는 접근할 수 없습니다.")
             return existing
 
+        cid = f"conv-{int(time.time() * 1000)}-{len(self._conversations) + 1}"
         now_iso = now_kst_iso()
         self._conversations[cid] = {
             "id": cid,
@@ -357,6 +359,10 @@ class InMemoryFinanceRepository:
 
     def get_company(self, company_id: str) -> Optional[Dict[str, Any]]:
         return self.get_companies().get(company_id)
+
+
+class UnknownConversationError(LookupError):
+    """A caller named a conversation id that is not in memory. Do not create it."""
 
 
 conversation_repo = InMemoryConversationRepository()

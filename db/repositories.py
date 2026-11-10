@@ -5,11 +5,14 @@
 
 from __future__ import annotations
 from copy import deepcopy
+from datetime import datetime, timezone
+import logging
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 from backend.services.conversation_history import format_kst_mmdd, now_kst_iso
+
+logger = logging.getLogger(__name__)
 
 
 class IConversationRepository(ABC):
@@ -270,6 +273,222 @@ class InMemoryConversationRepository(IConversationRepository):
         }
 
 
+class SqlAlchemyConversationRepository(InMemoryConversationRepository):
+    """Persist conversation history to configured MariaDB; retain memory fallback."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._hydrated_sessions: set[str] = set()
+
+    @staticmethod
+    def _database():
+        from db.session import db_session_manager
+        return db_session_manager
+
+    def _hydrate_session(self, session_id: str) -> None:
+        if session_id in self._hydrated_sessions:
+            return
+        manager = self._database()
+        if not manager.connected and not manager.initialize():
+            return
+
+        try:
+            from db.models import ConversationContextModel, ConversationModel, MessageModel
+
+            with manager.get_session() as session:
+                rows = (
+                    session.query(ConversationModel)
+                    .filter_by(session_id=session_id)
+                    .order_by(ConversationModel.updated_at.asc())
+                    .all()
+                )
+                for row in rows:
+                    db_messages = (
+                        session.query(MessageModel)
+                        .filter_by(conversation_id=row.id)
+                        .order_by(MessageModel.sequence_no.asc(), MessageModel.created_at.asc())
+                        .all()
+                    )
+                    context_row = session.query(ConversationContextModel).filter_by(
+                        conversation_id=row.id
+                    ).first()
+                    context = {"themeId": None, "companyIds": [], "intent": "explore"}
+                    if context_row is not None:
+                        context["themeId"] = context_row.current_theme_id
+                        saved_context = context_row.compare_company_ids
+                        if isinstance(saved_context, dict):
+                            context.update(saved_context)
+                        elif isinstance(saved_context, list):
+                            context["companyIds"] = list(saved_context)
+
+                    self._conversations[row.id] = {
+                        "id": row.id,
+                        "sessionId": session_id,
+                        "title": row.title,
+                        "context": context,
+                        "messages": [
+                            {
+                                "id": item.id,
+                                "conversationId": item.conversation_id,
+                                "role": item.role,
+                                "headline": item.headline,
+                                "content": item.content,
+                                "resultId": item.result_id,
+                                "timestamp": item.created_at.strftime("%H:%M") if item.created_at else "",
+                            }
+                            for item in db_messages
+                        ],
+                        "createdAt": row.created_at.isoformat() if row.created_at else now_kst_iso(),
+                        "updatedAt": row.updated_at.isoformat() if row.updated_at else now_kst_iso(),
+                    }
+            self._hydrated_sessions.add(session_id)
+        except Exception:
+            logger.warning("Could not restore conversation history from MariaDB.", exc_info=True)
+
+    async def get_or_create_conversation(
+        self,
+        conversation_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        owner = (session_id or "default-session").strip() or "default-session"
+        self._hydrate_session(owner)
+        conversation = await super().get_or_create_conversation(conversation_id, session_id=owner)
+        manager = self._database()
+        if conversation_id is not None or not manager.connected:
+            return conversation
+
+        try:
+            from db.models import ConversationContextModel, ConversationModel
+
+            now = datetime.now(timezone.utc)
+            with manager.get_session() as session:
+                if session.query(ConversationModel).filter_by(id=conversation["id"]).first() is None:
+                    session.add(ConversationModel(
+                        id=conversation["id"], session_id=owner,
+                        created_at=now, updated_at=now,
+                    ))
+                    session.add(ConversationContextModel(
+                        conversation_id=conversation["id"],
+                        current_theme_id=None,
+                        current_company_id=None,
+                        compare_company_ids=conversation["context"],
+                        updated_at=now,
+                    ))
+        except Exception:
+            logger.warning("Could not save a new conversation to MariaDB.", exc_info=True)
+        return conversation
+
+    async def update_context(
+        self,
+        conversation_id: str,
+        next_context: Dict[str, Any],
+        session_id: Optional[str] = None,
+    ) -> None:
+        await super().update_context(conversation_id, next_context, session_id=session_id)
+        conversation = self._conversations.get(conversation_id)
+        manager = self._database()
+        if conversation is None or not manager.connected:
+            return
+        try:
+            from db.models import ConversationContextModel, ConversationModel
+
+            context = conversation["context"]
+            company_ids = context.get("companyIds") or []
+            now = datetime.now(timezone.utc)
+            with manager.get_session() as session:
+                saved = session.query(ConversationContextModel).filter_by(
+                    conversation_id=conversation_id
+                ).first()
+                if saved is None:
+                    saved = ConversationContextModel(conversation_id=conversation_id)
+                    session.add(saved)
+                saved.current_theme_id = context.get("themeId")
+                saved.current_company_id = company_ids[0] if company_ids else None
+                saved.compare_company_ids = context
+                saved.updated_at = now
+                row = session.query(ConversationModel).filter_by(id=conversation_id).first()
+                if row is not None:
+                    row.updated_at = now
+        except Exception:
+            logger.warning("Could not save conversation context to MariaDB.", exc_info=True)
+
+    async def append_message(
+        self,
+        conversation_id: str,
+        message: Dict[str, Any],
+        session_id: Optional[str] = None,
+    ) -> None:
+        message = deepcopy(message)
+        message.setdefault("id", f"msg-{time.time_ns()}")
+        await super().append_message(conversation_id, message, session_id=session_id)
+        conversation = self._conversations.get(conversation_id)
+        manager = self._database()
+        if conversation is None or not manager.connected:
+            return
+        stored = conversation["messages"][-1]
+        try:
+            from db.models import ConversationModel, MessageModel
+
+            now = datetime.now(timezone.utc)
+            with manager.get_session() as session:
+                if session.query(MessageModel).filter_by(id=stored["id"]).first() is None:
+                    sequence = session.query(MessageModel).filter_by(
+                        conversation_id=conversation_id
+                    ).count() + 1
+                    session.add(MessageModel(
+                        id=stored["id"],
+                        conversation_id=conversation_id,
+                        role=stored.get("role", "assistant"),
+                        headline=stored.get("headline"),
+                        content=stored.get("content", ""),
+                        result_id=stored.get("resultId"),
+                        sequence_no=sequence,
+                        created_at=now,
+                    ))
+                row = session.query(ConversationModel).filter_by(id=conversation_id).first()
+                if row is not None:
+                    row.updated_at = now
+        except Exception:
+            logger.warning("Could not save conversation message to MariaDB.", exc_info=True)
+
+    async def finalize_turn_metadata(
+        self,
+        conversation_id: str,
+        title_candidate: str,
+        updated_at: Optional[str] = None,
+    ) -> None:
+        await super().finalize_turn_metadata(conversation_id, title_candidate, updated_at)
+        manager = self._database()
+        if not manager.connected:
+            return
+        try:
+            from db.models import ConversationModel
+
+            with manager.get_session() as session:
+                row = session.query(ConversationModel).filter_by(id=conversation_id).first()
+                if row is not None:
+                    if not row.title and title_candidate:
+                        row.title = title_candidate
+                    row.updated_at = datetime.now(timezone.utc)
+        except Exception:
+            logger.warning("Could not save conversation title to MariaDB.", exc_info=True)
+
+    def list_conversations_for_session(self, session_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        owner = (session_id or "default-session").strip() or "default-session"
+        self._hydrate_session(owner)
+        return super().list_conversations_for_session(owner)
+
+    def restore_conversation_for_session(
+        self,
+        conversation_id: str,
+        session_id: Optional[str] = None,
+        result_repo: Optional[Any] = None,
+    ) -> Optional[Dict[str, Any]]:
+        owner = (session_id or "default-session").strip() or "default-session"
+        self._hydrate_session(owner)
+        return super().restore_conversation_for_session(conversation_id, owner, result_repo)
+
+
 class IAnalysisResultRepository(ABC):
     @abstractmethod
     def save(self, result: Dict[str, Any]) -> None:
@@ -346,6 +565,85 @@ class InMemoryAnalysisResultRepository(IAnalysisResultRepository):
         return self.get(result_id)
 
 
+class SqlAlchemyAnalysisResultRepository(InMemoryAnalysisResultRepository):
+    """Persist analysis payloads so restored conversations keep their result cards."""
+
+    @staticmethod
+    def _database():
+        from db.session import db_session_manager
+        return db_session_manager
+
+    def save(self, result: Dict[str, Any]) -> None:
+        super().save(result)
+        result_id = result.get("resultId")
+        manager = self._database()
+        if not result_id or not manager.connected:
+            return
+        stored = self._results.get(result_id)
+        if stored is None:
+            return
+        try:
+            from db.models import AnalysisResultModel
+
+            values = {
+                "conversation_id": stored.get("conversationId", ""),
+                "target_theme_id": stored.get("themeId"),
+                "target_company_id": (stored.get("companyIds") or [None])[0],
+                "mode": stored.get("mode", "mock"),
+                "summary_headline": stored.get("summaryHeadline"),
+                "raw_payload": stored,
+            }
+            with manager.get_session() as session:
+                row = session.query(AnalysisResultModel).filter_by(id=result_id).first()
+                if row is None:
+                    session.add(AnalysisResultModel(id=result_id, **values))
+                else:
+                    for name, value in values.items():
+                        setattr(row, name, value)
+        except Exception:
+            logger.warning("Could not save analysis result to MariaDB.", exc_info=True)
+
+    def get(self, result_id: str) -> Optional[Dict[str, Any]]:
+        manager = self._database()
+        if manager.connected:
+            try:
+                from db.models import AnalysisResultModel
+
+                with manager.get_session() as session:
+                    row = session.query(AnalysisResultModel).filter_by(id=result_id).first()
+                    if row is not None and row.raw_payload:
+                        return deepcopy(row.raw_payload)
+            except Exception:
+                logger.warning("Could not read analysis result from MariaDB.", exc_info=True)
+        return super().get(result_id)
+
+    def list_by_conversation(
+        self,
+        conversation_id: str,
+        session_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        manager = self._database()
+        if manager.connected:
+            try:
+                from db.models import AnalysisResultModel
+
+                with manager.get_session() as session:
+                    rows = session.query(AnalysisResultModel).filter_by(
+                        conversation_id=conversation_id
+                    ).all()
+                    if rows:
+                        owner = (session_id or "default-session").strip() if session_id is not None else None
+                        return [
+                            deepcopy(row.raw_payload)
+                            for row in rows
+                            if row.raw_payload
+                            and (owner is None or row.raw_payload.get("sessionId", "default-session") == owner)
+                        ]
+            except Exception:
+                logger.warning("Could not list analysis results from MariaDB.", exc_info=True)
+        return super().list_by_conversation(conversation_id, session_id=session_id)
+
+
 class InMemoryFinanceRepository:
     """테마, 기업, 재무 팩트, 뉴스 및 출처 조회용 저장소 인터페이스"""
 
@@ -365,6 +663,6 @@ class UnknownConversationError(LookupError):
     """A caller named a conversation id that is not in memory. Do not create it."""
 
 
-conversation_repo = InMemoryConversationRepository()
-analysis_result_repo = InMemoryAnalysisResultRepository()
+conversation_repo = SqlAlchemyConversationRepository()
+analysis_result_repo = SqlAlchemyAnalysisResultRepository()
 finance_repo = InMemoryFinanceRepository()

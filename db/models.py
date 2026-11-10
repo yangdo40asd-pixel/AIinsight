@@ -29,6 +29,7 @@ try:
     class ConversationModel(Base):
         __tablename__ = "conversations"
         id: Mapped[str] = mapped_column(String(64), primary_key=True)
+        session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True, default="default-session")
         title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
         created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
         updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -50,7 +51,7 @@ try:
         conversation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
         current_theme_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
         current_company_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-        compare_company_ids: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
+        compare_company_ids: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
         updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     class CompanyModel(Base):

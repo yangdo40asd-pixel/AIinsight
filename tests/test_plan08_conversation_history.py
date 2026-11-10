@@ -13,7 +13,7 @@ from frontend.components.chat_view import ChatViewController
 from frontend.components.history_drawer import (
     HistoryDrawerController,
     EMPTY_HISTORY_MESSAGE,
-    IN_MEMORY_HISTORY_NOTICE,
+    HISTORY_RETENTION_NOTICE,
     LOADING_SWITCH_NOTICE,
 )
 
@@ -110,9 +110,9 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(drawer.is_open, "Drawer must be closed by default (H01)")
         self.assertEqual(drawer.get_items(), [], "Initial history list must be empty (H01)")
-        self.assertIn("새로고침 후에도 같은 목록", IN_MEMORY_HISTORY_NOTICE)
-        self.assertIn("서버 프로세스가 재시작되면", IN_MEMORY_HISTORY_NOTICE)
-        self.assertNotIn("브라우저 세션", IN_MEMORY_HISTORY_NOTICE)
+        self.assertIn("30일 이내", HISTORY_RETENTION_NOTICE)
+        self.assertIn("MariaDB", HISTORY_RETENTION_NOTICE)
+        self.assertIn("NICEGUI_STORAGE_SECRET", HISTORY_RETENTION_NOTICE)
         self.assertEqual(EMPTY_HISTORY_MESSAGE, "저장된 대화가 없습니다.")
         self.assertFalse(hasattr(drawer, "on_open_docs"))
         self.assertFalse(hasattr(drawer, "_handle_open_docs"))

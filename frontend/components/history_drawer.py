@@ -4,7 +4,7 @@ Left Conversation History Sidebar Drawer Component (`frontend/components/history
 - Lists current session's conversations (`conversation_repo.list_conversations_for_session(session_id)`)
   in latest-first order with `{title}` and `{MM.DD}` (`P08-09`, `P08-21`).
 - Blocks conversation switching with a wait notice while an answer is currently generating (`P08-19`).
-- Displays in-memory session storage notice (`P08-11`).
+- Explains browser session retention and the requirements for restoring history after a server restart.
 """
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
@@ -15,9 +15,9 @@ except ImportError:
 
 from db.repositories import conversation_repo
 
-IN_MEMORY_HISTORY_NOTICE = (
-    "대화 기록은 이 브라우저에서만 이어지며, 새로고침 후에도 같은 목록을 볼 수 있습니다. "
-    "서버 프로세스가 재시작되면 메모리에서 사라집니다."
+HISTORY_RETENTION_NOTICE = (
+    "같은 브라우저에서 30일 이내 다시 열 수 있습니다. "
+    "서버 재시작 뒤에도 복원하려면 MariaDB와 같은 NICEGUI_STORAGE_SECRET 설정이 필요합니다."
 )
 HISTORY_DRAWER_WIDTH_PX = 288
 EMPTY_HISTORY_MESSAGE = "저장된 대화가 없습니다."
@@ -69,7 +69,7 @@ class HistoryDrawerController:
                     ui.button(icon="close", on_click=self.close).props("flat round dense size=sm").classes(
                         "text-slate-400 hover:text-slate-700"
                     )
-                ui.label(IN_MEMORY_HISTORY_NOTICE).classes(
+                ui.label(HISTORY_RETENTION_NOTICE).classes(
                     "text-[11px] text-slate-500 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-2 leading-snug"
                 )
                 self.list_container = ui.column().classes(

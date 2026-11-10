@@ -16,17 +16,17 @@ from backend.services.context_resolver import DEFAULT_REAL_PEER_MAP, resolve_con
 from backend.services.term_glossary import resolve_concept_entry
 from backend.services.conversation_history import compute_conversation_title
 from backend.services.attachment_service import (
+    DOCUMENT_SUMMARY_UNAVAILABLE,
     prepare_turn_attachments,
     is_document_summary_intent,
     is_reattachment_needed_query,
-    summarize_attached_documents,
 )
 from backend.services.financial_service import plan_evidence
 from backend.services.financial_periods import requested_periods, row_matches_period
 from backend.llm.groq_engine import generate_groq_response
 from backend.services.answer_policy import explain_profit_change, summarize_previous_answer, uses_calculated_profit_explanation
 from backend.services.answer_presentation import build_answer_sections
-from db.repositories import conversation_repo, analysis_result_repo
+from db.repositories import UnknownConversationError, conversation_repo, analysis_result_repo
 
 
 def sanitize_answer_text(raw: str) -> str:
@@ -812,6 +812,12 @@ async def process_chat_message(
             "forbidden": True,
             "conversationId": conversation_id or "",
         }
+    except UnknownConversationError as exc:
+        return {
+            "error": str(exc),
+            "notFound": True,
+            "conversationId": conversation_id or "",
+        }
     conv_id = conversation["id"]
 
     if not conversation_repo.try_acquire_conversation_lock(conv_id):
@@ -898,7 +904,6 @@ async def process_chat_message(
                 ),
             }
         elif doc_summary_only:
-            doc_summary_text = summarize_attached_documents(runtime_attachments, effective_message)
             evidence = {
                 "intent": "general",
                 "theme": None,
@@ -920,7 +925,7 @@ async def process_chat_message(
                 ],
                 "liveQuotes": {},
                 "isLive": False,
-                "documentSummaryText": doc_summary_text,
+                "_documentSummaryOnly": True,
             }
         elif intent == "summary" and previous_answer.get("resultId"):
             previous_result = await analysis_result_repo.get_result(previous_answer["resultId"])
@@ -1008,7 +1013,6 @@ async def process_chat_message(
             and not short_ack
             and not is_known_concept
             and not reattachment_needed
-            and not doc_summary_only
             and intent not in ("clarify", "broad_theme", "summary")
         ):
             groq_out = await generate_groq_response(
@@ -1025,6 +1029,17 @@ async def process_chat_message(
                 "mode": "groq",
                 "model": groq_out.get("model", "openai/gpt-oss-20b"),
             }
+        elif doc_summary_only:
+            raw_answer = DOCUMENT_SUMMARY_UNAVAILABLE
+            gen_meta = {
+                "mode": "rule_based",
+                "model": "deterministic-financial-engine",
+                "reason": "document_summary_unavailable",
+            }
+            if groq_out:
+                gen_meta["providerStatus"] = groq_out.get("mode")
+                gen_meta["validationErrors"] = groq_out.get("validationErrors", [])
+                gen_meta["providerErrors"] = groq_out.get("providerErrors", [])
         else:
             raw_answer = synthesize_dynamic_financial_answer(
                 message=effective_message,
@@ -1046,8 +1061,6 @@ async def process_chat_message(
                 gen_meta["reason"] = f"short_ack:{short_ack}"
             elif is_known_concept:
                 gen_meta["reason"] = "verified_glossary_term"
-            elif doc_summary_only:
-                gen_meta["reason"] = "document_summary"
             elif reattachment_needed:
                 gen_meta["reason"] = "reattachment_needed"
             if groq_out:
@@ -1058,7 +1071,7 @@ async def process_chat_message(
                 gen_meta["retryAfter"] = groq_out.get("retryAfter")
 
         answer_text = verify_and_refine_answer(raw_answer, effective_message, intent, evidence)
-        if runtime_attachments and intent in ("analyze", "evaluate", "compare"):
+        if runtime_attachments and not doc_summary_only:
             att_note = _build_attachment_reference_note(evidence)
             if att_note and "첨부 문서 참고" not in answer_text:
                 answer_text = f"{answer_text}\n\n{att_note}"
@@ -1066,6 +1079,7 @@ async def process_chat_message(
         # Strip transient attachment raw text before persisting anywhere (P08-13)
         evidence.pop("_turnAttachments", None)
         evidence.pop("_turnAttachmentTexts", None)
+        evidence.pop("_documentSummaryOnly", None)
 
         answer_sections = build_answer_sections(answer_text, intent, gen_meta.get('reason', ''))
 

@@ -96,11 +96,18 @@ class TestPlan08Attachments(unittest.IsolatedAsyncioTestCase):
         """
         A01: Clicking '+' button triggers file picker and never auto-sends quick_queries[0].
         """
-        picked = []
+        scripts = []
+
+        class DummyClient:
+            def run_javascript(self, script: str) -> None:
+                scripts.append(script)
 
         class DummyUploader:
+            id = 17
+            client = DummyClient()
+
             def run_method(self, name: str) -> None:
-                picked.append(name)
+                scripts.append(f"run_method:{name}")
 
         chat_ctrl = ChatViewController(
             on_open_canvas=lambda res, tab: None,
@@ -108,7 +115,10 @@ class TestPlan08Attachments(unittest.IsolatedAsyncioTestCase):
         )
         chat_ctrl.file_uploader = DummyUploader()
         chat_ctrl.trigger_file_picker()
-        self.assertEqual(picked, ["pickFiles"])
+        self.assertEqual(len(scripts), 1)
+        self.assertNotIn("pickFiles", scripts[0])
+        self.assertIn("input[type=\"file\"]", scripts[0])
+        self.assertIn("getHtmlElement(17)", scripts[0])
         self.assertEqual(chat_ctrl.messages, [], "Clicking + must not send a message")
 
     async def test_a02_a05_document_summary_does_not_trigger_stock_lookup_and_does_not_persist_raw_text(self) -> None:
@@ -128,15 +138,28 @@ class TestPlan08Attachments(unittest.IsolatedAsyncioTestCase):
             f"4. 상세 원문: {secret_sentence}"
         ).encode("utf-8")
 
-        with patch("backend.services.financial_service.fetch_live_market_data") as mock_fetch:
+        model_summary = "회의 메모는 하반기 장비 반입 일정을 확인해야 한다고 정리합니다."
+        seen_evidence: dict = {}
+
+        async def _capture_groq(**kwargs):
+            evidence = kwargs["evidence"]
+            seen_evidence["documentSummaryOnly"] = evidence.get("_documentSummaryOnly")
+            seen_evidence["text"] = evidence["_turnAttachments"][0]["text"]
+            return {"text": model_summary, "model": "openai/gpt-oss-20b", "mode": "groq"}
+
+        with patch("backend.services.financial_service.fetch_live_market_data") as mock_fetch, \
+             patch("backend.services.orchestrator.generate_groq_response", new=_capture_groq):
             resp1 = await process_chat_message(
                 message="이 메모 핵심만 요약해줘",
                 session_id="sess-att-1",
                 attachments=[{"filename": "meeting_memo.txt", "contentBytes": memo_bytes}],
             )
             self.assertEqual(resp1["message"]["intent"], "general")
-            self.assertIn("meeting_memo.txt", resp1["message"]["content"])
-            self.assertIn("사용자 첨부 문서", resp1["message"]["content"])
+            self.assertEqual(resp1["message"]["content"], model_summary)
+            self.assertNotIn("주요 내용을 정리해 드립니다", resp1["message"]["content"])
+            self.assertNotIn(secret_sentence, resp1["message"]["content"])
+            self.assertTrue(seen_evidence.get("documentSummaryOnly"))
+            self.assertIn(secret_sentence, seen_evidence["text"])
             mock_fetch.assert_not_called()
 
             conv_id = resp1["conversationId"]

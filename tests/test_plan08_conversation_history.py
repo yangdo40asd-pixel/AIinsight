@@ -112,7 +112,9 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(drawer.is_open, "Drawer must be closed by default (H01)")
         self.assertEqual(drawer.get_items(), [], "Initial history list must be empty (H01)")
-        self.assertIn("서버가 재시작되면 초기화", IN_MEMORY_HISTORY_NOTICE)
+        self.assertIn("새로고침 후에도 같은 목록", IN_MEMORY_HISTORY_NOTICE)
+        self.assertIn("서버 프로세스가 재시작되면", IN_MEMORY_HISTORY_NOTICE)
+        self.assertNotIn("브라우저 세션", IN_MEMORY_HISTORY_NOTICE)
         self.assertEqual(EMPTY_HISTORY_MESSAGE, "저장된 대화가 없습니다.")
 
         # H05: Technical docs trigger from bottom of drawer closes drawer and invokes callback

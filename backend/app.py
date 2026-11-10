@@ -159,22 +159,29 @@ if HAS_FASTAPI:
         )
         if resp.get("forbidden"):
             raise HTTPException(status_code=403, detail=resp.get("error", "접근 권한이 없습니다."))
+        if resp.get("notFound"):
+            raise HTTPException(status_code=404, detail=resp.get("error", "요청한 대화를 찾을 수 없습니다."))
         if resp.get("busy"):
             raise HTTPException(status_code=409, detail=resp.get("error", "이전 질문 처리 중입니다."))
         if resp.get("error"):
             raise HTTPException(status_code=400, detail=resp.get("error"))
         return resp
 
+    def _require_session_id(*candidates: Optional[str]) -> str:
+        for candidate in candidates:
+            cleaned = (candidate or "").strip()
+            if cleaned:
+                return cleaned
+        raise HTTPException(status_code=400, detail="세션 정보(session_id)가 필요합니다.")
+
     @app.get("/api/results/{result_id}")
     async def get_result_endpoint(
         result_id: str,
         session_id: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
+        sessionId: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
     ) -> Dict[str, Any]:
-        res = (
-            analysis_result_repo.get_for_session(result_id, session_id)
-            if session_id
-            else await analysis_result_repo.get_result(result_id)
-        )
+        resolved_session = _require_session_id(session_id, sessionId)
+        res = analysis_result_repo.get_for_session(result_id, resolved_session)
         if not res:
             raise HTTPException(status_code=404, detail="요청하신 분석 결과(resultId)를 찾을 수 없습니다.")
         return res
@@ -185,12 +192,10 @@ if HAS_FASTAPI:
         format: str = Query(default="xlsx", description="xlsx 또는 csv"),
         company_id: Optional[str] = Query(default=None, description="선택 종목 ID"),
         session_id: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
+        sessionId: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
     ) -> Response:
-        res = (
-            analysis_result_repo.get_for_session(result_id, session_id)
-            if session_id
-            else await analysis_result_repo.get_result(result_id)
-        )
+        resolved_session = _require_session_id(session_id, sessionId)
+        res = analysis_result_repo.get_for_session(result_id, resolved_session)
         if not res:
             raise HTTPException(status_code=404, detail="내보낼 분석 결과(resultId)를 찾을 수 없습니다.")
         prefer_xlsx = format.lower() != "csv"

@@ -129,6 +129,26 @@ _DEEP_DIVE_EXCLUSION_PATTERNS = [
 ]
 
 
+def _is_unscoped_related_stock_request(msg_lower: str) -> bool:
+    """A stock-list ask that does not itself name the theme, such as '관련주 알려줘'."""
+    return any(
+        cue in msg_lower
+        for cue in (
+            "관련주", "관련 기업", "관련기업", "관련 종목", "관련종목",
+            "대표주", "대표 기업", "대표기업", "테마주", "수혜주",
+        )
+    )
+
+
+def _message_names_other_theme(msg_lower: str, pending_theme_id: str) -> bool:
+    for theme_id, synonyms in THEME_SYNONYMS.items():
+        if theme_id == pending_theme_id:
+            continue
+        if any(synonym and synonym in msg_lower for synonym in synonyms):
+            return True
+    return False
+
+
 def _is_follow_up_explore_query(
     msg_lower: str,
     current_context: Dict[str, Any],
@@ -344,7 +364,10 @@ def _try_resolve_external_krx_stock(msg: str, msg_lower: str) -> List[Dict[str, 
             "테마", "테마주", "종목", "기업", "회사", "관련주", "반도체", "로봇", "배터리", "전력",
             "실제", "모크", "가상", "데이터", "차트", "캔버스", "그", "이", "저", "거기",
         }
-        if candidate not in stop_words:
+        if candidate not in stop_words and not re.fullmatch(
+            r"(?:그|이|저)?(?:회사|기업|종목|곳)(?:는|은|가|를|을|도)?",
+            candidate,
+        ):
             searched = search_krx_stock_sync(candidate)
             if searched:
                 comp = _ensure_dynamic_company(
@@ -411,6 +434,7 @@ _PENDING_ACCEPTANCE_PHRASES = _BARE_ACCEPTANCE_PHRASES | {
     "네 알려줘", "응 알려줘", "예 알려줘", "그래 알려줘", "좋아 알려줘",
     "네 보여줘", "응 보여줘", "예 보여줘", "그래 보여줘", "좋아 보여줘",
     "네 살펴볼래", "응 살펴볼래", "네 살펴볼래요", "부탁해", "그렇게 해줘",
+    "오케이",
 }
 _SHORT_REJECTION_OR_ACK_PHRASES = {
     "아니", "아니요", "아뇨", "괜찮아", "괜찮아요", "괜찮습니다",
@@ -480,6 +504,31 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
                 next_context=next_context,
                 is_follow_up=False,
                 topic_switched=topic_switched,
+                preferred_canvas_tab=preferred_canvas_tab,
+                is_canvas_explicit=is_canvas_explicit,
+            )
+            res["originalMessage"] = msg
+            res["effectiveMessage"] = effective_msg
+            return res
+
+        # "관련주 알려줘" after a term explanation keeps that term's theme.
+        # A named company or a different theme still uses the normal route.
+        if (
+            isinstance(pending_action, dict)
+            and pending_action.get("type") == "explore_theme"
+            and pending_action.get("themeId")
+            and _is_unscoped_related_stock_request(msg_lower)
+            and not _message_names_other_theme(msg_lower, str(pending_action["themeId"]))
+        ):
+            target_tid = str(pending_action["themeId"])
+            effective_msg = str(pending_action.get("effectiveMessage") or f"{target_tid} 관련 대표 기업 알려줘")
+            res = _resolve_theme_explore_batch(
+                theme_id=target_tid,
+                msg_lower=effective_msg.lower(),
+                current_context=current_context,
+                next_context=next_context,
+                is_follow_up=False,
+                topic_switched=False,
                 preferred_canvas_tab=preferred_canvas_tab,
                 is_canvas_explicit=is_canvas_explicit,
             )
@@ -598,10 +647,22 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
             msg_intent_lower,
         )
     )
+    is_broad_theme_selection = bool(
+        current_context.get("intent") == "broad_theme"
+        and matched_theme
+        and re.search(r"만(?:\s|알려|보|해|$)", msg_intent_lower)
+        and not any(p in msg_intent_lower for p in ("뭐야", "뭔가", "무엇", "뜻", "의미", "개념", "정의"))
+    )
     is_concept_deep_dive = (
-        current_context.get("intent") == "concept"
-        and any(p in msg_intent_lower for p in _DEEP_DIVE_EXCLUSION_PATTERNS)
+        any(p in msg_intent_lower for p in _DEEP_DIVE_EXCLUSION_PATTERNS)
         and not has_stock_target_keyword
+        and (
+            current_context.get("intent") == "concept"
+            or (
+                current_context.get("intent") == "explore"
+                and current_context.get("conceptKey")
+            )
+        )
     )
 
     is_concept_query = (
@@ -610,6 +671,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         and not is_greeting_or_meta
         and not is_summary_keyword
         and not has_stock_target_keyword
+        and not is_broad_theme_selection
         and "테마" not in msg_intent_lower
         and (
             is_concept_deep_dive

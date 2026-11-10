@@ -38,7 +38,9 @@ async def _run_chain(questions, seed_context=None):
     replies, originals = [], []
     conversation_id = None
     if seed_context:
-        conversation_id = 'seeded-comparison-context-test'
+        # An unknown id must not create a conversation. Seed an empty one, then apply context.
+        created = await conversations.get_or_create_conversation(None)
+        conversation_id = created["id"]
         await conversations.update_context(conversation_id, seed_context)
     with patch('backend.services.orchestrator.conversation_repo', conversations), \
          patch('backend.services.orchestrator.analysis_result_repo', results), \

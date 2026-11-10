@@ -163,9 +163,14 @@ def _evidence_quantities(evidence: dict[str, Any]) -> list[Quantity]:
                 expected.append(Quantity("%", _decimal(summary[metric]), Decimal(0)))
     for summary in _selected_comparison_summaries(evidence).values():
         expected.extend(_computed_summary_quantities(summary))
-    # Plan 08 Step 4 (P08-20): Allow quantities from attached documents ONLY on pure document turns
-    # where no listed company is being analyzed, so attachment numbers can never bypass company metric checks.
-    if not (evidence.get("companies") or []) and evidence.get("_turnAttachmentTexts"):
+    # Document quotes may cite numbers that appear in the attachment. Those numbers
+    # are not official company evidence: a company-analysis turn (any companies list)
+    # must not accept them, and neither must a theme or term answer.
+    if (
+        evidence.get("_documentSummaryOnly")
+        and not (evidence.get("companies") or [])
+        and evidence.get("_turnAttachmentTexts")
+    ):
         for att_text in evidence.get("_turnAttachmentTexts") or []:
             expected.extend(quantities(str(att_text)))
     return expected

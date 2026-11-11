@@ -856,7 +856,9 @@ async def process_chat_message(
 
     try:
         if client_context:
-            await conversation_repo.update_context(conv_id, client_context)
+            await conversation_repo.update_context(
+                conv_id, client_context, session_id=session_id
+            )
             conversation = await conversation_repo.get_or_create_conversation(conv_id, session_id=session_id)
 
         prior_messages = list(conversation.get("messages") or [])
@@ -882,7 +884,9 @@ async def process_chat_message(
             concept_info = None
             next_context = deepcopy(conversation["context"])
             next_context["intent"] = "general"
-            await conversation_repo.update_context(conv_id, next_context)
+            await conversation_repo.update_context(
+                conv_id, next_context, session_id=session_id
+            )
         else:
             resolution = resolve_context(message, conversation["context"])
             intent = resolution["intent"]
@@ -898,7 +902,9 @@ async def process_chat_message(
             effective_message = str(resolution.get("effectiveMessage") or message)
             short_ack = resolution.get("shortAck")
             concept_info = resolution.get("conceptInfo")
-            await conversation_repo.update_context(conv_id, resolution["nextContext"])
+            await conversation_repo.update_context(
+                conv_id, resolution["nextContext"], session_id=session_id
+            )
 
         user_msg_id = f"msg-user-{int(time.time() * 1000)}"
         user_msg_record: Dict[str, Any] = {
@@ -909,7 +915,9 @@ async def process_chat_message(
         }
         if attachment_meta_list:
             user_msg_record["attachments"] = deepcopy(attachment_meta_list)
-        await conversation_repo.append_message(conv_id, user_msg_record)
+        await conversation_repo.append_message(
+            conv_id, user_msg_record, session_id=session_id
+        )
 
         evidence = None
         reuse_previous_answer = False
@@ -1190,7 +1198,9 @@ async def process_chat_message(
             "attachments": deepcopy(attachment_meta_list),
             "suggestions": suggestions,
         }
-        await conversation_repo.append_message(conv_id, assistant_msg)
+        await conversation_repo.append_message(
+            conv_id, assistant_msg, session_id=session_id
+        )
 
         computed_title = compute_conversation_title(
             intent=intent,
@@ -1198,7 +1208,9 @@ async def process_chat_message(
             theme=evidence.get("theme"),
             companies=evidence.get("companies") or [],
         )
-        await conversation_repo.finalize_turn_metadata(conv_id, computed_title)
+        await conversation_repo.finalize_turn_metadata(
+            conv_id, computed_title, session_id=session_id
+        )
 
         updated_conv = await conversation_repo.get_or_create_conversation(conv_id, session_id=session_id)
         return {

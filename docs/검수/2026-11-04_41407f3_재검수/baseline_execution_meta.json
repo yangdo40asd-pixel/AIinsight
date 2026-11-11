@@ -1,0 +1,36 @@
+{
+  "started_at": "2026-11-04T20:08:07.074818+09:00",
+  "head": "41407f36cee41be40bd9ad24c434cbb836e6f4d4",
+  "groq_key_present_in_process_environment": false,
+  "before_hashes": {
+    "tests/test_python_transition.py": "8fd67d5cb0dc8821a33c191426c3aabed45b0ba77bacd2508e3e87573bc66553",
+    "backend/services/orchestrator.py": "ec881c71e0a07a2c97d2fd0633ca4506144bd4962d91fdfa63a657c87923684f",
+    "backend/services/context_resolver.py": "3f8a4db9946f9f2e0a3f6d36e57ff9a01c15575a76a26687f91d4e5770941da1",
+    "backend/services/financial_service.py": "707249ca7ff632b1142c5a2806a5ef8b50b02bf6659a82c309e7247da1d98a5d",
+    "backend/adapters/market_client.py": "c3b23b74fc2b0be2a46ba69ed90336d015f73aa79b903b8f6a76ac449db9d53a",
+    "backend/llm/groq_engine.py": "cec23cac87a815fa0c915130367cead4bb63bb84d131c5129add04fb4f8f242a"
+  },
+  "controlled_copy_changes": "none: same depth keeps ROOT correct; JSON output follows copied script path",
+  "python": {
+    "returncode": 0,
+    "elapsed_seconds": 4.526
+  },
+  "node": {
+    "returncode": 1,
+    "elapsed_seconds": 1.425
+  },
+  "controlled": {
+    "returncode": 0,
+    "elapsed_seconds": 0.422
+  },
+  "after_hashes": {
+    "tests/test_python_transition.py": "8fd67d5cb0dc8821a33c191426c3aabed45b0ba77bacd2508e3e87573bc66553",
+    "backend/services/orchestrator.py": "ec881c71e0a07a2c97d2fd0633ca4506144bd4962d91fdfa63a657c87923684f",
+    "backend/services/context_resolver.py": "3f8a4db9946f9f2e0a3f6d36e57ff9a01c15575a76a26687f91d4e5770941da1",
+    "backend/services/financial_service.py": "707249ca7ff632b1142c5a2806a5ef8b50b02bf6659a82c309e7247da1d98a5d",
+    "backend/adapters/market_client.py": "c3b23b74fc2b0be2a46ba69ed90336d015f73aa79b903b8f6a76ac449db9d53a",
+    "backend/llm/groq_engine.py": "cec23cac87a815fa0c915130367cead4bb63bb84d131c5129add04fb4f8f242a"
+  },
+  "source_hashes_unchanged_during_run": true,
+  "ended_at": "2026-11-04T20:08:13.487637+09:00"
+}

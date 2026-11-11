@@ -1,0 +1,33 @@
+- banner:
+  - generic: AI
+  - generic: 테마주 인사이트 리서치
+  - generic: Python · NiceGUI · FastAPI
+  - generic: 실시간 거래소 시세 · K-IFRS 재무 · 공시/뉴스 근거 기반 금융 대화형 AI
+  - button "기술 문서":
+    - img: menu_book
+    - generic: 기술 문서
+  - button "+ 새 대화":
+    - generic: + 새 대화
+- main:
+  - generic: PER이 뭐야?
+  - generic: 금융 지표 · 용어 해설
+  - generic: PER은 주가가 기업의 순이익 대비 얼마나 높은지를 나타내는 지표로, 주가를 주당순이익으로 나눈 값입니다.
+  - generic: "• 핵심 키워드: • 정의: 주가 ÷ 주당순이익 • 계산식: PER = 현재 주가 ÷ (당기순이익 ÷ 발행주식수) • 해석: PER이 낮으면 주가가 이익 대비 저평가된 것으로, 높으면 고평가된 것으로 판단할 수 있음 • 활용: 기업 간 비교, 업종 평균과 비교, 투자 판단 시 참고 지표"
+  - generic: 현재 네이버 금융·KRX 실시간 시세와 DART 연결 재무제표가 연동되어 있어, 삼성전자, SK하이닉스 등 특정 종목의 실시간 PER을 바로 확인해 드릴 수 있습니다. 궁금한 종목이나 4대 핵심 테마(반도체, 로봇·자동화, 2차전지, 전력 인프라) 중 하나를 알려주시면 자세히 안내해 드리겠습니다.
+  - button "삼성전자 현재 주가와 최근 실적 분석해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 현재 주가와 최근 실적 분석해줘
+  - button "SK하이닉스와 삼성전자 실적·밸류에이션 비교해줘":
+    - img: chat_bubble_outline
+    - generic: SK하이닉스와 삼성전자 실적·밸류에이션 비교해줘
+  - button "반도체 테마 대표 상장주 알려줘":
+    - img: chat_bubble_outline
+    - generic: 반도체 테마 대표 상장주 알려줘
+  - button "전력설비 테마 대표 종목 보여줘":
+    - img: chat_bubble_outline
+    - generic: 전력설비 테마 대표 종목 보여줘
+  - textbox:
+    - /placeholder: "예: 삼성전자 현재 주가와 실적 분석해줘 / SK하이닉스와 삼성전자 비교해줘"
+  - button "질문하기":
+    - img: send
+    - generic: 질문하기

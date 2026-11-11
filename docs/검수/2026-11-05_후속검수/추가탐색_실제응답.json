@@ -1,0 +1,88 @@
+[
+  {
+    "question": "2차전지 테마 대표 상장주 알려줘",
+    "intent": "explore",
+    "context": {
+      "themeId": "secondary-battery",
+      "companyIds": [
+        "samsung-sdi",
+        "lg-energy-solution",
+        "posco-future-m",
+        "ecopro-bm"
+      ],
+      "intent": "explore"
+    },
+    "companyIds": [
+      "samsung-sdi",
+      "lg-energy-solution",
+      "posco-future-m",
+      "ecopro-bm"
+    ],
+    "resultId": "res-2d83ac4ae0bd488b853098bf84174f82",
+    "generationMeta": {
+      "mode": "groq",
+      "model": "openai/gpt-oss-20b"
+    },
+    "answer": "대표 2차전지 테마 상장주는 삼성SDI, LG에너지솔루션, 포스코퓨처엠, 에코프로비엠입니다.  \n\n삼성SDI  \n삼성SDI는 전기차(EV) 및 에너지저장장치(ESS)용 배터리 완제품 셀과 양극재·음극재를 공급하는 기업입니다. 전고체 배터리 기술을 보유하고 있으며, 북미 ESS 수주 확대를 통해 중장기 실적 회복을 추진하고 있습니다. 이와 같은 배터리 완제품 및 핵심 소재 생산이 2차전지 테마에 부합합니다.  \n\nLG에너지솔루션  \nLG에너지솔루션은 파우치·원통형 셀을 주력으로 생산하며, 전기차와 ESS 시장에서 글로벌 톱티어 제조사로 자리매김하고 있습니다. 북미 합작공장 구축과 미국 IRA AMPC 보조금 수혜를 통해 생산 네트워크를 강화하고 있어 2차전지 테마에 속합니다.  \n\n포스코퓨처엠  \n포스코퓨처엠은 포스코 그룹의 리튬·니켈 원료 수직계열화를 기반으로 하여 글로벌 셀 제조사에 양·음극재를 공급합니다. 하이니켈 단결정 양극재와 천연·인조흑연 음극재를 동시에 생산하는 배터리 핵심 소재 기업으로, 2차전지 소재 공급망에 핵심적인 역할을 합니다.  \n\n에코프로비엠  \n에코프로비엠은 전기차 및 ESS용 하이니켈 양극재를 주력으로 생산하며, 전구체·리튬 수직계열화를 추진하고 있습니다. 글로벌 하이니켈 NCA/NCM 양극재 선도 기업으로서 배터리 소재 시장에서 중요한 위치를 차지하고 있어 2차전지 테마에 포함됩니다.",
+    "suggestions": [
+      {
+        "id": "sug-1",
+        "text": "삼성SDI 현재 주가와 실적 분석해줘",
+        "intent": "analyze"
+      },
+      {
+        "id": "sug-2",
+        "text": "삼성SDI와 LG에너지솔루션 실적·밸류에이션 비교해줘",
+        "intent": "compare"
+      },
+      {
+        "id": "sug-3",
+        "text": "삼성SDI 지금 투자 매력도 종합 평가해줘",
+        "intent": "evaluate"
+      }
+    ]
+  },
+  {
+    "question": "이거말고 더 없어?",
+    "intent": "general",
+    "context": {
+      "themeId": "secondary-battery",
+      "companyIds": [
+        "samsung-sdi",
+        "lg-energy-solution",
+        "posco-future-m",
+        "ecopro-bm"
+      ],
+      "intent": "explore"
+    },
+    "companyIds": [],
+    "resultId": "",
+    "generationMeta": {
+      "mode": "groq",
+      "model": "openai/gpt-oss-20b"
+    },
+    "answer": "대표 2차전지 테마 상장주 외에 다음 기업들도 포함됩니다.  \n\n삼성전기  \nSK이노베이션  \n한화에어로스페이스  \n현대모비스  \n\n이들 기업은 배터리 셀·모듈·핵심 소재 등 2차전지 공급망의 다양한 단계에 참여하고 있습니다.",
+    "suggestions": [
+      {
+        "id": "sug-1",
+        "text": "삼성전자 현재 주가와 최근 실적 분석해줘",
+        "intent": "analyze"
+      },
+      {
+        "id": "sug-2",
+        "text": "SK하이닉스와 삼성전자 실적·밸류에이션 비교해줘",
+        "intent": "compare"
+      },
+      {
+        "id": "sug-3",
+        "text": "반도체 테마 대표 상장주 알려줘",
+        "intent": "explore"
+      },
+      {
+        "id": "sug-4",
+        "text": "전력설비 테마 대표 종목 보여줘",
+        "intent": "explore"
+      }
+    ]
+  }
+]

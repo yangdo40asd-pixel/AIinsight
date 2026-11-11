@@ -1,0 +1,16 @@
+
+test_01_db_boundary_in_memory_fallback (test_python_transition.PythonTransitionTestSuite.test_01_db_boundary_in_memory_fallback)
+Ensure DB session defaults cleanly to In-Memory fallback when DB_HOST is not set. ... ok
+test_02_greeting_and_meta_queries_never_return_mock_cards (test_python_transition.PythonTransitionTestSuite.test_02_greeting_and_meta_queries_never_return_mock_cards)
+Verify '안녕' and '지금 MOCK데이터만 사용중인거야?' resolve to general intent with zero mock companies. ... ok
+test_03_context_resolver_real_stocks_first_and_multi_turn (test_python_transition.PythonTransitionTestSuite.test_03_context_resolver_real_stocks_first_and_multi_turn)
+Verify explore -> analyze -> evaluate -> compare -> clarify -> summary multi-turn context transitions. ... ok
+test_04_financial_summary_period_transitions_and_comparison_guard (test_python_transition.PythonTransitionTestSuite.test_04_financial_summary_period_transitions_and_comparison_guard)
+Verify period-bound transitions (L04) and period/basis comparison guard (CT-03, CT-04). ... ok
+test_05_live_krx_orchestration_and_excel_csv_export (test_python_transition.PythonTransitionTestSuite.test_05_live_krx_orchestration_and_excel_csv_export)
+Verify live KRX data fetch (Samsung Electronics vs SK Hynix) and 7-section CSV export. ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 3.052s
+
+OK

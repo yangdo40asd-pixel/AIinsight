@@ -1,0 +1,142 @@
+[
+  {
+    "index": 1,
+    "question": "요즘 관심 가질 만한 테마주 알려줘.",
+    "request": {
+      "message": "요즘 관심 가질 만한 테마주 알려줘."
+    },
+    "elapsed_seconds": 1.698,
+    "diagnostic_logging_error": "'cp949' codec can't encode character '\\u2022' in position 154: illegal multibyte sequence",
+    "response_received_before_logging_failure": true,
+    "final_response_json_available": false,
+    "provider_observation": {
+      "time": 1793777515.4501026,
+      "event": "generation",
+      "question": "요즘 관심 가질 만한 테마주 알려줘.",
+      "intent": "general",
+      "elapsed_seconds": 1.672,
+      "engine": "groq",
+      "model": "openai/gpt-oss-20b",
+      "raw_answer": "현재 관심을 가질 만한 테마주는 반도체, 로봇·자동화, 2차전지, 전력 인프라 네 가지가 가장 활발합니다.  \n• 핵심 키워드: 반도체 – 메모리 제조 기업 SK하이닉스와 삼성전자가 글로벌 수요 회복에 따라 주가가 상승세를 보이고 있습니다.  \n• 핵심 키워드: 로봇·자동화 – 두산로보틱스와 레인보우로보틱스가 제조 공정 자동화와 서비스 로봇 시장에서 신제품 출시를 통해 성장세를 이어가고 있습니다.  \n• 핵심 키워드: 2차전지 – LG에너지솔루션과 삼성SDI가 전기차 및 ESS용 배터리 공급망을 강화하며 주가가 견고한 모습을 보이고 있습니다.  \n• 핵심 키워드: 전력 인프라 – 포스코퓨처엠, HD현대일렉트릭, LS ELECTRIC이 AI 데이터센터 전력 공급과 초고압 변압기 시장에서 주목받고 있습니다.  \n\n실시간 시세, PER·PBR·ROE, 시가총액 등 구체적인 수치는 네이버 금융·KRX 실시간 시세 API를 통해 바로 확인하실 수 있습니다. 관심 있는 종목이 있으면 알려주시면 해당 종목의 최신 재무제표와 최근 언론 보도를 인용해 자세히 안내해 드리겠습니다."
+    },
+    "raw_model_answer_is_not_final_ui_answer": true
+  },
+  {
+    "index": 2,
+    "question": "삼성SDI는 어때?",
+    "request": {
+      "message": "삼성SDI는 어때?",
+      "conversationId": "conv-1793777513778",
+      "context": {
+        "themeId": null,
+        "companyIds": [],
+        "intent": "explore"
+      }
+    },
+    "elapsed_seconds": 2.709,
+    "diagnostic_logging_error": "'cp949' codec can't encode character '\\u2022' in position 192: illegal multibyte sequence",
+    "response_received_before_logging_failure": true,
+    "final_response_json_available": false,
+    "provider_observation": {
+      "time": 1793777518.1573324,
+      "event": "generation",
+      "question": "삼성SDI는 어때?",
+      "intent": "evaluate",
+      "elapsed_seconds": 1.309,
+      "engine": "groq",
+      "model": "openai/gpt-oss-20b",
+      "raw_answer": "삼성SDI는 현재 과도한 가치평가와 연속적 적자 상황이지만, 전력망용 ESS 수요 증가와 46파이 폼팩터 양산 전환이 장기 성장 가능성을 제시합니다.  \n• 핵심 키워드: 가치평가 – PER 1,168배, PBR 1.73배로 시가총액 대비 과대평가, ROE -3.15%로 수익성 부진.  \n• 핵심 키워드: 실적 추이 – 2025년 12월 매출 13.27조, 영업손실 1.72조, 2024년 대비 매출 20% 감소, 영업이익률 -12.98%.  \n• 핵심 키워드: 성장 동력 – 북미 ESS 수주 확대, 전고체 배터리 기술력, 46파이 폼팩터 양산 전환이 ESS 시장에서 경쟁력 강화.  \n• 핵심 키워드: 리스크 – 부채비율 79.27%, 외국인소진율 24.17%, 전기차 캐즘 국면에서 수요 변동성, 글로벌 원자재 가격 변동.  \n\n따라서 단기적으로는 과도한 가격에 적자 위험이 존재하지만, ESS 수요가 가속화될 경우 회복 가능성이 있으므로 보수적 매수 또는 매도 후 추적이 권장됩니다."
+    },
+    "raw_model_answer_is_not_final_ui_answer": true
+  },
+  {
+    "index": 3,
+    "question": "왜 그렇게 생각해? 실적과 관련 뉴스로 설명해줘.",
+    "request": {
+      "message": "왜 그렇게 생각해? 실적과 관련 뉴스로 설명해줘.",
+      "conversationId": "conv-1793777513778",
+      "context": {
+        "themeId": "secondary-battery",
+        "companyIds": [
+          "samsung-sdi"
+        ],
+        "intent": "evaluate"
+      }
+    },
+    "elapsed_seconds": 1.375,
+    "diagnostic_logging_error": "'cp949' codec can't encode character '\\u2022' in position 147: illegal multibyte sequence",
+    "response_received_before_logging_failure": true,
+    "final_response_json_available": false,
+    "provider_observation": {
+      "time": 1793777519.5323296,
+      "event": "generation",
+      "question": "왜 그렇게 생각해? 실적과 관련 뉴스로 설명해줘.",
+      "intent": "analyze",
+      "elapsed_seconds": 1.28,
+      "engine": "rule_fallback",
+      "model": null,
+      "raw_answer": null
+    },
+    "raw_model_answer_is_not_final_ui_answer": false
+  },
+  {
+    "index": 4,
+    "question": "세 줄로 다시 요약해줘.",
+    "request": {
+      "message": "세 줄로 다시 요약해줘.",
+      "conversationId": "conv-1793777513778",
+      "context": {
+        "themeId": "secondary-battery",
+        "companyIds": [
+          "samsung-sdi"
+        ],
+        "intent": "analyze"
+      }
+    },
+    "elapsed_seconds": 1.02,
+    "diagnostic_logging_error": "'cp949' codec can't encode character '\\u2022' in position 147: illegal multibyte sequence",
+    "response_received_before_logging_failure": true,
+    "final_response_json_available": false,
+    "provider_observation": {
+      "time": 1793777520.5529811,
+      "event": "generation",
+      "question": "세 줄로 다시 요약해줘.",
+      "intent": "evaluate",
+      "elapsed_seconds": 1.005,
+      "engine": "rule_fallback",
+      "model": null,
+      "raw_answer": null
+    },
+    "raw_model_answer_is_not_final_ui_answer": false
+  },
+  {
+    "index": 5,
+    "question": "현대차는 어때?",
+    "request": {
+      "message": "현대차는 어때?",
+      "conversationId": "conv-1793777513778",
+      "context": {
+        "themeId": "secondary-battery",
+        "companyIds": [
+          "samsung-sdi"
+        ],
+        "intent": "evaluate"
+      }
+    },
+    "elapsed_seconds": 2.329,
+    "diagnostic_logging_error": "'cp949' codec can't encode character '\\u2022' in position 148: illegal multibyte sequence",
+    "response_received_before_logging_failure": true,
+    "final_response_json_available": false,
+    "provider_observation": {
+      "time": 1793777522.8827555,
+      "event": "generation",
+      "question": "현대차는 어때?",
+      "intent": "evaluate",
+      "elapsed_seconds": 0.979,
+      "engine": "rule_fallback",
+      "model": null,
+      "raw_answer": null
+    },
+    "raw_model_answer_is_not_final_ui_answer": false
+  }
+]

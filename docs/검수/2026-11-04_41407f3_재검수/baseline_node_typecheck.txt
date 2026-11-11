@@ -1,0 +1,29 @@
+
+> react-example@0.0.0 lint
+> tsc --noEmit
+
+drizzle.config.ts(1,30): error TS2307: Cannot find module 'drizzle-kit' or its corresponding type declarations.
+server/db/connection.ts(1,19): error TS2307: Cannot find module 'mysql2/promise' or its corresponding type declarations.
+server/db/connection.ts(2,41): error TS2307: Cannot find module 'drizzle-orm/mysql2' or its corresponding type declarations.
+server/db/repositories/analysisResultRepository.ts(1,20): error TS2307: Cannot find module 'drizzle-orm' or its corresponding type declarations.
+server/db/repositories/analysisResultRepository.ts(153,31): error TS7006: Parameter 's' implicitly has an 'any' type.
+server/db/repositories/conversationRepository.ts(1,25): error TS2307: Cannot find module 'drizzle-orm' or its corresponding type declarations.
+server/db/repositories/conversationRepository.ts(134,28): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/db/repositories/financeRepository.ts(1,20): error TS2307: Cannot find module 'drizzle-orm' or its corresponding type declarations.
+server/db/repositories/financeRepository.ts(49,69): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/db/repositories/financeRepository.ts(67,52): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/db/repositories/financeRepository.ts(67,77): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/db/repositories/financeRepository.ts(102,44): error TS7006: Parameter 'tm' implicitly has an 'any' type.
+server/db/repositories/financeRepository.ts(127,32): error TS7006: Parameter 'f' implicitly has an 'any' type.
+server/db/repositories/financeRepository.ts(201,32): error TS7006: Parameter 'n' implicitly has an 'any' type.
+server/db/schema.ts(10,8): error TS2307: Cannot find module 'drizzle-orm/mysql-core' or its corresponding type declarations.
+server/db/schema.ts(33,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(51,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(73,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(99,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(121,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(148,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(177,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(197,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(219,4): error TS7006: Parameter 'table' implicitly has an 'any' type.
+server/db/schema.ts(249,4): error TS7006: Parameter 'table' implicitly has an 'any' type.

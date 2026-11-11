@@ -1,0 +1,134 @@
+{
+  "method": "Real NiceGUI -> Naver data -> Groq, followed by calculated questions and saved-snapshot summaries",
+  "totalRealGroqRequestsThisRun": 3,
+  "uiGroqRequests": 2,
+  "savedSnapshotProbeRequests": 1,
+  "providerAttempts": [
+    {
+      "status": 200,
+      "model": "openai/gpt-oss-20b",
+      "errorType": null,
+      "validationFindingsAfterFix": []
+    },
+    {
+      "status": 200,
+      "model": "openai/gpt-oss-20b",
+      "errorType": null,
+      "validationFindingsAfterFix": []
+    }
+  ],
+  "summaryReuseChecks": [
+    {
+      "summaryTurnIndex": 2,
+      "sameEvidence": true,
+      "newResultId": true
+    },
+    {
+      "summaryTurnIndex": 4,
+      "sameEvidence": true,
+      "newResultId": true
+    }
+  ],
+  "turns": [
+    {
+      "question": "삼성전자 분석해줘. 실적 흐름과 최근 소식을 함께 설명해줘.",
+      "elapsed": 3.011,
+      "generationMeta": {
+        "mode": "groq",
+        "model": "openai/gpt-oss-20b"
+      },
+      "companyIds": [
+        "samsung-elec"
+      ],
+      "resultId": "res-446a41dda11f4ef29b52619991fe05db",
+      "content": "2025년 12월 기준 삼성전자의 매출과 영업이익이 모두 증가했으며, 영업이익률이 2.2%p 상승해 수익성 개선이 확인됩니다.  \n\n실적 흐름  \n2024년 12월 대비 2025년 12월에 매출액은 300.9조 원에서 333.6조 원으로 10.9% 증가했고, 영업이익은 32.73조 원에서 43.60조 원으로 33.2% 상승했습니다. 영업이익률은 10.88%에서 13.07%로 2.2%p 상승해 매출 대비 이익 비중이 확대되었습니다.  \n\n최근 소식  \n• 2026년 11월 5일 헤럴드경제 기사에 따르면 KT가 삼성전자와 협력해 AI를 활용한 고속철도 통신 끊김을 29% 줄이는 기술을 개발했다고 보도되었습니다.  \n• 같은 날 SBS Biz 기사에서는 미국 중간선거 이후 데이터센터 건설 지연 우려가 반도체 주가에 영향을 주며, 삼성전자와 SK하이닉스 등 국내 반도체 관련주가 급락했다고 전했습니다.  \n• 서울경제 기사에서는 미래에셋증권이 거래하는 고수익 투자자들이 최근 1개월간 가장 많이 순매수한 종목이 삼성전기, 한국콜마, LS ELECTRIC이라고 보도했습니다.  \n• 데일리안 기사에서는 삼성전자가 AI 구독 서비스 ‘삼성 AI 구독 페스티벌’을 11월 말까지 연장한다고 발표했습니다.",
+      "sectionRoles": [
+        "conclusion",
+        "financials",
+        "news"
+      ]
+    },
+    {
+      "question": "2023년 대비 2025년 영업이익이 왜 늘었어?",
+      "elapsed": 0.001,
+      "generationMeta": {
+        "mode": "rule_based",
+        "model": "deterministic-financial-engine",
+        "reason": "calculated_financial_change"
+      },
+      "companyIds": [
+        "samsung-elec"
+      ],
+      "resultId": "res-1d85472662dd4837ac936e5dcef1eaa9",
+      "content": "삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.\n\n매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다.\n\n2023.12 → 2025.12: 매출액 258.9조 원 → 333.6조 원(+28.8%), 영업이익 6.57조 원 → 43.60조 원(+563.9%), 영업이익률 2.54% → 13.07%(+10.5%p)",
+      "sectionRoles": [
+        "conclusion",
+        "financials"
+      ]
+    },
+    {
+      "question": "세 줄로 다시 요약해줘.",
+      "elapsed": 0.031,
+      "generationMeta": {
+        "mode": "rule_based",
+        "model": "deterministic-financial-engine"
+      },
+      "companyIds": [
+        "samsung-elec"
+      ],
+      "resultId": "res-ea84ac818a8649c2bc684031777988a9",
+      "content": "삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.\n매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다.\n같은 기간 매출은 258.9조 원에서 333.6조 원으로 변했습니다.",
+      "sectionRoles": []
+    },
+    {
+      "question": "삼성SDI는 2024년 대비 2025년 영업이익이 왜 변했어?",
+      "elapsed": 1.414,
+      "generationMeta": {
+        "mode": "rule_based",
+        "model": "deterministic-financial-engine",
+        "reason": "calculated_financial_change"
+      },
+      "companyIds": [
+        "samsung-sdi"
+      ],
+      "resultId": "res-d4965d1a56d940b6b40b25fed1586b90",
+      "content": "삼성SDI는 2024.12 대비 2025.12에 영업흑자에서 영업손실로 전환했습니다.\n\n매출은 줄었고 매출에서 영업이익으로 남는 비중은 2.19%에서 -12.98%로 낮아졌습니다.\n\n2024.12 → 2025.12: 매출액 16.59조 원 → 13.27조 원(-20.0%), 영업이익 3,633억 원 → -1.72조 원(적자 전환), 영업이익률 2.19% → -12.98%(-15.2%p)",
+      "sectionRoles": [
+        "conclusion",
+        "financials"
+      ]
+    },
+    {
+      "question": "세 줄로 요약해줘.",
+      "elapsed": 0.024,
+      "generationMeta": {
+        "mode": "rule_based",
+        "model": "deterministic-financial-engine"
+      },
+      "companyIds": [
+        "samsung-sdi"
+      ],
+      "resultId": "res-39e94f153bec4f6593ca9365d3d1a24e",
+      "content": "삼성SDI는 2024.12 대비 2025.12에 영업흑자에서 영업손실로 전환했습니다.\n매출은 줄었고 매출에서 영업이익으로 남는 비중은 2.19%에서 -12.98%로 낮아졌습니다.\n같은 기간 매출은 16.59조 원에서 13.27조 원으로 변했습니다.",
+      "sectionRoles": []
+    },
+    {
+      "question": "삼성전자 분석해줘. 실적 흐름과 최근 소식을 함께 설명해줘.",
+      "elapsed": 2.853,
+      "generationMeta": {
+        "mode": "groq",
+        "model": "openai/gpt-oss-20b"
+      },
+      "companyIds": [
+        "samsung-elec"
+      ],
+      "resultId": "res-db6bc6f678864072a493bceeb021044c",
+      "content": "2025년 12월 기준 삼성전자의 매출과 영업이익이 모두 증가했으며, 영업이익률이 2.2%p 상승해 수익성 개선이 확인됩니다.\n\n실적 흐름  \n2024년 12월 대비 2025년 12월에 매출액은 300.9조 원에서 333.6조 원으로 10.9% 증가했습니다. 영업이익은 32.73조 원에서 43.60조 원으로 33.2% 상승했고, 영업이익률은 10.88%에서 13.07%로 2.2%p 상승했습니다. 매출 대비 영업이익 비중이 확대된 것은 매출 성장과 함께 비용 구조가 개선되었음을 시사합니다. 당기순이익도 34.45조 원에서 45.21조 원으로 상승했습니다.\n\n최근 소식  \n• 조선비즈 기사에 따르면 삼성전자는 2026년 11월 5일에 여섯 번째 노조 설립 움직임이 진행 중이며, 고용부 구미지청에 설립 신고가 진행되고 있습니다. 이와 관련해 DS·DX 노조 간 교섭 방식 이견이 지속되고 있다는 내용이 보도되었습니다.  \n• YTN 기사에서는 미국 증시가 급등했으나 한국 증시가 부진한 상황을 지적하며, 미국 중간선거에서 민주당이 압승한 이후 AI 데이터센터 규제 강화 우려가 확산돼 삼성전자와 SK하이닉스 등 국내 반도체주에 하락 압력이 이어지고 있다는 내용이 보도되었습니다.",
+      "sectionRoles": [
+        "conclusion",
+        "financials",
+        "news"
+      ]
+    }
+  ]
+}

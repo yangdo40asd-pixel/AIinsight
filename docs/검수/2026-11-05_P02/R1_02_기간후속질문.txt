@@ -1,0 +1,83 @@
+- banner:
+  - generic: AI
+  - generic: 테마주 인사이트 리서치
+  - generic: 기업·테마를 탐색하고 시세·재무·뉴스를 함께 살펴보세요.
+  - button "기술 문서":
+    - img: menu_book
+    - generic: 기술 문서
+  - button "+ 새 대화":
+    - generic: + 새 대화
+- main:
+  - generic: bookmark
+  - generic: "현재 분석 문맥: 반도체"
+  - generic: "· 관심 상장사: 삼성전자"
+  - generic: 조회 자료의 출처 확인
+  - generic: 삼성전자 분석해줘. 실적 흐름과 최근 소식을 함께 설명해줘.
+  - generic: 기업 실적 · 주요 소식
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 2025년 12월 기준 삼성전자의 매출과 영업이익이 모두 증가했으며, 영업이익률이 2.2%p 상승해 수익성 개선이 확인됩니다.
+  - generic: 실적 흐름
+  - generic: 2024년 12월 대비 2025년 12월에 매출액은 300.9조 원에서 333.6조 원으로 10.9% 증가했고, 영업이익은 32.73조 원에서 43.60조 원으로 33.2% 상승했습니다. 영업이익률은 10.88%에서 13.07%로 2.2%p 상승해 매출 대비 이익 비중이 확대되었습니다.
+  - generic: 최근 주요 소식
+  - generic: • 2026년 11월 5일 헤럴드경제 기사에 따르면 KT가 삼성전자와 협력해 AI를 활용한 고속철도 통신 끊김을 29% 줄이는 기술을 개발했다고 보도되었습니다. • 같은 날 SBS Biz 기사에서는 미국 중간선거 이후 데이터센터 건설 지연 우려가 반도체 주가에 영향을 주며, 삼성전자와 SK하이닉스 등 국내 반도체 관련주가 급락했다고 전했습니다. • 서울경제 기사에서는 미래에셋증권이 거래하는 고수익 투자자들이 최근 1개월간 가장 많이 순매수한 종목이 삼성전기, 한국콜마, LS ELECTRIC이라고 보도했습니다. • 데일리안 기사에서는 삼성전자가 AI 구독 서비스 ‘삼성 AI 구독 페스티벌’을 11월 말까지 연장한다고 발표했습니다.
+  - generic: "근거 출처:"
+  - button "삼성전자 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 · 재무/시세 (2026.11.05)
+  - button "삼성전자 뉴스 · 헤럴드경제 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 헤럴드경제 (2026.11.05)
+  - button "삼성전자 뉴스 · SBS Biz (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · SBS Biz (2026.11.05)
+  - button "삼성전자 뉴스 · 서울경제 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 서울경제 (2026.11.05)
+  - button "삼성전자 종합 투자 매력도와 리스크 평가해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 종합 투자 매력도와 리스크 평가해줘
+  - button "삼성전자와 동종 업계 경쟁사 비교해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자와 동종 업계 경쟁사 비교해줘
+  - button "삼성전자 핵심 내용 세 줄로 요약해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 핵심 내용 세 줄로 요약해줘
+  - generic: 2023년 대비 2025년 영업이익이 왜 늘었어?
+  - generic: 기업 실적 · 주요 소식
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 삼성전자는 2023.12 대비 2025.12에 영업이익이 늘었습니다.
+  - generic: 실적 변화의 의미
+  - generic: "매출은 늘었고 매출에서 영업이익으로 남는 비중은 2.54%에서 13.07%로 높아졌습니다. 2023.12 → 2025.12: 매출액 258.9조 원 → 333.6조 원(+28.8%), 영업이익 6.57조 원 → 43.60조 원(+563.9%), 영업이익률 2.54% → 13.07%(+10.5%p)"
+  - generic: "근거 출처:"
+  - button "삼성전자 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 · 재무/시세 (2026.11.05)
+  - button "삼성전자 뉴스 · 헤럴드경제 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 헤럴드경제 (2026.11.05)
+  - button "삼성전자 뉴스 · SBS Biz (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · SBS Biz (2026.11.05)
+  - button "삼성전자 뉴스 · 서울경제 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 뉴스 · 서울경제 (2026.11.05)
+  - button "삼성전자 종합 투자 매력도와 리스크 평가해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 종합 투자 매력도와 리스크 평가해줘
+  - button "삼성전자와 동종 업계 경쟁사 비교해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자와 동종 업계 경쟁사 비교해줘
+  - button "삼성전자 핵심 내용 세 줄로 요약해줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 핵심 내용 세 줄로 요약해줘
+  - textbox:
+    - /placeholder: "예: 삼성전자 현재 주가와 실적 분석해줘 / SK하이닉스와 삼성전자 비교해줘"
+  - button "질문하기":
+    - img: send
+    - generic: 질문하기

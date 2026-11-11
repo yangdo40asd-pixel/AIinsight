@@ -1,0 +1,116 @@
+- banner:
+  - generic: AI
+  - generic: 테마주 인사이트 리서치
+  - generic: 기업·테마를 탐색하고 시세·재무·뉴스를 함께 살펴보세요.
+  - button "기술 문서":
+    - img: menu_book
+    - generic: 기술 문서
+  - button "+ 새 대화":
+    - generic: + 새 대화
+- main:
+  - generic: bookmark
+  - generic: "현재 분석 문맥: 반도체"
+  - generic: "· 관심 상장사: 삼성전자, SK하이닉스"
+  - generic: 조회 자료의 출처 확인
+  - generic: SK하이닉스와 삼성전자의 2024년 실적을 비교해줘.
+  - generic: 기업 실적 비교
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 반도체 대표 종목인 SK하이닉스와 삼성전자의 2024.12 동일 결산 기준 비교 결과, 매출 외형 규모에서는 삼성전자(300.9조 원)가 앞서며, 영업이익률(수익성) 측면에서는 SK하이닉스(35.45%)가 우위를 보이고 있습니다.
+  - generic: SK하이닉스 vs 삼성전자 핵심 지표 비교
+  - generic: "선택 기간: 2024.12 · 연간 · 회계 기준: 연결(CFS) · 통화: KRW · 금액 단위는 각 셀 표기"
+  - generic: 지표
+  - generic: SK하이닉스
+  - generic: 삼성전자
+  - generic: 최근 매출액 (2024.12 기준)
+  - generic: 66.19조 원
+  - generic: 300.9조 원
+  - generic: 최근 영업이익 (각 비교 기간 명시)
+  - generic: 23.47조 원
+  - generic: 32.73조 원
+  - generic: 영업이익률 (수익성)
+  - generic: 35.45%
+  - generic: 10.88%
+  - generic: "근거 출처:"
+  - button "SK하이닉스 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: SK하이닉스 · 재무/시세 (2026.11.05)
+  - button "SK하이닉스 · OpenDART 회계 기준":
+    - img: verified_user
+    - generic: SK하이닉스 · OpenDART 회계 기준
+  - button "삼성전자 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 · 재무/시세 (2026.11.05)
+  - button "삼성전자 · OpenDART 회계 기준":
+    - img: verified_user
+    - generic: 삼성전자 · OpenDART 회계 기준
+  - generic: 스냅샷 참고 출처 +2건
+  - button "SK하이닉스 최근 핵심 뉴스와 투자 매력도 평가해줘":
+    - img: chat_bubble_outline
+    - generic: SK하이닉스 최근 핵심 뉴스와 투자 매력도 평가해줘
+  - button "삼성전자 실시간 주가와 재무 추이 자세히 보여줘":
+    - img: chat_bubble_outline
+    - generic: 삼성전자 실시간 주가와 재무 추이 자세히 보여줘
+  - button "방금 비교한 내용 세 줄로 요약해줘":
+    - img: chat_bubble_outline
+    - generic: 방금 비교한 내용 세 줄로 요약해줘
+  - generic: SK하이닉스와 삼성전자 2024년 내용을 요약해줘
+  - generic: 핵심 요약
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 2024.12 연간·연결 기준으로 보면 매출 규모는 삼성전자가 더 크고 영업이익률은 SK하이닉스가 더 높습니다. 매출은 SK하이닉스 66.19조 원, 삼성전자 300.9조 원이며 영업이익률은 SK하이닉스 35.45%, 삼성전자 10.88%입니다.
+  - generic: "근거 출처:"
+  - button "SK하이닉스 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: SK하이닉스 · 재무/시세 (2026.11.05)
+  - button "SK하이닉스 · OpenDART 회계 기준":
+    - img: verified_user
+    - generic: SK하이닉스 · OpenDART 회계 기준
+  - button "삼성전자 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: 삼성전자 · 재무/시세 (2026.11.05)
+  - button "삼성전자 · OpenDART 회계 기준":
+    - img: verified_user
+    - generic: 삼성전자 · OpenDART 회계 기준
+  - generic: 스냅샷 참고 출처 +2건
+  - button "SK하이닉스 현재 주가와 실적 추이 분석해줘":
+    - img: chat_bubble_outline
+    - generic: SK하이닉스 현재 주가와 실적 추이 분석해줘
+  - button "SK하이닉스와 삼성전자 실적 비교해줘":
+    - img: chat_bubble_outline
+    - generic: SK하이닉스와 삼성전자 실적 비교해줘
+  - button "두산로보틱스와 레인보우로보틱스 비교해줘":
+    - img: chat_bubble_outline
+    - generic: 두산로보틱스와 레인보우로보틱스 비교해줘
+  - generic: 2025년 내용을 요약해줘
+  - generic: 핵심 요약
+  - generic: 네이버 증권 조회 자료
+  - button "상세 캔버스 열기":
+    - img: analytics
+    - generic: 상세 캔버스 열기
+  - generic: 2025.12 기준 매출액 97.15조 원(2024.12 대비 +46.8%), 영업이익 47.21조 원(2024.12 대비 +101.2%, 영업이익률 48.59%)
+  - generic: "근거 출처:"
+  - button "SK하이닉스 · 재무/시세 (2026.11.05)":
+    - img: verified_user
+    - generic: SK하이닉스 · 재무/시세 (2026.11.05)
+  - button "SK하이닉스 · OpenDART 회계 기준":
+    - img: verified_user
+    - generic: SK하이닉스 · OpenDART 회계 기준
+  - button "SK하이닉스 현재 주가와 실적 추이 분석해줘":
+    - img: chat_bubble_outline
+    - generic: SK하이닉스 현재 주가와 실적 추이 분석해줘
+  - button "SK하이닉스와 삼성전자 실적 비교해줘":
+    - img: chat_bubble_outline
+    - generic: SK하이닉스와 삼성전자 실적 비교해줘
+  - button "두산로보틱스와 레인보우로보틱스 비교해줘":
+    - img: chat_bubble_outline
+    - generic: 두산로보틱스와 레인보우로보틱스 비교해줘
+  - textbox:
+    - /placeholder: "예: 삼성전자 현재 주가와 실적 분석해줘 / SK하이닉스와 삼성전자 비교해줘"
+  - button "질문하기":
+    - img: send
+    - generic: 질문하기

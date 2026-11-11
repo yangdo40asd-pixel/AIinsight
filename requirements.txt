@@ -1,0 +1,29 @@
+# ====================================================================
+# AI 테마주 인사이트 (Theme Insight) - Python · NiceGUI · FastAPI 의존성
+# ====================================================================
+
+# 1. 프론트엔드 (UI Framework)
+nicegui>=3.19.0,<4
+
+# 2. 백엔드 (Async Web & API Framework)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+httpx>=0.27.2
+python-dotenv>=1.0.1
+
+# 3. AI 클라우드 추론 가속기 (Groq LPU)
+groq>=0.11.0
+
+# 4. 보고서 및 데이터 내보내기 (Excel / CSV)
+openpyxl>=3.1.5
+
+# 5. 데이터베이스 인터페이스 (MariaDB 11.4 LTS - 선택적 연동)
+sqlalchemy>=2.0.36
+aiomysql>=0.2.0
+pymysql>=1.1.1
+alembic>=1.14.0
+
+# 6. 테스트 및 검증 하네스
+pytest>=8.3.3
+pytest-asyncio>=0.24.0

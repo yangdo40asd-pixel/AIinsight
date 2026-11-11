@@ -1,0 +1,155 @@
+{
+  "method": "Real NiceGUI UI questions, live Naver/DART/Groq; no fixture replacement",
+  "checks": {
+    "comparison_actual_2024_cfs": true,
+    "actual_model_accepted": false,
+    "model_no_current_news_or_2025_rows": true,
+    "stored_full_series_not_narrowed": true,
+    "annual_actuals_have_individual_basis_proof": true,
+    "forecast_not_promoted": true,
+    "quarters_not_promoted": true,
+    "summary_new_id_full_original_series_retained": null
+  },
+  "firstQuestion": "삼성전자와 SK하이닉스의 2024년 실적을 비교해줘.",
+  "notRun": [
+    "Follow-up summary, explicit period change, canvas and downloaded Excel: user requested wrap-up before these UI checks"
+  ],
+  "firstAnswer": "반도체 대표 종목인 삼성전자와 SK하이닉스의 2024.12 동일 결산 기준 비교 결과, 매출 외형 규모에서는 삼성전자(300.9조 원)가 앞서며, 영업이익률(수익성) 측면에서는 SK하이닉스(35.45%)가 우위를 보이고 있습니다.",
+  "firstElapsed": 6.016,
+  "firstGeneration": {
+    "mode": "rule_based",
+    "model": "deterministic-financial-engine",
+    "reason": "validation_rejected",
+    "validationErrors": [
+      "unsupported_quantity:4.5배",
+      "company_quantity_mismatch:sk-hynix:4.5배"
+    ],
+    "providerStatus": null,
+    "providerErrors": [],
+    "retryAfter": null
+  },
+  "selection": {
+    "fromPeriod": null,
+    "toPeriod": "2024.12",
+    "basis": "CFS",
+    "periodType": "annual",
+    "currency": "KRW",
+    "requested": [
+      "2024"
+    ],
+    "requestMessage": "삼성전자와 SK하이닉스의 2024년 실적을 비교해줘."
+  },
+  "originalResultId": "res-0b13c66f82c848e9b08fb8684e0dfae4",
+  "summaries": [],
+  "requests": [
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/005930/basic",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/005930/integration",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/005930/finance/annual",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/005930/finance/quarter",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/news/stock/005930?pageSize=8&page=1",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://api.stock.naver.com/chart/domestic/item/005930/day?startDateTime=202511050000&endDateTime=202611052359",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/005930/price?pageSize=60&page=1",
+      "httpStatus": 200
+    },
+    {
+      "provider": "dart",
+      "endpoint": "https://opendart.fss.or.kr/api/corpCode.xml",
+      "parameters": {},
+      "returnedBytes": 3634936
+    },
+    {
+      "provider": "dart",
+      "endpoint": "https://opendart.fss.or.kr/api/fnlttSinglAcnt.json",
+      "parameters": {
+        "corp_code": "00126380",
+        "bsns_year": "2025",
+        "reprt_code": "11011"
+      },
+      "returnedBytes": 16648,
+      "status": "000"
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/000660/basic",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/000660/integration",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/000660/finance/annual",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/000660/finance/quarter",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/news/stock/000660?pageSize=8&page=1",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://api.stock.naver.com/chart/domestic/item/000660/day?startDateTime=202511050000&endDateTime=202611052359",
+      "httpStatus": 200
+    },
+    {
+      "provider": "naver",
+      "url": "https://m.stock.naver.com/api/stock/000660/price?pageSize=60&page=1",
+      "httpStatus": 200
+    },
+    {
+      "provider": "dart",
+      "endpoint": "https://opendart.fss.or.kr/api/fnlttSinglAcnt.json",
+      "parameters": {
+        "corp_code": "00164779",
+        "bsns_year": "2025",
+        "reprt_code": "11011"
+      },
+      "returnedBytes": 16635,
+      "status": "000"
+    }
+  ],
+  "modelCalls": 1,
+  "modelResponses": [
+    {
+      "id": "0044f5ad-8f21-4f82-a3dc-b321f9f98fad",
+      "model": "openai/gpt-oss-20b",
+      "httpStatus": 200,
+      "draft": "삼성전자는 매출액이 SK하이닉스보다 약 4.5배 크지만, SK하이닉스는 영업이익률이 약 3배 높다.  \n\n실적 규모 비교  \n2024년 12월 기준 삼성전자의 매출액은 300.9조 원, SK하이닉스는 66.19조 원이다. 두 기업 모두 같은 결산 기준(CFS)과 기간을 사용했으므로 단순 규모 차이로 비교가 가능하다.  \n\n수익성 비교  \n영업이익은 삼성전자가 32.73조 원, SK하이닉스가 23.47조 원으로 비슷한 수준이지만, 영업이익률은 삼성전자가 10.88%, SK하이닉스가 35.45%로 SK하이닉스가 훨씬 높은 수익성을 보인다.  \n\n사업상 원인  \n해당 기간에 연결할 수 있는 사업상 원인이 확인되지 않았으며, 제공된 재무 데이터만으로는 수익성 차이의 구체적 원인을 파악할 수 없다.",
+      "finishReason": "stop",
+      "errorType": null
+    }
+  ]
+}

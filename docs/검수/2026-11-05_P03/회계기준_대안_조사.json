@@ -1,0 +1,281 @@
+{
+  "checkedAt": "2026-11-05T03:05:57.320932+00:00",
+  "requests": [
+    {
+      "ticker": "005930",
+      "kind": "wise",
+      "url": "https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx?cmp_cd=005930",
+      "resolvedUrl": "https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx?cmp_cd=005930",
+      "status": 200,
+      "length": 83982,
+      "basisContext": [
+        {
+          "position": 2180,
+          "context": "dden\" id=\"hidCMP_CD\" name=\"hidCMP_CD\" value=\"005930\" />\r\n\t\t\t\t\t<input type=\"hidden\" id=\"hiddenfinGubun\" value=\"IFRSL\" />\r\n\t\t\t\t\t<input type=\"hidden\" id=\"chartType\" name=\"chartType\" value=\"svg\" />\r\n\t\t\t\t\t\r\n<div class=\"wrapper-menu\">\r\n\t<span class=\"blank\"></span>\r\n\t<dl class=\"me"
+        },
+        {
+          "position": 18879,
+          "context": "\t\t\t\t\t\t\t\t\t\t\t\r\n\t\t\t\t\t\t\t\t\t\t\t<tr>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<th class=\"left\" scope=\"row\">회계기준</th>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num noline-right\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t</tr>\r\n\t\t\t\t\t\t\t\t\t\t\t\r\n\t\t\t\t\t\t\t\t\t\t</tbody>\r\n\t\t\t\t\t\t\t\t\t</table>\r\n\t\t\t\t\t\t\t\t\t<dl class=\"annotation mb"
+        },
+        {
+          "position": 18929,
+          "context": "s=\"left\" scope=\"row\">회계기준</th>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num noline-right\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t</tr>\r\n\t\t\t\t\t\t\t\t\t\t\t\r\n\t\t\t\t\t\t\t\t\t\t</tbody>\r\n\t\t\t\t\t\t\t\t\t</table>\r\n\t\t\t\t\t\t\t\t\t<dl class=\"annotation mb-16\">\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section01 cursor\">\r\n\t\t"
+        },
+        {
+          "position": 19359,
+          "context": "i>* 컨센서스 : 최근 3개월간 증권사 발표 추정치의 평균</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 지표 계산 시 주가 : 전 영업일 보통주 수정주가</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 연결 기업의 당기순이익 및 자본총계는 지배주주 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section03\"><a href=\"javascript:;\" class=\"off\"></a></dd>\r\n\t\t\t\t\t\t\t\t\t</dl>"
+        },
+        {
+          "position": 20386,
+          "context": "\t\t\t<dl class=\"annotation mb-16\">\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section01 cursor\">\r\n\t\t\t\t\t\t\t\t\t\t\t<ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 연결 재무제표: 당기순이익 잠정치에서 ○는 전체, ●는 지배주주 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section02\">\r\n\t\t\t\t\t\t\t\t\t\t\t<ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 해당 기간의 회계기준은 "
+        },
+        {
+          "position": 20687,
+          "context": "\t\t\t\t\t\t\t\t\t<ul class=\"number\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>최초 공시 된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t<"
+        },
+        {
+          "position": 20690,
+          "context": "\t\t\t\t\t\t<ul class=\"number\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>최초 공시 된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd"
+        },
+        {
+          "position": 20738,
+          "context": "공시 된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section03\"><a href=\"java"
+        },
+        {
+          "position": 20741,
+          "context": "된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section03\"><a href=\"javascr"
+        },
+        {
+          "position": 25612,
+          "context": "=\"blind\">밴드차트</label>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\""
+        },
+        {
+          "position": 25617,
+          "context": "nd\">밴드차트</label>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFR"
+        },
+        {
+          "position": 25620,
+          "context": ">밴드차트</label>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\""
+        },
+        {
+          "position": 25634,
+          "context": "\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</o"
+        },
+        {
+          "position": 25720,
+          "context": "K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option val"
+        },
+        {
+          "position": 25729,
+          "context": "/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL"
+        },
+        {
+          "position": 25734,
+          "context": "K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K"
+        },
+        {
+          "position": 25776,
+          "context": "ue=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t"
+        },
+        {
+          "position": 25785,
+          "context": ">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t\t\t\t\t\t\t\t\t\t"
+        },
+        {
+          "position": 25790,
+          "context": "표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t\t\t\t\t\t\t\t\t\t\t  "
+        },
+        {
+          "position": 25902,
+          "context": ")</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t\t\t\t\t\t\t\t\t\t\t    <a href=\"javascript:;\" title=\"검색\" id=\"hbandChartGubun\" class=\"btn_search\"><span>검색</span></a>\r\n\t\t\t\t\t\t\t\t\t\t\t</td"
+        },
+        {
+          "position": 27264,
+          "context": "2 right\"  style=\"vertical-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFR"
+        },
+        {
+          "position": 27269,
+          "context": "ht\"  style=\"vertical-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\""
+        },
+        {
+          "position": 27272,
+          "context": "  style=\"vertical-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-"
+        },
+        {
+          "position": 27286,
+          "context": "cal-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</opti"
+        },
+        {
+          "position": 27370,
+          "context": "표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value="
+        }
+      ],
+      "file": "005930_wise_표본.html"
+    },
+    {
+      "ticker": "005930",
+      "kind": "integration",
+      "url": "https://m.stock.naver.com/api/stock/005930/integration",
+      "resolvedUrl": "https://m.stock.naver.com/api/stock/005930/integration",
+      "status": 200,
+      "length": 8768,
+      "basisContext": [],
+      "file": "005930_integration_표본.json",
+      "rootKeys": [
+        "stockEndType",
+        "itemCode",
+        "reutersCode",
+        "stockName",
+        "totalInfos",
+        "iconInfos",
+        "description",
+        "etfKeyIndicator",
+        "dealTrendInfos",
+        "researches",
+        "industryCode",
+        "industryCompareInfo",
+        "consensusInfo",
+        "shareholdersMeetingInfo",
+        "irScheduleInfo"
+      ]
+    },
+    {
+      "ticker": "000660",
+      "kind": "wise",
+      "url": "https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx?cmp_cd=000660",
+      "resolvedUrl": "https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx?cmp_cd=000660",
+      "status": 200,
+      "length": 83929,
+      "basisContext": [
+        {
+          "position": 2182,
+          "context": "dden\" id=\"hidCMP_CD\" name=\"hidCMP_CD\" value=\"000660\" />\r\n\t\t\t\t\t<input type=\"hidden\" id=\"hiddenfinGubun\" value=\"IFRSL\" />\r\n\t\t\t\t\t<input type=\"hidden\" id=\"chartType\" name=\"chartType\" value=\"svg\" />\r\n\t\t\t\t\t\r\n<div class=\"wrapper-menu\">\r\n\t<span class=\"blank\"></span>\r\n\t<dl class=\"me"
+        },
+        {
+          "position": 18715,
+          "context": "\t\t\t\t\t\t\t\t\t\t\t\r\n\t\t\t\t\t\t\t\t\t\t\t<tr>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<th class=\"left\" scope=\"row\">회계기준</th>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num noline-right\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t</tr>\r\n\t\t\t\t\t\t\t\t\t\t\t\r\n\t\t\t\t\t\t\t\t\t\t</tbody>\r\n\t\t\t\t\t\t\t\t\t</table>\r\n\t\t\t\t\t\t\t\t\t<dl class=\"annotation mb"
+        },
+        {
+          "position": 18765,
+          "context": "s=\"left\" scope=\"row\">회계기준</th>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<td class=\"num noline-right\">연결</td>\r\n\t\t\t\t\t\t\t\t\t\t\t</tr>\r\n\t\t\t\t\t\t\t\t\t\t\t\r\n\t\t\t\t\t\t\t\t\t\t</tbody>\r\n\t\t\t\t\t\t\t\t\t</table>\r\n\t\t\t\t\t\t\t\t\t<dl class=\"annotation mb-16\">\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section01 cursor\">\r\n\t\t"
+        },
+        {
+          "position": 19195,
+          "context": "i>* 컨센서스 : 최근 3개월간 증권사 발표 추정치의 평균</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 지표 계산 시 주가 : 전 영업일 보통주 수정주가</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 연결 기업의 당기순이익 및 자본총계는 지배주주 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section03\"><a href=\"javascript:;\" class=\"off\"></a></dd>\r\n\t\t\t\t\t\t\t\t\t</dl>"
+        },
+        {
+          "position": 20222,
+          "context": "\t\t\t<dl class=\"annotation mb-16\">\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section01 cursor\">\r\n\t\t\t\t\t\t\t\t\t\t\t<ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 연결 재무제표: 당기순이익 잠정치에서 ○는 전체, ●는 지배주주 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section02\">\r\n\t\t\t\t\t\t\t\t\t\t\t<ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<li>* 해당 기간의 회계기준은 "
+        },
+        {
+          "position": 20523,
+          "context": "\t\t\t\t\t\t\t\t\t<ul class=\"number\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>최초 공시 된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t<"
+        },
+        {
+          "position": 20526,
+          "context": "\t\t\t\t\t\t<ul class=\"number\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>최초 공시 된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd"
+        },
+        {
+          "position": 20574,
+          "context": "공시 된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section03\"><a href=\"java"
+        },
+        {
+          "position": 20577,
+          "context": "된 잠정치 기준 (잠정치 미발표시, 실적 기준)</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>잠정치를 별도/연결 동시 발표할 경우, 주 재무제표 기준</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<li>별도/연결 한쪽만 발표할 경우, 잠정치의 재무제표 회계기준을 따름</li>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</li>\r\n\t\t\t\t\t\t\t\t\t\t\t</ul>\r\n\t\t\t\t\t\t\t\t\t\t</dd>\r\n\t\t\t\t\t\t\t\t\t\t<dd class=\"section03\"><a href=\"javascr"
+        },
+        {
+          "position": 25448,
+          "context": "=\"blind\">밴드차트</label>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\""
+        },
+        {
+          "position": 25453,
+          "context": "nd\">밴드차트</label>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFR"
+        },
+        {
+          "position": 25456,
+          "context": ">밴드차트</label>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\""
+        },
+        {
+          "position": 25470,
+          "context": "\n\t\t\t\t\t\t\t\t\t\t\t\t<select id=\"bandChartGubun\" name=\"bandChartGubun\" title=\"재무제표 종류선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</o"
+        },
+        {
+          "position": 25556,
+          "context": "K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option val"
+        },
+        {
+          "position": 25565,
+          "context": "/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL"
+        },
+        {
+          "position": 25570,
+          "context": "K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K"
+        },
+        {
+          "position": 25612,
+          "context": "ue=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t"
+        },
+        {
+          "position": 25621,
+          "context": ">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t\t\t\t\t\t\t\t\t\t"
+        },
+        {
+          "position": 25626,
+          "context": "표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t\t\t\t\t\t\t\t\t\t\t  "
+        },
+        {
+          "position": 25738,
+          "context": ")</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPL\">K-GAAP(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t</select>\r\n\t\t\t\t\t\t\t\t\t\t\t    <a href=\"javascript:;\" title=\"검색\" id=\"hbandChartGubun\" class=\"btn_search\"><span>검색</span></a>\r\n\t\t\t\t\t\t\t\t\t\t\t</td"
+        },
+        {
+          "position": 27100,
+          "context": "2 right\"  style=\"vertical-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFR"
+        },
+        {
+          "position": 27105,
+          "context": "ht\"  style=\"vertical-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\""
+        },
+        {
+          "position": 27108,
+          "context": "  style=\"vertical-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-"
+        },
+        {
+          "position": 27122,
+          "context": "cal-align:top\">\r\n\t\t\t\t\t\t\t\t\t\t\t<select name=\"finGubun\" id=\"finGubun\" title=\"재무기준선택(주재무제표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</opti"
+        },
+        {
+          "position": 27206,
+          "context": "표,K-IFRS(별도/연결),K-GAAP(개별/연결))\">\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"MAIN\">주재무제표</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSS\">K-IFRS(별도)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"IFRSL\">K-IFRS(연결)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value=\"GAAPS\">K-GAAP(개별)</option>\r\n\t\t\t\t\t\t\t\t\t\t\t\t<option value="
+        }
+      ],
+      "file": "000660_wise_표본.html"
+    },
+    {
+      "ticker": "000660",
+      "kind": "integration",
+      "url": "https://m.stock.naver.com/api/stock/000660/integration",
+      "resolvedUrl": "https://m.stock.naver.com/api/stock/000660/integration",
+      "status": 200,
+      "length": 8758,
+      "basisContext": [],
+      "file": "000660_integration_표본.json",
+      "rootKeys": [
+        "stockEndType",
+        "itemCode",
+        "reutersCode",
+        "stockName",
+        "totalInfos",
+        "iconInfos",
+        "description",
+        "etfKeyIndicator",
+        "dealTrendInfos",
+        "researches",
+        "industryCode",
+        "industryCompareInfo",
+        "consensusInfo",
+        "shareholdersMeetingInfo",
+        "irScheduleInfo"
+      ]
+    }
+  ]
+}

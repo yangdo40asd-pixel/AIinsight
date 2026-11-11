@@ -6,3 +6,16 @@ coverage/
 *.log
 .env*
 !.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local review artifacts and mutable diagnostic process output
+_local/
+docs/검수/**/app_pid.txt
+docs/검수/**/app_stdout.txt
+docs/검수/**/app_stderr.txt
+docs/검수/**/provider_observations.jsonl

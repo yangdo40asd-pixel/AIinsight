@@ -1,59 +1,60 @@
 @echo off
+chcp 65001 > nul
 cd /d "%~dp0"
-title Theme Insight Local Launcher
-
-echo ========================================================
-echo   Theme Insight local launcher
-echo ========================================================
+title 테마주 인사이트 - NiceGUI + FastAPI + Groq
+echo ======================================================================
+echo   테마주 인사이트 [Theme Insight] - Python / NiceGUI / FastAPI 실행기
+echo ======================================================================
 echo.
 
-where node > nul 2>&1
-if errorlevel 1 goto :NO_NODE
-where npm > nul 2>&1
-if errorlevel 1 goto :NO_NPM
+REM 1. Python 설치 확인
+python --version > nul 2>&1
+if errorlevel 1 goto :NO_PYTHON
 
-if not exist ".env" if exist ".env.example" (
-    copy /y ".env.example" ".env" > nul
-    echo [INFO] Created .env from .env.example. Set GROQ_API_KEY for live AI responses.
+REM 2. 가상환경[.venv] 생성 및 활성화
+if exist ".venv\Scripts\python.exe" goto :ACTIVATE_VENV
+echo [1/3] Python 가상환경[.venv]을 생성하고 있습니다...
+python -m venv .venv
+if errorlevel 1 goto :VENV_FAIL
+
+:ACTIVATE_VENV
+call ".venv\Scripts\activate.bat"
+
+REM 3. 필수 패키지 확인 및 설치
+echo [2/3] 필수 패키지[NiceGUI, FastAPI, Groq, OpenPyXL 등]를 확인 중입니다...
+python -m pip install -q -r requirements.txt
+if errorlevel 1 goto :PIP_FAIL
+
+REM 4. .env 파일 확인
+if not exist ".env" if exist ".env.example" copy /y ".env.example" ".env" > nul
+
+REM 5. 기존 8080 포트 중복 실행 프로세스 정리
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":8080 " ^| findstr "LISTENING"') do (
+    echo [안내] 기존 8080 포트에서 실행 중인 서버[PID: %%a]를 종료하고 새로 시작합니다...
+    taskkill /F /PID %%a > nul 2>&1
 )
 
-if exist "node_modules" goto :START_APP
-echo [INFO] Installing dependencies. This may take a few minutes on the first run.
-call npm install
-if errorlevel 1 goto :INSTALL_FAILED
-
-:START_APP
-set "PORT=8080"
-echo [INFO] Clearing the previous listener on port 8080.
-for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":8080 " ^| findstr "LISTENING"') do taskkill /F /PID %%P > nul 2>&1
-timeout /t 1 /nobreak > nul
-echo [INFO] Starting the server at http://127.0.0.1:8080/
-start "Theme Insight Server" cmd /k "npm run dev"
-for /l %%i in (1,1,30) do (
-    curl --silent --fail "http://127.0.0.1:8080/api/health" > nul 2>&1
-    if not errorlevel 1 goto :OPEN_APP
-    timeout /t 1 /nobreak > nul
-)
-echo [ERROR] No server response on port 8080. Check the server window for errors.
-echo Another application may be using port 8080.
+REM 6. NiceGUI + FastAPI 통합 서버 실행
+echo.
+echo [3/3] 테마주 인사이트 서버를 시작합니다 [http://localhost:8080]...
+echo 종료하려면 이 창에서 Ctrl + C 를 누르세요.
+echo.
+python main.py
 pause
-exit /b 1
-
-:OPEN_APP
-start "" "http://127.0.0.1:8080/"
 exit /b 0
 
-:NO_NODE
-echo [ERROR] Node.js was not found. Install Node.js LTS and try again.
+:NO_PYTHON
+echo [오류] Python이 설치되어 있지 않거나 PATH에 등록되지 않았습니다.
+echo Python 3.10 이상을 설치한 후 다시 실행해 주세요.
 pause
 exit /b 1
 
-:NO_NPM
-echo [ERROR] npm was not found. Check the Node.js installation.
+:VENV_FAIL
+echo [오류] 가상환경[.venv] 생성에 실패했습니다.
 pause
 exit /b 1
 
-:INSTALL_FAILED
-echo [ERROR] npm install failed. Check the network and npm configuration.
+:PIP_FAIL
+echo [오류] 필수 패키지 설치 중 문제가 발생했습니다.
 pause
 exit /b 1

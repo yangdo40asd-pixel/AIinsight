@@ -197,10 +197,15 @@ class InMemoryConversationRepository(IConversationRepository):
         conversation_id: str,
         title_candidate: str,
         updated_at: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> None:
         conv = self._conversations.get(conversation_id)
         if not conv:
             return
+        if session_id is not None:
+            owner = (session_id or "default-session").strip() or "default-session"
+            if (conv.get("sessionId") or "default-session") != owner:
+                raise PermissionError("다른 세션의 대화에는 접근할 수 없습니다.")
         if not conv.get("title") and title_candidate:
             conv["title"] = title_candidate
         conv["updatedAt"] = updated_at or now_kst_iso()
@@ -456,8 +461,11 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
         conversation_id: str,
         title_candidate: str,
         updated_at: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> None:
-        await super().finalize_turn_metadata(conversation_id, title_candidate, updated_at)
+        await super().finalize_turn_metadata(
+            conversation_id, title_candidate, updated_at, session_id=session_id
+        )
         manager = self._database()
         if not manager.connected:
             return

@@ -24,7 +24,7 @@ from backend.adapters.catalog import COMPANIES
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.groq_engine import build_evidence_prompt, generate_groq_response
 from backend.services.context_resolver import resolve_context
-from backend.services.orchestrator import build_suggestions, process_chat_message
+from backend.services.orchestrator import build_suggestions, process_chat_message, synthesize_dynamic_financial_answer
 from backend.services.response_scope import select_response_evidence
 from backend.services.result_data import resolve_company_view
 from db.repositories import analysis_result_repo
@@ -125,6 +125,24 @@ def _fake_live_snapshot(company_id: str, company_name: str = "") -> dict:
 
 
 class FollowUpExploreTests(unittest.TestCase):
+    def test_semiconductor_intro_distinguishes_indirect_holding_company(self):
+        companies = [
+            {"id": "samsung-elec", "name": "삼성전자", "roleTag": "종합 반도체"},
+            {"id": "sk-hynix", "name": "SK하이닉스", "roleTag": "HBM 선도"},
+            {"id": "samsung-cnt", "name": "삼성물산", "roleTag": "지주·건설·상사"},
+            {"id": "hanmi-semi", "name": "한미반도체", "roleTag": "HBM TC본더 장비"},
+        ]
+        answer = synthesize_dynamic_financial_answer(
+            "요즘 주목받는 AI 반도체 대표주 알려줘",
+            "explore",
+            False,
+            {"theme": {"id": "semiconductor", "name": "반도체"}, "companies": companies},
+        )
+
+        self.assertIn("삼성물산(지주·건설·상사)", answer)
+        self.assertIn("삼성물산은 반도체를 직접 제조하지 않고", answer)
+        self.assertNotIn("핵심 후공정 장비·부품사(삼성물산", answer)
+
     def test_synonym_expressions_for_follow_up_explore_preserve_theme_and_exclude_duplicates(self):
         """Counterexample 1: Synonym phrases ('이거 말고 더 없어?', '다른 관련주는?', '추가로 알려줘', '더 보여줘') inherit active theme."""
         t1 = resolve_context("2차전지 테마 대표 상장주 알려줘", {"companyIds": [], "intent": "explore"})

@@ -1,11 +1,12 @@
 """
-MariaDB 세션 매니저 (연결 설정 및 인메모리 폴백 제어)
+MariaDB 우선, 로컬 SQLite 영구 폴백, 최종 인메모리 저장소 관리
 """
 
 from __future__ import annotations
 from contextlib import contextmanager
 import logging
 import os
+from pathlib import Path
 from typing import Any, Dict, Generator, Optional
 
 _db_connected: bool = False
@@ -17,6 +18,7 @@ class DatabaseSessionManager:
         self.engine: Optional[Any] = None
         self.session_factory: Optional[Any] = None
         self.connected = False
+        self.mode = "in-memory-fallback"
 
     def _dispose_engine(self) -> None:
         engine = self.engine
@@ -34,7 +36,11 @@ class DatabaseSessionManager:
         if not db_host:
             self._dispose_engine()
             self.connected = False
+            self.mode = "in-memory-fallback"
             _db_connected = False
+            if os.getenv("DB_FALLBACK_SQLITE_PATH", "").strip():
+                logger.info("MariaDB is not configured; using the configured SQLite history store.")
+                return self._initialize_sqlite_fallback()
             return False
 
         if self.connected and self.engine is not None and self.session_factory is not None:
@@ -73,9 +79,10 @@ class DatabaseSessionManager:
             self.engine = engine
             self.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
             self.connected = True
+            self.mode = "mariadb-sqlalchemy"
             _db_connected = True
             return True
-        except Exception:
+        except Exception as exc:
             if engine is not None:
                 try:
                     engine.dispose()
@@ -84,8 +91,67 @@ class DatabaseSessionManager:
             self.engine = None
             self.session_factory = None
             self.connected = False
+            self.mode = "in-memory-fallback"
             _db_connected = False
-            logger.warning("MariaDB unavailable; in-memory history fallback is active.", exc_info=True)
+            orig = getattr(exc, "orig", None)
+            args = getattr(orig, "args", ()) or getattr(exc, "args", ())
+            error_code = args[0] if args and isinstance(args[0], int) else None
+            logger.warning(
+                "MariaDB unavailable (%s, code=%s); trying persistent SQLite fallback.",
+                type(exc).__name__, error_code,
+            )
+            return self._initialize_sqlite_fallback()
+
+    def _initialize_sqlite_fallback(self) -> bool:
+        """Keep conversation history on disk when the configured MariaDB is unavailable."""
+        global _db_connected
+        engine = None
+        try:
+            from sqlalchemy import URL, create_engine, text
+            from sqlalchemy.orm import sessionmaker
+            from db.models import Base, SQLALCHEMY_AVAILABLE
+
+            if not SQLALCHEMY_AVAILABLE:
+                raise RuntimeError("SQLAlchemy is unavailable for the SQLite fallback.")
+
+            raw_path = os.getenv("DB_FALLBACK_SQLITE_PATH", ".local/ai_insight.sqlite3").strip()
+            db_path = Path(raw_path or ".local/ai_insight.sqlite3")
+            if not db_path.is_absolute():
+                db_path = Path(__file__).resolve().parent.parent / db_path
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+
+            engine = create_engine(
+                URL.create(drivername="sqlite", database=str(db_path)),
+                connect_args={"check_same_thread": False},
+                pool_pre_ping=True,
+            )
+            Base.metadata.create_all(engine)
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+
+            self.engine = engine
+            self.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+            self.connected = True
+            self.mode = "sqlite-persistent-fallback"
+            _db_connected = True
+            logger.warning("Persistent SQLite history fallback is active.")
+            return True
+        except Exception as exc:
+            if engine is not None:
+                try:
+                    engine.dispose()
+                except Exception:
+                    logger.debug("Failed to dispose the SQLite fallback engine.", exc_info=True)
+            self.engine = None
+            self.session_factory = None
+            self.connected = False
+            self.mode = "in-memory-fallback"
+            _db_connected = False
+            logger.error(
+                "Persistent SQLite fallback unavailable (%s); history remains in memory.",
+                type(exc).__name__,
+            )
+            logger.debug("SQLite fallback initialization failure details.", exc_info=True)
             return False
 
     def initialize(self) -> bool:
@@ -109,7 +175,9 @@ class DatabaseSessionManager:
     def status_dict(self) -> Dict[str, Any]:
         return {
             "connected": self.connected,
-            "mode": "mariadb-sqlalchemy" if self.connected else "in-memory-fallback",
+            "mode": self.mode,
+            "persistent": self.connected,
+            "primaryConnected": self.mode == "mariadb-sqlalchemy",
             "hostConfigured": bool(os.getenv("DB_HOST", "").strip()),
         }
 

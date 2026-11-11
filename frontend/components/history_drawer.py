@@ -17,7 +17,8 @@ from db.repositories import conversation_repo
 
 HISTORY_RETENTION_NOTICE = (
     "같은 브라우저에서 30일 이내 다시 열 수 있습니다. "
-    "서버 재시작 뒤에도 복원하려면 MariaDB와 같은 NICEGUI_STORAGE_SECRET 설정이 필요합니다."
+    "대화는 MariaDB 또는 로컬 SQLite에 저장하고, 서버 재시작 뒤에는 같은 브라우저 쿠키로 복원합니다. "
+    "영구 저장소를 사용할 수 없으면 서버 메모리에만 남아 재시작 후 사라질 수 있습니다."
 )
 HISTORY_DRAWER_WIDTH_PX = 288
 EMPTY_HISTORY_MESSAGE = "저장된 대화가 없습니다."

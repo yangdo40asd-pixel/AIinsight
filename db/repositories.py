@@ -1,6 +1,6 @@
 """
-추상 Repository 인터페이스 및 인메모리(In-Memory) 폴백 구현체
-- MariaDB(외부 DB 파트 `dbsrl` 브랜치) 연결 전후에 관계없이 동일한 인터페이스로 동작합니다.
+추상 Repository 인터페이스 및 SQLAlchemy/인메모리 폴백 구현체
+- MariaDB 또는 로컬 SQLite 저장소 연결 전후에 동일한 인터페이스로 동작합니다.
 """
 
 from __future__ import annotations
@@ -279,7 +279,7 @@ class InMemoryConversationRepository(IConversationRepository):
 
 
 class SqlAlchemyConversationRepository(InMemoryConversationRepository):
-    """Persist conversation history to configured MariaDB; retain memory fallback."""
+    """Persist conversation history to the configured database backend."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -348,7 +348,7 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                     }
             self._hydrated_sessions.add(session_id)
         except Exception:
-            logger.warning("Could not restore conversation history from MariaDB.", exc_info=True)
+            logger.warning("Could not restore conversation history from the database.", exc_info=True)
 
     async def get_or_create_conversation(
         self,
@@ -380,7 +380,7 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                         updated_at=now,
                     ))
         except Exception:
-            logger.warning("Could not save a new conversation to MariaDB.", exc_info=True)
+            logger.warning("Could not save a new conversation to the database.", exc_info=True)
         return conversation
 
     async def update_context(
@@ -415,7 +415,7 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                 if row is not None:
                     row.updated_at = now
         except Exception:
-            logger.warning("Could not save conversation context to MariaDB.", exc_info=True)
+            logger.warning("Could not save conversation context to the database.", exc_info=True)
 
     async def append_message(
         self,
@@ -454,7 +454,7 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                 if row is not None:
                     row.updated_at = now
         except Exception:
-            logger.warning("Could not save conversation message to MariaDB.", exc_info=True)
+            logger.warning("Could not save conversation message to the database.", exc_info=True)
 
     async def finalize_turn_metadata(
         self,
@@ -479,7 +479,7 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                         row.title = title_candidate
                     row.updated_at = datetime.now(timezone.utc)
         except Exception:
-            logger.warning("Could not save conversation title to MariaDB.", exc_info=True)
+            logger.warning("Could not save conversation title to the database.", exc_info=True)
 
     def list_conversations_for_session(self, session_id: Optional[str] = None) -> List[Dict[str, Any]]:
         owner = (session_id or "default-session").strip() or "default-session"
@@ -609,7 +609,7 @@ class SqlAlchemyAnalysisResultRepository(InMemoryAnalysisResultRepository):
                     for name, value in values.items():
                         setattr(row, name, value)
         except Exception:
-            logger.warning("Could not save analysis result to MariaDB.", exc_info=True)
+            logger.warning("Could not save analysis result to the database.", exc_info=True)
 
     def get(self, result_id: str) -> Optional[Dict[str, Any]]:
         manager = self._database()
@@ -622,7 +622,7 @@ class SqlAlchemyAnalysisResultRepository(InMemoryAnalysisResultRepository):
                     if row is not None and row.raw_payload:
                         return deepcopy(row.raw_payload)
             except Exception:
-                logger.warning("Could not read analysis result from MariaDB.", exc_info=True)
+                logger.warning("Could not read analysis result from the database.", exc_info=True)
         return super().get(result_id)
 
     def list_by_conversation(
@@ -648,7 +648,7 @@ class SqlAlchemyAnalysisResultRepository(InMemoryAnalysisResultRepository):
                             and (owner is None or row.raw_payload.get("sessionId", "default-session") == owner)
                         ]
             except Exception:
-                logger.warning("Could not list analysis results from MariaDB.", exc_info=True)
+                logger.warning("Could not list analysis results from the database.", exc_info=True)
         return super().list_by_conversation(conversation_id, session_id=session_id)
 
 

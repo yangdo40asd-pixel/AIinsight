@@ -11,13 +11,17 @@ Verifies:
 from __future__ import annotations
 import asyncio
 import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from db.session import db_manager
+from db.session import DatabaseSessionManager, db_manager
 from db.repositories import analysis_result_repo
 from backend.app import get_project_docs
 from backend.adapters.market_client import is_relevant_company_news
 from backend.services.context_resolver import resolve_context
+from backend.services.browser_session import resolve_storage_secret
 from backend.services.financial_service import (
     calculate_financial_summary,
     _build_dynamic_comparison,
@@ -38,6 +42,61 @@ class PythonTransitionTestSuite(unittest.TestCase):
         status = db_manager.status_dict()
         self.assertEqual(status["mode"], "in-memory-fallback")
         self.assertFalse(status["connected"])
+
+    def test_01a_storage_secret_survives_server_restarts(self) -> None:
+        test_tmp_root = Path(__file__).resolve().parents[1] / ".local" / "tests"
+        test_tmp_root.mkdir(parents=True, exist_ok=True)
+        secret_path = test_tmp_root / f"storage-secret-{os.getpid()}"
+        try:
+            first = resolve_storage_secret(None, secret_path)
+            second = resolve_storage_secret(None, secret_path)
+            self.assertEqual(first, second)
+            self.assertGreaterEqual(len(first), 32)
+            self.assertEqual(resolve_storage_secret("explicit-secret", secret_path), "explicit-secret")
+        finally:
+            secret_path.unlink(missing_ok=True)
+
+    def test_01b_mariadb_unavailable_uses_restart_safe_sqlite_fallback(self) -> None:
+        """Configured MariaDB outages must retain conversations across manager restarts."""
+        from db.models import ConversationModel, MessageModel
+
+        test_tmp_root = Path(__file__).resolve().parents[1] / ".local" / "tests"
+        test_tmp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=test_tmp_root) as tmp_dir:
+            db_path = os.path.join(tmp_dir, "history.sqlite3")
+            env = {
+                "DB_HOST": "127.0.0.1",
+                "DB_PORT": "1",
+                "DB_USER": "test",
+                "DB_PASSWORD": "",
+                "DB_NAME": "ai_insight",
+                "DB_FALLBACK_SQLITE_PATH": db_path,
+            }
+            with patch.dict(os.environ, env):
+                first_manager = DatabaseSessionManager()
+                self.assertTrue(first_manager.initialize())
+                self.assertEqual(first_manager.status_dict()["mode"], "sqlite-persistent-fallback")
+                with first_manager.get_session() as session:
+                    session.add(ConversationModel(id="conv-restart", session_id="sess-restart", title="반도체"))
+                    session.add(MessageModel(
+                        id="msg-restart",
+                        conversation_id="conv-restart",
+                        role="assistant",
+                        content="기록 복원 확인",
+                        sequence_no=1,
+                    ))
+                first_manager._dispose_engine()
+
+                reopened_manager = DatabaseSessionManager()
+                self.assertTrue(reopened_manager.initialize())
+                with reopened_manager.get_session() as session:
+                    restored = session.query(MessageModel).filter_by(id="msg-restart").one()
+                    self.assertEqual(restored.content, "기록 복원 확인")
+                    self.assertEqual(
+                        session.query(ConversationModel).filter_by(id="conv-restart").one().session_id,
+                        "sess-restart",
+                    )
+                reopened_manager._dispose_engine()
 
     def test_02_greeting_and_meta_queries_never_return_mock_cards(self) -> None:
         """Verify '안녕' and '지금 MOCK데이터만 사용중인거야?' resolve to general intent with zero mock companies."""

@@ -10,7 +10,7 @@ Usage (Local Windows / Linux / macOS):
 """
 from __future__ import annotations
 import os
-import secrets
+from pathlib import Path
 
 try:
     from dotenv import load_dotenv
@@ -20,10 +20,13 @@ except ImportError:
 
 from backend.app import app as fastapi_app
 from backend.services.attachment_service import read_upload_event_bytes, text_upload_limits
-from backend.services.browser_session import resolve_browser_session_id
+from backend.services.browser_session import resolve_browser_session_id, resolve_storage_secret
 from db.session import db_manager
 
-_BROWSER_STORAGE_SECRET = os.environ.get("NICEGUI_STORAGE_SECRET") or secrets.token_urlsafe(32)
+_BROWSER_STORAGE_SECRET = resolve_storage_secret(
+    os.environ.get("NICEGUI_STORAGE_SECRET"),
+    Path(__file__).resolve().parent / ".local" / "nicegui_storage_secret",
+)
 
 try:
     from nicegui import app as nicegui_app, ui

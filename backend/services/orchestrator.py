@@ -418,10 +418,10 @@ def synthesize_dynamic_financial_answer(
                 f"핵심 원료를 공급하는 '양·음극재 소재사({c_names[2]}·{c_names[3]})'로 밸류체인이 구성됩니다."
             )
         elif theme_id == "semiconductor" and len(c_names) >= 4:
-            intro = (
-                f"AI·반도체 테마는 HBM·선단 메모리를 공급하는 '종합·메모리 반도체 기업({c_names[0]}·{c_names[1]})'과 "
-                f"패키징·검사 공정을 뒷받침하는 '핵심 후공정 장비·부품사({c_names[2]}·{c_names[3]})'로 구성됩니다."
-            )
+            role_parts = [f"{c['name']}({c.get('roleTag', '관련 상장사')})" for c in companies[:4]]
+            intro = f"AI·반도체 관련 상장 후보의 사업 역할을 구분하면 다음과 같습니다: {', '.join(role_parts)}."
+            if any(c.get("id") == "samsung-cnt" for c in companies[:4]):
+                intro += " 삼성물산은 반도체를 직접 제조하지 않고 삼성전자 지분 보유에 따른 간접 관련 기업입니다."
         elif theme_id == "robotics" and len(c_names) >= 4:
             intro = (
                 f"로봇·스마트팩토리 테마는 산업·협동·휴머노이드 로봇을 제작하는 '로봇 완제품 기업({c_names[0]}·{c_names[1]})'과 "

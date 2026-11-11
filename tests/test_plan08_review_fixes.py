@@ -147,6 +147,7 @@ class Plan08ReviewFixTests(unittest.IsolatedAsyncioTestCase):
     def test_main_uses_browser_storage_and_drops_the_preview_server(self) -> None:
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn("resolve_browser_session_id", source)
+        self.assertIn("resolve_storage_secret", source)
         self.assertIn("read_upload_event_bytes", source)
         self.assertIn("storage_secret=_BROWSER_STORAGE_SECRET", source)
         self.assertIn("direct_file_input_click_js", source)

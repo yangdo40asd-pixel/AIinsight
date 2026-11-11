@@ -14,6 +14,29 @@ from backend.services.conversation_history import format_kst_mmdd, now_kst_iso
 
 logger = logging.getLogger(__name__)
 
+_MESSAGE_PRESENTATION_FIELDS = (
+    "intent", "question", "originalQuestion", "effectiveQuestion",
+    "canvasAvailable", "openCanvasByDefault", "preferredCanvasTab",
+    "answerSections", "attachments", "suggestions", "sources",
+)
+
+
+def _message_presentation_payload(message: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep rich UI metadata while leaving large result snapshots in analysis_results."""
+    result_id = message.get("resultId")
+    # Canvas-backed answers already persist their data and answer sections with resultId.
+    # Keep only turn-specific UI state that is absent from that snapshot.
+    fields = ("canvasAvailable", "suggestions", "attachments") if result_id else _MESSAGE_PRESENTATION_FIELDS
+    payload = {key: deepcopy(message[key]) for key in fields if key in message}
+    attachments = payload.get("attachments")
+    if isinstance(attachments, list):
+        payload["attachments"] = [
+            {key: value for key, value in attachment.items() if key not in ("text", "content", "contentBytes")}
+            for attachment in attachments
+            if isinstance(attachment, dict)
+        ]
+    return payload
+
 
 class IConversationRepository(ABC):
     @abstractmethod
@@ -266,12 +289,25 @@ class InMemoryConversationRepository(IConversationRepository):
             if rid:
                 results_by_id[rid] = deepcopy(res)
 
+        restored_messages = []
+        for raw_message in conv.get("messages") or []:
+            message = deepcopy(raw_message)
+            result_id = message.get("resultId")
+            result = results_by_id.get(result_id) if result_id else None
+            if result:
+                # Older persisted rows contain only content/resultId. Reattach the
+                # immutable result snapshot so the normal rich card and canvas render.
+                for key, value in result.items():
+                    message.setdefault(key, deepcopy(value))
+                message["canvasAvailable"] = bool(result.get("companies"))
+            restored_messages.append(message)
+
         return {
             "id": conv["id"],
             "sessionId": eff_session,
             "title": conv.get("title") or "새 대화",
             "context": deepcopy(conv.get("context") or {"themeId": None, "companyIds": [], "intent": "explore"}),
-            "messages": deepcopy(conv.get("messages") or []),
+            "messages": restored_messages,
             "resultsById": results_by_id,
             "createdAt": conv.get("createdAt"),
             "updatedAt": conv.get("updatedAt"),
@@ -298,7 +334,12 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
             return
 
         try:
-            from db.models import ConversationContextModel, ConversationModel, MessageModel
+            from db.models import (
+                ConversationContextModel,
+                ConversationModel,
+                MessageModel,
+                MessagePresentationModel,
+            )
 
             with manager.get_session() as session:
                 rows = (
@@ -308,12 +349,24 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                     .all()
                 )
                 for row in rows:
-                    db_messages = (
+                    db_message_rows = (
                         session.query(MessageModel)
                         .filter_by(conversation_id=row.id)
                         .order_by(MessageModel.sequence_no.asc(), MessageModel.created_at.asc())
                         .all()
                     )
+                    message_ids = [item.id for item in db_message_rows]
+                    presentation_rows = (
+                        session.query(MessagePresentationModel)
+                        .filter(MessagePresentationModel.message_id.in_(message_ids))
+                        .all()
+                        if message_ids else []
+                    )
+                    presentations = {
+                        item.message_id: item.payload
+                        for item in presentation_rows
+                        if isinstance(item.payload, dict)
+                    }
                     context_row = session.query(ConversationContextModel).filter_by(
                         conversation_id=row.id
                     ).first()
@@ -340,8 +393,9 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                                 "content": item.content,
                                 "resultId": item.result_id,
                                 "timestamp": item.created_at.strftime("%H:%M") if item.created_at else "",
+                                **presentations.get(item.id, {}),
                             }
-                            for item in db_messages
+                            for item in db_message_rows
                         ],
                         "createdAt": row.created_at.isoformat() if row.created_at else now_kst_iso(),
                         "updatedAt": row.updated_at.isoformat() if row.updated_at else now_kst_iso(),
@@ -432,15 +486,16 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
             return
         stored = conversation["messages"][-1]
         try:
-            from db.models import ConversationModel, MessageModel
+            from db.models import ConversationModel, MessageModel, MessagePresentationModel
 
             now = datetime.now(timezone.utc)
             with manager.get_session() as session:
-                if session.query(MessageModel).filter_by(id=stored["id"]).first() is None:
+                message_row = session.query(MessageModel).filter_by(id=stored["id"]).first()
+                if message_row is None:
                     sequence = session.query(MessageModel).filter_by(
                         conversation_id=conversation_id
                     ).count() + 1
-                    session.add(MessageModel(
+                    message_row = MessageModel(
                         id=stored["id"],
                         conversation_id=conversation_id,
                         role=stored.get("role", "assistant"),
@@ -449,7 +504,19 @@ class SqlAlchemyConversationRepository(InMemoryConversationRepository):
                         result_id=stored.get("resultId"),
                         sequence_no=sequence,
                         created_at=now,
-                    ))
+                    )
+                    session.add(message_row)
+                presentation = _message_presentation_payload(stored)
+                if presentation:
+                    presentation_row = session.query(MessagePresentationModel).filter_by(
+                        message_id=stored["id"]
+                    ).first()
+                    if presentation_row is None:
+                        session.add(MessagePresentationModel(
+                            message_id=stored["id"], payload=presentation,
+                        ))
+                    else:
+                        presentation_row.payload = presentation
                 row = session.query(ConversationModel).filter_by(id=conversation_id).first()
                 if row is not None:
                     row.updated_at = now
@@ -624,6 +691,18 @@ class SqlAlchemyAnalysisResultRepository(InMemoryAnalysisResultRepository):
             except Exception:
                 logger.warning("Could not read analysis result from the database.", exc_info=True)
         return super().get(result_id)
+
+    def get_for_session(self, result_id: str, session_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Read a persisted result after restart, while preserving per-session ownership."""
+        result = self.get(result_id)
+        if not result:
+            return None
+        if session_id is not None:
+            owner = (result.get("sessionId") or "default-session").strip() or "default-session"
+            expected = (session_id or "default-session").strip() or "default-session"
+            if owner != expected:
+                return None
+        return result
 
     def list_by_conversation(
         self,

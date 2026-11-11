@@ -46,6 +46,12 @@ try:
         created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
         __table_args__ = (Index("idx_messages_conv", "conversation_id"),)
 
+    class MessagePresentationModel(Base):
+        """UI-only message fields needed to replay rich assistant cards."""
+        __tablename__ = "message_presentations"
+        message_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+        payload: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+
     class ConversationContextModel(Base):
         __tablename__ = "conversation_context"
         conversation_id: Mapped[str] = mapped_column(String(64), primary_key=True)

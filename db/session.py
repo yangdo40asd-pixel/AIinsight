@@ -76,6 +76,10 @@ class DatabaseSessionManager:
             if "session_id" not in conversation_columns:
                 raise RuntimeError("conversations.session_id is required for per-browser history isolation")
 
+            # Add the UI presentation table without changing existing message rows.
+            from db.models import Base, MessagePresentationModel
+            Base.metadata.create_all(engine, tables=[MessagePresentationModel.__table__])
+
             self.engine = engine
             self.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
             self.connected = True

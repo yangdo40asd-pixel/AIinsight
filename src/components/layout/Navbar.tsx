@@ -1,13 +1,22 @@
 import React from 'react';
-import { BarChart2, Plus, BookOpen } from 'lucide-react';
+import { BarChart2, Plus, BookOpen, History } from 'lucide-react';
+
+export interface SavedConversation {
+  conversationId: string;
+  title: string;
+  updatedAt: number;
+}
 
 interface NavbarProps {
   onNewChat: () => void;
   onOpenDocs?: () => void;
   dataMode?: 'mock' | 'live';
+  conversations?: SavedConversation[];
+  onSelectConversation?: (conversationId: string) => void;
+  activeConversationId?: string;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onNewChat, onOpenDocs, dataMode = 'mock' }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onNewChat, onOpenDocs, dataMode = 'mock', conversations = [], onSelectConversation, activeConversationId }) => {
   return (
     <header className="flex items-center justify-between px-6 py-3 bg-white border-b border-slate-200 shrink-0">
       {/* Brand Zone */}
@@ -32,6 +41,25 @@ export const Navbar: React.FC<NavbarProps> = ({ onNewChat, onOpenDocs, dataMode 
 
       {/* Action Zone: Docs + 새 대화 */}
       <div className="flex items-center gap-2">
+        {conversations.length > 0 && onSelectConversation && (
+          <label className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg">
+            <History className="w-3.5 h-3.5 text-[#008e96]" />
+            <span className="sr-only">저장된 대화</span>
+            <select
+              aria-label="저장된 대화"
+              value={activeConversationId || ''}
+              onChange={(event) => onSelectConversation(event.target.value)}
+              className="max-w-48 bg-transparent outline-none cursor-pointer"
+            >
+              <option value="" disabled>대화 기록</option>
+              {conversations.map((conversation) => (
+                <option key={conversation.conversationId} value={conversation.conversationId}>
+                  {conversation.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {onOpenDocs && (
           <button
             onClick={onOpenDocs}

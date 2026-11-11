@@ -6,6 +6,7 @@ import { ChatInput } from './components/chat/ChatInput.js';
 import { CanvasPanel } from './components/canvas/CanvasPanel.js';
 import { SourceDrawer } from './components/drawer/SourceDrawer.js';
 import { DocsModal } from './components/docs/DocsModal.js';
+import { SavedConversation } from './components/layout/Navbar.js';
 import { checkHealth, sendChatMessage, fetchCanvasResult } from './lib/api.js';
 import {
   AnalysisResult,
@@ -14,14 +15,35 @@ import {
   SourceDetail,
 } from './types/index.js';
 
+const STORAGE_KEY = 'ai-insight-conversations-v1';
+type StoredConversation = SavedConversation & {
+  messages: ConversationMessage[];
+  currentThemeId: string | null;
+  currentCompanyId: string | null;
+  compareCompanyIds: string[];
+  activeCanvasResultId: string | null;
+};
+
+function readConversations(): StoredConversation[] {
+  try {
+    const value = localStorage.getItem(STORAGE_KEY);
+    const parsed: unknown = value ? JSON.parse(value) : [];
+    return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.conversationId === 'string' && Array.isArray(item.messages)) : [];
+  } catch {
+    return [];
+  }
+}
+
+const initialConversations = readConversations();
+const initialActiveConversation = initialConversations[0];
+
 export default function App() {
-  const [conversationId, setConversationId] = useState<string>(
-    () => `conv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
-  );
-  const [messages, setMessages] = useState<ConversationMessage[]>([]);
-  const [currentThemeId, setCurrentThemeId] = useState<string | null>(null);
-  const [currentCompanyId, setCurrentCompanyId] = useState<string | null>(null);
-  const [compareCompanyIds, setCompareCompanyIds] = useState<string[]>([]);
+  const [conversationId, setConversationId] = useState<string>(initialActiveConversation?.conversationId || `conv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
+  const [messages, setMessages] = useState<ConversationMessage[]>(initialActiveConversation?.messages || []);
+  const [currentThemeId, setCurrentThemeId] = useState<string | null>(initialActiveConversation?.currentThemeId || null);
+  const [currentCompanyId, setCurrentCompanyId] = useState<string | null>(initialActiveConversation?.currentCompanyId || null);
+  const [compareCompanyIds, setCompareCompanyIds] = useState<string[]>(initialActiveConversation?.compareCompanyIds || []);
+  const [savedConversations, setSavedConversations] = useState<StoredConversation[]>(initialConversations);
 
   // Canvas State
   const [activeCanvasResultId, setActiveCanvasResultId] = useState<string | null>(null);
@@ -61,6 +83,25 @@ export default function App() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
+
+  useEffect(() => {
+    if (messages.length === 0) return;
+    const current: StoredConversation = {
+      conversationId,
+      title: messages.find((message) => message.role === 'user')?.content.slice(0, 60) || '새 대화',
+      updatedAt: Date.now(),
+      messages,
+      currentThemeId,
+      currentCompanyId,
+      compareCompanyIds,
+      activeCanvasResultId,
+    };
+    setSavedConversations((previous) => {
+      const next = [current, ...previous.filter((item) => item.conversationId !== conversationId)].slice(0, 50);
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch (error) { console.error('대화 기록 저장 실패:', error); }
+      return next;
+    });
+  }, [conversationId, messages, currentThemeId, currentCompanyId, compareCompanyIds, activeCanvasResultId]);
 
   const handleSendMessage = async (userText: string) => {
     if (!userText.trim() || isLoading) return;
@@ -164,6 +205,19 @@ export default function App() {
     setIsSourceDrawerOpen(false);
   };
 
+  const handleSelectConversation = (selectedId: string) => {
+    const selected = savedConversations.find((item) => item.conversationId === selectedId);
+    if (!selected) return;
+    setConversationId(selected.conversationId);
+    setMessages(selected.messages);
+    setCurrentThemeId(selected.currentThemeId);
+    setCurrentCompanyId(selected.currentCompanyId);
+    setCompareCompanyIds(selected.compareCompanyIds);
+    setActiveCanvasResultId(selected.activeCanvasResultId);
+    setIsCanvasOpen(false);
+    setIsSourceDrawerOpen(false);
+  };
+
   const handleOpenCanvas = (resultId?: string, tab?: 'stock' | 'financials' | 'news') => {
     if (resultId) {
       setActiveCanvasResultId(resultId);
@@ -239,6 +293,9 @@ export default function App() {
         onNewChat={handleNewChat}
         onOpenDocs={() => setIsDocsOpen(true)}
         dataMode={health?.dataMode || 'mock'}
+        conversations={savedConversations}
+        onSelectConversation={handleSelectConversation}
+        activeConversationId={conversationId}
       />
 
       {/* Main Workspace Body */}

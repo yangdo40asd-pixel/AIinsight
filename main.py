@@ -12,11 +12,10 @@ from __future__ import annotations
 import os
 import secrets
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+from backend.config import load_project_environment, runtime_settings
+from backend.services.server_startup import ensure_port_available
+
+load_project_environment()
 
 from backend.app import app as fastapi_app
 from backend.services.attachment_service import read_upload_event_bytes, text_upload_limits
@@ -27,6 +26,14 @@ _BROWSER_STORAGE_SECRET = os.environ.get("NICEGUI_STORAGE_SECRET") or secrets.to
 
 try:
     from nicegui import app as nicegui_app, ui
+except ModuleNotFoundError as exc:
+    if exc.name != "nicegui":
+        raise
+    HAS_NICEGUI = False
+else:
+    HAS_NICEGUI = True
+
+if HAS_NICEGUI:
     from frontend.styles import CUSTOM_CSS
     from frontend.components.header import render_header
     from frontend.components.chat_view import ChatViewController, direct_file_input_click_js
@@ -34,9 +41,6 @@ try:
     from frontend.components.source_drawer import SourceDrawerController
     from frontend.components.docs_modal import DocsModalController
     from frontend.components.history_drawer import HistoryDrawerController
-    HAS_NICEGUI = True
-except ImportError:
-    HAS_NICEGUI = False
 
 
 def register_nicegui_pages() -> None:
@@ -194,16 +198,20 @@ def register_nicegui_pages() -> None:
 
 
 
-if __name__ in {"__main__", "__mp_main__"}:
+def run() -> None:
     if HAS_NICEGUI:
+        try:
+            settings = runtime_settings()
+            ensure_port_available(settings.host, settings.port)
+        except (ValueError, RuntimeError) as exc:
+            raise SystemExit(str(exc)) from None
         register_nicegui_pages()
-        port = int(os.getenv("NICEGUI_PORT", os.getenv("PORT", "8080")))
         ui.run(
             title="테마주 인사이트 리서치 — Python · NiceGUI · FastAPI",
-            host="0.0.0.0",
-            port=port,
+            host=settings.host,
+            port=settings.port,
             reload=False,
-            show=True,
+            show=settings.show_browser,
             storage_secret=_BROWSER_STORAGE_SECRET,
             session_middleware_kwargs={"same_site": "lax", "max_age": 60 * 60 * 24 * 30},
         )
@@ -212,4 +220,8 @@ if __name__ in {"__main__", "__mp_main__"}:
             "NiceGUI가 설치되어 있지 않습니다. 공식 실행 경로는 Python + NiceGUI + FastAPI 입니다. "
             "requirements.txt를 설치한 뒤 python main.py 로 실행해 주세요."
         )
+
+
+if __name__ in {"__main__", "__mp_main__"}:
+    run()
 

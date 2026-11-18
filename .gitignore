@@ -19,3 +19,16 @@ docs/검수/**/app_pid.txt
 docs/검수/**/app_stdout.txt
 docs/검수/**/app_stderr.txt
 docs/검수/**/provider_observations.jsonl
+
+# Mutable local databases (tracked history is unchanged)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Mutable observations after the documentation move
+docs/reviews/**/app_pid.txt
+docs/reviews/**/app_stdout.txt
+docs/reviews/**/app_stderr.txt
+docs/reviews/**/provider_observations.jsonl

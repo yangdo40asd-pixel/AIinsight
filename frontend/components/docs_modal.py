@@ -1,6 +1,6 @@
 """
 In-App Technical Documentation Modal (`frontend/components/docs_modal.py`).
-Allows inspecting README.md, 05-nicegui-fastapi-transition-plan.md, PRD, UX, Architecture, and Test plans.
+Shows the curated current service, setup and architecture documents.
 """
 from __future__ import annotations
 from typing import Any, Dict, List
@@ -8,7 +8,7 @@ try:
     from nicegui import ui
 except ImportError:
     ui = None  # type: ignore[assignment]
-from backend.app import get_project_docs
+from backend.services.project_docs import get_project_docs, prepare_document_view
 
 
 class DocsModalController:
@@ -25,7 +25,7 @@ class DocsModalController:
             ):
                 with ui.row().classes("items-center gap-3"):
                     ui.icon("description", size="22px").classes("text-teal-400")
-                    ui.label("프로젝트 설계 및 전환 이행 문서 (Technical Documentation)").classes("text-base font-bold")
+                    ui.label("서비스 안내 및 기술 문서").classes("text-base font-bold")
                 ui.button("닫기", icon="close", on_click=self.dialog.close).props("flat dense no-caps color=white")
 
             with ui.row().classes("w-full flex-1 overflow-hidden no-wrap"):
@@ -70,7 +70,13 @@ class DocsModalController:
             if active_doc:
                 with ui.row().classes("items-center justify-between w-full pb-4 mb-4 border-b border-slate-200"):
                     ui.label(active_doc["title"]).classes("text-xl font-bold text-slate-900")
-                    ui.label(active_doc["path"]).classes(
-                        "text-xs font-mono px-2.5 py-1 rounded bg-slate-100 text-slate-600"
-                    )
-                ui.markdown(active_doc["content"]).classes("w-full max-w-4xl text-sm text-slate-800 leading-relaxed")
+                content, related = prepare_document_view(active_doc, self.docs)
+                ui.markdown(content).classes("w-full max-w-4xl text-sm text-slate-800 leading-relaxed")
+                if related:
+                    ui.label("관련 문서").classes("text-sm font-bold mt-5")
+                    with ui.row().classes("gap-2 flex-wrap"):
+                        for document in related:
+                            ui.button(
+                                document["title"],
+                                on_click=lambda _, did=document["id"]: self._select_doc(did),
+                            ).props("outline no-caps").classes("text-xs")

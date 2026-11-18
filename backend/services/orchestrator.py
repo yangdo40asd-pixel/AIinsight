@@ -25,7 +25,13 @@ from backend.services.financial_service import plan_evidence
 from backend.services.financial_periods import requested_periods, row_matches_period
 from backend.llm.groq_engine import generate_groq_response
 from backend.services.answer_policy import explain_profit_change, summarize_previous_answer, uses_calculated_profit_explanation
-from backend.services.answer_presentation import build_answer_sections
+from backend.services.answer_presentation import build_answer_sections, build_reading_blocks
+from backend.services.answer_requirements import extract_answer_requirements
+from backend.services.concept_response import requires_concept_generation, concept_fallback_text
+from backend.services.company_roles import summarize_company_roles
+from backend.services.market_brief import (
+    MARKET_INTENTS, WORLD_BRIEF_PROMPT, load_domestic_summary, load_market_brief, market_brief_text,
+)
 from db.repositories import UnknownConversationError, conversation_repo, analysis_result_repo
 
 
@@ -300,6 +306,9 @@ def synthesize_dynamic_financial_answer(
     msg_lower = (message or "").strip().lower()
     live_quotes = evidence.get("liveQuotes") or {}
 
+    if evidence.get('responseMode') == 'company_roles':
+        return summarize_company_roles(evidence.get('companies') or [])
+
     # 1. General Greeting / System / Data Source Meta Question / Short Confirmation or Rejection / Attachment Summary
     if intent == "general":
         if evidence.get("reattachmentNotice"):
@@ -332,7 +341,7 @@ def synthesize_dynamic_financial_answer(
     if intent == "concept":
         concept_info = evidence.get("conceptInfo") or resolve_concept_entry(message)
         if concept_info and concept_info.get("answerText"):
-            return str(concept_info["answerText"])
+            return concept_fallback_text(concept_info, evidence.get('answerRequirements') or extract_answer_requirements(message))
         return "지금은 이 용어의 설명을 제공하기 어렵습니다. 잠시 후 다시 물어봐 주세요."
 
     # 3. Clarification for ambiguous pronoun follow-up after comparing multiple companies (CT-07)
@@ -649,6 +658,8 @@ def synthesize_dynamic_financial_answer(
 
 def build_suggestions(intent: str, evidence: Dict[str, Any]) -> List[Dict[str, str]]:
     """Builds context-aware follow-up suggestions using ONLY real KRX stocks by default."""
+    if intent == "market_summary":
+        return [{"id": "world-market-brief", "text": WORLD_BRIEF_PROMPT, "intent": "market_brief"}]
     if intent == "clarify":
         cands = evidence.get("candidateCompanies") or []
         if len(cands) >= 2:
@@ -869,6 +880,7 @@ async def process_chat_message(
         doc_summary_only = is_document_summary_intent(message, bool(runtime_attachments))
 
         if reattachment_needed or doc_summary_only:
+            response_mode = ''
             intent = "general"
             target_theme_id = conversation["context"].get("themeId")
             target_company_ids: List[str] = []
@@ -889,6 +901,7 @@ async def process_chat_message(
             )
         else:
             resolution = resolve_context(message, conversation["context"])
+            response_mode = resolution.get('responseMode', '')
             intent = resolution["intent"]
             target_theme_id = resolution["targetThemeId"]
             target_company_ids = resolution["targetCompanyIds"]
@@ -962,6 +975,10 @@ async def process_chat_message(
                 "isLive": False,
                 "_documentSummaryOnly": True,
             }
+        elif intent == "market_brief":
+            evidence = {"marketBrief": await load_market_brief()}
+        elif intent == "market_summary":
+            evidence = {"marketSummary": await load_domestic_summary()}
         elif intent == "summary" and previous_answer.get("resultId"):
             previous_result = await analysis_result_repo.get_result(previous_answer["resultId"])
             previous_ids = [c["id"] for c in (previous_result or {}).get("companies", [])]
@@ -978,12 +995,22 @@ async def process_chat_message(
                         and all(row_matches_period({'period': period, 'periodType': selection.get('periodType')}, wanted)
                                 and ('Q' in wanted or selection.get('periodType') == 'annual')
                                 for period, wanted in zip(selected, requested[-2:])))
-            if previous_result and set(previous_ids) == set(target_company_ids) and same_periods:
+            if (previous_result and previous_result.get("intent") not in MARKET_INTENTS
+                    and set(previous_ids) == set(target_company_ids) and same_periods):
                 evidence = deepcopy(previous_result)
                 reuse_previous_answer = True
 
         if evidence is None:
-            if is_follow_up_explore or candidate_exhausted or previous_company_ids:
+            if response_mode == 'company_roles':
+                previous = await analysis_result_repo.get_result(previous_answer.get('resultId', ''))
+                by_id = {c['id']: deepcopy(c) for c in (previous or {}).get('companies', [])}
+                evidence = {
+                    'companies': [by_id.get(cid, deepcopy(COMPANIES.get(cid, {}))) for cid in target_company_ids],
+                    'sources': [deepcopy(s) for s in (previous or {}).get('sources', []) if s.get('type') != 'news'],
+                    'theme': (previous or {}).get('theme'), 'responseMode': response_mode,
+                    'financials': [], 'news': [], 'liveQuotes': {},
+                }
+            elif is_follow_up_explore or candidate_exhausted or previous_company_ids:
                 try:
                     evidence = await plan_evidence(
                         intent, target_theme_id, target_company_ids,
@@ -1009,6 +1036,7 @@ async def process_chat_message(
         evidence["intent"] = intent
         evidence["requestMessage"] = effective_message
         evidence["originalMessage"] = message
+        evidence['answerRequirements'] = extract_answer_requirements(message)
         if short_ack:
             evidence["shortAck"] = short_ack
         if concept_info:
@@ -1040,15 +1068,17 @@ async def process_chat_message(
         calculated_profit = uses_calculated_profit_explanation(effective_message, intent, evidence)
         incompatible_comparison = (evidence.get("comparison") or {}).get("comparable") is False
         is_known_concept = bool(intent == "concept" and concept_info and concept_info.get("isKnownGlossaryTerm"))
+        fixed_concept = is_known_concept and not requires_concept_generation(message, concept_info, evidence['answerRequirements'])
         if (
             not evidence.get("fetchFailed")
             and not evidence.get("candidateExhausted")
             and not calculated_profit
             and not incompatible_comparison
             and not short_ack
-            and not is_known_concept
+            and not fixed_concept
+            and response_mode != 'company_roles'
             and not reattachment_needed
-            and intent not in ("clarify", "broad_theme", "summary")
+            and intent not in ("clarify", "broad_theme", "summary", *MARKET_INTENTS)
         ):
             groq_out = await generate_groq_response(
                 user_message=effective_message,
@@ -1058,7 +1088,13 @@ async def process_chat_message(
                 history=prior_messages,
             )
 
-        if groq_out and groq_out.get("text"):
+        if intent == "market_brief":
+            raw_answer = market_brief_text(evidence["marketBrief"])
+            gen_meta = {"mode": "rule_based", "reason": "world_market_evidence"}
+        elif intent == "market_summary":
+            raw_answer = market_brief_text(evidence["marketSummary"])
+            gen_meta = {"mode": "rule_based", "reason": "domestic_market_evidence"}
+        elif groq_out and groq_out.get("text"):
             raw_answer = groq_out["text"]
             gen_meta = {
                 "mode": "groq",
@@ -1117,16 +1153,35 @@ async def process_chat_message(
         evidence.pop("_documentSummaryOnly", None)
 
         answer_sections = build_answer_sections(answer_text, intent, gen_meta.get('reason', ''))
+        reading_blocks = build_reading_blocks(
+            answer_text, comparison=str((concept_info or {}).get('conceptKey', '')).startswith('compare:')
+        ) if intent == 'concept' or response_mode == 'company_roles' else []
 
         canvas_available = (
             intent in ("explore", "analyze", "compare", "evaluate", "summary")
             and bool(evidence.get("companies"))
             and not evidence.get("fetchFailed")
         )
-        result_id = f"res-{uuid4().hex}" if canvas_available else ""
+        market_field = "marketSummary" if intent == "market_summary" else "marketBrief"
+        market_report = evidence.get(market_field)
+        result_id = f"res-{uuid4().hex}" if canvas_available or market_report else ""
 
         stored_result = None
-        if canvas_available:
+        if market_report:
+            has_market_sources = market_report.get("sources") or any(
+                issue["sources"] for issue in market_report.get("issues", [])
+            )
+            stored_result = {
+                "resultId": result_id,
+                "conversationId": conv_id,
+                "sessionId": (session_id or "default-session").strip() or "default-session",
+                "intent": intent,
+                "mode": "live" if has_market_sources else "unavailable",
+                market_field: market_report,
+                "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            await analysis_result_repo.save_result(stored_result)
+        elif canvas_available:
             stored_result = {
                 "resultId": result_id,
                 "conversationId": conv_id,
@@ -1195,9 +1250,13 @@ async def process_chat_message(
             "generationMeta": gen_meta,
             "causalEvidence": deepcopy(evidence.get("causalEvidence") or []),
             "answerSections": answer_sections,
+            "readingBlocks": reading_blocks,
+            "responseMode": response_mode,
             "attachments": deepcopy(attachment_meta_list),
             "suggestions": suggestions,
         }
+        if market_report:
+            assistant_msg[market_field] = market_report
         await conversation_repo.append_message(
             conv_id, assistant_msg, session_id=session_id
         )

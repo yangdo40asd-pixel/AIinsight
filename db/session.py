@@ -5,8 +5,9 @@ MariaDB 세션 매니저 (연결 설정 및 인메모리 폴백 제어)
 from __future__ import annotations
 from contextlib import contextmanager
 import logging
-import os
 from typing import Any, Dict, Generator, Optional
+
+from backend.config import database_host_configured, database_settings
 
 _db_connected: bool = False
 logger = logging.getLogger(__name__)
@@ -30,8 +31,7 @@ class DatabaseSessionManager:
 
     def init_connection(self) -> bool:
         global _db_connected
-        db_host = os.getenv("DB_HOST", "").strip()
-        if not db_host:
+        if not database_host_configured():
             self._dispose_engine()
             self.connected = False
             _db_connected = False
@@ -43,16 +43,17 @@ class DatabaseSessionManager:
         self._dispose_engine()
         engine = None
         try:
+            settings = database_settings()
             from sqlalchemy import URL, create_engine, inspect, text
             from sqlalchemy.orm import sessionmaker
 
             url = URL.create(
                 drivername="mysql+pymysql",
-                username=os.getenv("DB_USER", "root"),
-                password=os.getenv("DB_PASSWORD", ""),
-                host=db_host,
-                port=int(os.getenv("DB_PORT", "3306")),
-                database=os.getenv("DB_NAME", "ai_insight"),
+                username=settings.user,
+                password=settings.password,
+                host=settings.host,
+                port=settings.port,
+                database=settings.name,
                 query={"charset": "utf8mb4"},
             )
             engine = create_engine(url, pool_pre_ping=True, pool_recycle=3600)
@@ -110,7 +111,7 @@ class DatabaseSessionManager:
         return {
             "connected": self.connected,
             "mode": "mariadb-sqlalchemy" if self.connected else "in-memory-fallback",
-            "hostConfigured": bool(os.getenv("DB_HOST", "").strip()),
+            "hostConfigured": database_host_configured(),
         }
 
 

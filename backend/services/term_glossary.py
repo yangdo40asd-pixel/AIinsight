@@ -14,6 +14,15 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
     "semiconductor": {
         "key": "semiconductor",
         "title": "반도체",
+        "beginnerFacts": [
+            "반도체는 조건에 따라 전기가 흐르는 정도를 조절할 수 있는 물질입니다. 이 성질을 이용해 작은 전자 칩을 만듭니다.",
+            "메모리 반도체는 정보를 기억하고 저장하는 일을 맡습니다.",
+            "시스템 반도체는 정보를 계산하거나 처리하는 일을 맡습니다.",
+            "반도체 기업은 칩 설계·생산과 제조 장비·재료 공급 등 맡는 일이 다릅니다.",
+        ],
+        "exampleFacts": [
+            "스마트폰으로 사진을 찍을 때 사진을 처리하거나 저장하는 칩에도 반도체가 쓰입니다.",
+        ],
         "aliases": ["반도체", "ai 반도체", "ai반도체", "시스템반도체", "시스템 반도체", "비메모리", "칩"],
         "relatedThemeId": "semiconductor",
         "proposalText": "반도체 관련 상장기업도 살펴볼까요?",
@@ -40,6 +49,13 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
     "hbm": {
         "key": "hbm",
         "title": "HBM(고대역폭 메모리)",
+        "beginnerFacts": [
+            "HBM(고대역폭 메모리)은 여러 메모리 칩을 쌓아 정보를 빠르게 주고받도록 만든 메모리 반도체의 한 종류입니다.",
+            "계산을 맡은 장치에 필요한 정보를 빠르게 공급하는 데 쓰이며, 파일을 오래 보관하는 저장장치와는 역할이 다릅니다.",
+        ],
+        "exampleFacts": [
+            "많은 차가 함께 지나는 넓은 도로처럼, 정보가 동시에 오가는 통로를 넓힌 방식으로 이해할 수 있습니다.",
+        ],
         "aliases": ["hbm", "고대역폭메모리", "고대역폭 메모리", "hbm3", "hbm3e", "hbm4"],
         "relatedThemeId": "semiconductor",
         "proposalText": "반도체 관련 상장기업도 살펴볼까요?",
@@ -87,6 +103,14 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
     "memory": {
         "key": "memory",
         "title": "메모리 반도체",
+        "beginnerFacts": [
+            "메모리 반도체는 전자제품에서 정보를 기억하고 저장하는 부품입니다.",
+            "작업용 메모리는 앱을 사용하는 동안 필요한 정보를 잠시 보관하며, 전원이 꺼지면 그 정보가 사라집니다.",
+            "저장용 메모리는 사진이나 파일을 보관하며, 전원이 꺼져도 정보를 유지합니다.",
+        ],
+        "exampleFacts": [
+            "앱을 실행하는 동안 필요한 정보를 잠시 두는 공간과, 앱을 꺼도 사진이 남아 있는 저장 공간을 구분할 수 있습니다.",
+        ],
         "aliases": ["메모리 반도체", "메모리반도체", "메모리", "d램", "dram", "낸드", "낸드플래시", "nand"],
         "relatedThemeId": "semiconductor",
         "proposalText": "반도체 관련 상장기업도 살펴볼까요?",
@@ -110,6 +134,13 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
     "secondary-battery": {
         "key": "secondary-battery",
         "title": "2차전지",
+        "beginnerFacts": [
+            "2차전지(이차전지)는 충전해서 여러 번 다시 쓸 수 있는 배터리입니다.",
+            "충전할 때 에너지를 저장하고 사용할 때 전기를 공급하며, 한 번 쓰고 버리는 일회용 전지와 구분됩니다.",
+        ],
+        "exampleFacts": [
+            "스마트폰이나 전기차를 충전한 뒤 사용하는 것이 일상적인 예입니다.",
+        ],
         "aliases": ["2차전지", "이차전지", "배터리", "리튬이온배터리", "리튬이온 배터리"],
         "relatedThemeId": "secondary-battery",
         "proposalText": "2차전지 관련 상장기업도 살펴볼까요?",
@@ -295,6 +326,13 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
     "per": {
         "key": "per",
         "title": "PER(주가수익비율)",
+        "beginnerFacts": [
+            "PER(주가수익비율)은 주가가 한 주당 순이익의 몇 배인지를 나타내는 지표입니다.",
+            "이익이 일시적으로 크게 늘거나 줄면 값도 달라지므로, 낮다는 이유만으로 싼 주식이라고 판단할 수는 없습니다.",
+        ],
+        "exampleFacts": [
+            "회사를 사는 가격을 그 회사가 벌어들이는 이익과 나란히 놓고 보는 관점입니다.",
+        ],
         "aliases": ["per", "주가수익비율"],
         "relatedThemeId": None,
         "definition": (
@@ -315,6 +353,14 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
     "pbr": {
         "key": "pbr",
         "title": "PBR(주가순자산비율)",
+        "beginnerFacts": [
+            "PBR(주가순자산비율)은 주가를 한 주당 장부상 순자산과 비교한 배수입니다.",
+            "순자산은 회사가 가진 자산에서 갚아야 할 빚을 뺀 금액으로 이해할 수 있습니다.",
+            "회사가 가진 장부상 재산과 주식 가격을 비교하는 관점이며, 장부 금액이 실제 처분 가격을 보장하지는 않습니다.",
+        ],
+        "exampleFacts": [
+            "이익에 비해 주식 가격이 어떤지를 보는 PER과 달리, PBR은 장부상 재산과 주식 가격을 나란히 놓고 봅니다.",
+        ],
         "aliases": ["pbr", "주가순자산비율"],
         "relatedThemeId": None,
         "definition": (
@@ -335,6 +381,13 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
     "roe": {
         "key": "roe",
         "title": "ROE(자기자본이익률)",
+        "beginnerFacts": [
+            "ROE(자기자본이익률)는 회사가 주주 자본을 활용해 얼마나 순이익을 냈는지 보여주는 비율입니다.",
+            "같은 자본으로 더 많은 이익을 내는지 보는 데 쓰지만, 빚이나 일회성 이익의 영향도 함께 살펴야 합니다.",
+        ],
+        "exampleFacts": [
+            "가게에 들어간 자기 돈과 그 돈으로 번 이익을 비교하는 관점으로 이해할 수 있습니다.",
+        ],
         "aliases": ["roe", "자기자본이익률"],
         "relatedThemeId": None,
         "definition": (
@@ -434,6 +487,24 @@ TERM_GLOSSARY: Dict[str, Dict[str, Any]] = {
 
 
 CONCEPT_COMPARISONS: Dict[Tuple[str, str], Dict[str, Any]] = {
+    ("hbm", "memory"): {
+        "key": "compare:hbm:memory",
+        "title": "HBM과 일반 메모리의 차이",
+        "definition": (
+            "HBM은 일반 메모리와 별개의 종류가 아니라, 데이터를 빠르게 주고받도록 만든 메모리 반도체의 한 종류입니다.\n"
+            "• 일반 D램: 컴퓨터나 스마트폰에서 작업 중인 정보를 잠시 보관하는 데 널리 쓰입니다.\n"
+            "• HBM: 여러 D램 칩을 쌓고 많은 전송 통로를 연결해, AI 연산 장치가 필요한 데이터를 빠르게 공급합니다.\n"
+            "핵심 차이는 저장 용량만이 아니라 한 번에 주고받는 데이터의 양인 대역폭입니다. 사진·파일을 오래 보관하는 낸드플래시와는 역할이 다릅니다."
+        ),
+        "detail": (
+            "HBM도 D램이므로 전원이 꺼지면 저장된 정보가 사라집니다. AI 계산에서는 데이터를 읽어 오는 속도가 중요하기 때문에 "
+            "여러 칩을 쌓아 짧고 넓은 전송 경로를 만드는 방식을 사용합니다. 대신 정밀한 연결과 발열 관리가 필요합니다."
+        ),
+        "suggestions": [
+            {"id": "sug-1", "text": "반도체 관련 대표 기업 알려줘", "intent": "explore"},
+            {"id": "sug-2", "text": "메모리와 파운드리 차이가 뭐야?", "intent": "concept"},
+        ],
+    },
     ("secondary-battery", "semiconductor"): {
         "key": "compare:semiconductor:secondary-battery",
         "title": "반도체와 2차전지 차이",
@@ -529,6 +600,62 @@ def match_glossary_terms(msg_lower: str) -> List[Dict[str, Any]]:
     return ordered
 
 
+def is_concept_follow_up(msg: str, current_context: Optional[Dict[str, Any]] = None) -> bool:
+    """Recognise presentation requests about the active concept, not a new subject.
+
+    The caller still owns company/topic intent priority. In particular, a newly
+    named unknown term must not acquire the previous term's verified grounding.
+    """
+    context = current_context or {}
+    if not context.get("conceptKey") or context.get("intent") not in {"concept", "explore"}:
+        return False
+    message = (msg or "").strip().lower()
+    if match_glossary_terms(message):
+        return False
+    # A complete new definition question has its own subject, even when it also
+    # asks for a simpler explanation (e.g. '양자컴퓨터가 뭐야? 쉽게 설명해줘').
+    if re.search(r"[가-힣a-z0-9]+(?:이|가|은|는)\s*(?:뭐야|무엇|뭔가)", message):
+        return False
+    return bool(re.search(
+        r"더\s*자세히|자세히|상세히|구체적으로|더\s*설명|(?:더\s*)?쉽게|쉬운\s*(?:말|표현|예)|"
+        r"초보|처음\s*(?:보|배우)|예시|예를\s*들|가상\s*(?:숫자|수치)|방금\s*설명|다시\s*설명",
+        message,
+    ))
+
+
+def _concept_payload(entry: Dict[str, Any], *, deep_dive: bool = False,
+                     pending: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Keep the verified reference separate from the compatibility answer text."""
+    definition = str(entry.get("definition") or "")
+    detail = str(entry.get("detail") or "")
+    return {
+        "conceptKey": entry["key"],
+        "title": entry.get("title", ""),
+        "isKnownGlossaryTerm": True,
+        "isDeepDive": deep_dive,
+        "answerText": detail if deep_dive and detail else definition,
+        "groundingText": "\n\n".join(part for part in (definition, detail) if part),
+        "pendingAction": pending,
+        "suggestions": list(entry.get("suggestions") or []),
+    }
+
+
+def _shared_explore_action(terms: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Only a shared, verified industry permits a comparison's explore proposal."""
+    themes = {term.get("relatedThemeId") for term in terms}
+    if len(themes) != 1 or not next(iter(themes), None):
+        return None
+    entry = next((term for term in terms if term.get("effectiveExploreMessage")), None)
+    if entry is None:
+        return None
+    return {
+        "type": "explore_theme",
+        "themeId": entry["relatedThemeId"],
+        "termKey": entry["key"],
+        "effectiveMessage": entry["effectiveExploreMessage"],
+    }
+
+
 def resolve_concept_entry(msg: str, current_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Resolves a concept question into:
@@ -544,23 +671,36 @@ def resolve_concept_entry(msg: str, current_context: Optional[Dict[str, Any]] = 
     ctx = current_context or {}
 
     is_deep_dive = any(
-        p in msg_lower for p in ("더 자세히", "자세히", "쉽게 설명", "상세히", "구체적으로", "더 설명")
+        p in msg_lower for p in ("더 자세히", "자세히", "상세히", "구체적으로", "더 설명")
     )
     matched = match_glossary_terms(msg_lower)
 
+    # 'PBR이랑은 뭐가 달라?' compares the new term with the term just
+    # explained. A standalone 'PBR이 뭐야?' deliberately remains independent.
+    previous_key = str(ctx.get("conceptKey") or "")
+    if (len(matched) == 1 and previous_key in TERM_GLOSSARY
+            and previous_key != matched[0]["key"]
+            and re.search(r"차이|비교|다른\s*점|뭐가\s*달라|어떻게\s*달라", msg_lower)
+            and re.search(r"(?:이?랑|하고|와|과)(?:은|는)?|그것|그거|방금|앞서", msg_lower)):
+        matched = [TERM_GLOSSARY[previous_key], matched[0]]
+
     # If user asks "더 자세히 설명해줘" right after a concept turn without naming a new term
-    if is_deep_dive and not matched and ctx.get("conceptKey"):
+    has_new_subject = bool(re.search(
+        r"[가-힣a-z0-9]+(?:이|가|은|는)\s*(?:뭐야|무엇|뭔가)", msg_lower
+    ))
+    if ((is_deep_dive or is_concept_follow_up(msg, ctx)) and not matched
+            and ctx.get("conceptKey") and not has_new_subject):
         prev_key = str(ctx["conceptKey"])
         for pair, comp_entry in CONCEPT_COMPARISONS.items():
             if comp_entry["key"] == prev_key:
-                return {
-                    "conceptKey": prev_key,
-                    "isKnownGlossaryTerm": True,
-                    "isDeepDive": True,
-                    "answerText": f"{comp_entry['definition']}\n\n{comp_entry.get('detail', '')}".strip(),
-                    "pendingAction": None,
-                    "suggestions": list(comp_entry.get("suggestions") or []),
-                }
+                shared_terms = [TERM_GLOSSARY[key] for key in pair]
+                payload = _concept_payload(
+                    comp_entry, deep_dive=is_deep_dive,
+                    pending=_shared_explore_action(shared_terms),
+                )
+                if is_deep_dive:
+                    payload["answerText"] = payload["groundingText"]
+                return payload
         if prev_key in TERM_GLOSSARY:
             entry = TERM_GLOSSARY[prev_key]
             pending = None
@@ -571,14 +711,7 @@ def resolve_concept_entry(msg: str, current_context: Optional[Dict[str, Any]] = 
                     "termKey": entry["key"],
                     "effectiveMessage": entry["effectiveExploreMessage"],
                 }
-            return {
-                "conceptKey": prev_key,
-                "isKnownGlossaryTerm": True,
-                "isDeepDive": True,
-                "answerText": entry.get("detail") or entry["definition"],
-                "pendingAction": pending,
-                "suggestions": list(entry.get("suggestions") or []),
-            }
+            return _concept_payload(entry, deep_dive=is_deep_dive, pending=pending)
 
     # Check if 2 glossary terms are being compared ("반도체랑 2차전지 차이가 뭐야?", "PER과 PBR 차이가 뭐야?")
     if len(matched) >= 2:
@@ -586,14 +719,10 @@ def resolve_concept_entry(msg: str, current_context: Optional[Dict[str, Any]] = 
         pair_key = tuple(sorted([t1["key"], t2["key"]]))
         if pair_key in CONCEPT_COMPARISONS:
             comp_entry = CONCEPT_COMPARISONS[pair_key]
-            return {
-                "conceptKey": comp_entry["key"],
-                "isKnownGlossaryTerm": True,
-                "isDeepDive": False,
-                "answerText": comp_entry["definition"],
-                "pendingAction": None,
-                "suggestions": list(comp_entry.get("suggestions") or []),
-            }
+            return _concept_payload(
+                comp_entry, deep_dive=is_deep_dive,
+                pending=_shared_explore_action([t1, t2]),
+            )
         # Dynamic synthesis for any two verified glossary terms
         first_sent_1 = t1["definition"].split("\n")[0].strip()
         first_sent_2 = t2["definition"].split("\n")[0].strip()
@@ -605,6 +734,7 @@ def resolve_concept_entry(msg: str, current_context: Optional[Dict[str, Any]] = 
         sugs.append({"id": f"sug-{len(sugs)+1}", "text": f"{t1['title']}가 뭐야?", "intent": "concept"})
         return {
             "conceptKey": f"compare:{t1['key']}:{t2['key']}",
+            "title": f"{t1['title']}와 {t2['title']} 비교",
             "isKnownGlossaryTerm": True,
             "isDeepDive": False,
             "answerText": (
@@ -612,7 +742,11 @@ def resolve_concept_entry(msg: str, current_context: Optional[Dict[str, Any]] = 
                 f"• {t1['title']}: {first_sent_1}\n"
                 f"• {t2['title']}: {first_sent_2}"
             ),
-            "pendingAction": None,
+            "groundingText": "\n\n".join(
+                str(value) for term in (t1, t2)
+                for value in (term.get("definition"), term.get("detail")) if value
+            ),
+            "pendingAction": _shared_explore_action([t1, t2]),
             "suggestions": sugs[:3],
         }
 
@@ -626,14 +760,7 @@ def resolve_concept_entry(msg: str, current_context: Optional[Dict[str, Any]] = 
                 "termKey": entry["key"],
                 "effectiveMessage": entry["effectiveExploreMessage"],
             }
-        return {
-            "conceptKey": entry["key"],
-            "isKnownGlossaryTerm": True,
-            "isDeepDive": is_deep_dive,
-            "answerText": entry.get("detail") if (is_deep_dive and entry.get("detail")) else entry["definition"],
-            "pendingAction": pending,
-            "suggestions": list(entry.get("suggestions") or []),
-        }
+        return _concept_payload(entry, deep_dive=is_deep_dive, pending=pending)
 
     # Unregistered general term (e.g. "양자컴퓨터가 뭐야?")
     extracted_term = extract_term_subject(msg_clean)

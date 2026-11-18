@@ -15,7 +15,9 @@ from backend.adapters.market_client import (
     COMPANY_NAME_MAP,
     search_krx_stock_sync,
 )
-from backend.services.term_glossary import match_glossary_terms, resolve_concept_entry
+from backend.services.term_glossary import match_glossary_terms, resolve_concept_entry, is_concept_follow_up
+from backend.services.company_roles import wants_company_roles
+from backend.services.market_brief import resolve_market_intent
 
 THEME_SYNONYMS: Dict[str, List[str]] = {
     "semiconductor": ["반도체", "ai 반도체", "ai반도체", "hbm", "칩", "파운드리", "메모리", "패키징", "웨이퍼"],
@@ -454,6 +456,17 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
     # Always consume/clear pendingAction on the next turn so stale proposals never resurrect
     next_context["pendingAction"] = None
 
+    if wants_company_roles(msg) and current_context.get('companyIds'):
+        # Reorganize the companies the user already saw; do not select a peer
+        # or issue another batch of market requests for a presentation change.
+        return {
+            'nextContext': next_context, 'intent': 'general',
+            'targetThemeId': current_context.get('themeId'),
+            'targetCompanyIds': list(current_context['companyIds']),
+            'topicSwitched': False, 'preferredCanvasTab': 'overview',
+            'isCanvasExplicit': False, 'responseMode': 'company_roles',
+        }
+
     is_canvas_explicit = any(
         w in msg_lower
         for w in ["차트", "그래프", "캔버스", "재무표", "표로", "표 보여", "상세 자료", "엑셀"]
@@ -483,6 +496,26 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
 
     # 1. Match Companies (preserving order of appearance in message, substring-safe)
     matched_companies: List[Dict[str, Any]] = _match_companies_in_message(msg_lower)
+
+    market_intent = resolve_market_intent(msg, previous_intent=current_context.get("intent") or "")
+    if (isinstance(pending_action, dict) and pending_action.get("type") == "world_market_brief"
+            and msg_norm in _PENDING_ACCEPTANCE_PHRASES):
+        market_intent = "market_brief"
+    if not matched_companies and market_intent:
+        next_context.update(
+            themeId=None, companyIds=[], intent=market_intent,
+            exploredCompanyIds=[], previousExploredCompanyIds=[], candidateExhausted=False,
+            pendingAction={"type": "world_market_brief"} if market_intent == "market_summary" else None,
+        )
+        return {
+            "nextContext": next_context,
+            "intent": market_intent,
+            "targetThemeId": None,
+            "targetCompanyIds": [],
+            "topicSwitched": bool(current_context.get("companyIds") or current_context.get("themeId")),
+            "preferredCanvasTab": "overview",
+            "isCanvasExplicit": False,
+        }
 
     # 1.1 Handle one-shot pendingAction acceptance/rejection and short confirm/decline before theme/stock fallback
     if not matched_companies:
@@ -632,7 +665,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
 
     matched_glossary = match_glossary_terms(msg_intent_lower) if not matched_companies else []
     has_concept_comparison_cue = any(
-        w in msg_intent_lower for w in ["차이", "비교", "다른 점", "다른점", "구분", "vs", "어떻게 달라"]
+        w in msg_intent_lower for w in ["차이", "비교", "다른 점", "다른점", "구분", "vs", "어떻게 달라", "뭐가 달라"]
     )
     has_definition_cue = any(
         w in msg_intent_lower
@@ -675,6 +708,7 @@ def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, 
         and "테마" not in msg_intent_lower
         and (
             is_concept_deep_dive
+            or is_concept_follow_up(msg, current_context)
             or (len(matched_glossary) >= 2 and (has_concept_comparison_cue or has_definition_cue))
             or (len(matched_glossary) == 1 and (has_definition_cue or msg.endswith("?")))
             or (has_general_term_pattern and not _is_follow_up_explore_query(msg_intent_lower, current_context))

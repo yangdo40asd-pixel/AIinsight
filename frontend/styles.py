@@ -32,6 +32,14 @@ CUSTOM_CSS = """
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
+  .answer-body {
+    font-size: 16px !important;
+    line-height: 1.8 !important;
+    overflow-wrap: anywhere;
+  }
+  .answer-reading {
+    max-width: 76ch;
+  }
   .chat-scroll-area::-webkit-scrollbar,
   .canvas-scroll-body::-webkit-scrollbar {
     width: 6px;

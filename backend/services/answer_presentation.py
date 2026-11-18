@@ -21,6 +21,54 @@ _EMPTY_CAUSE_BOILERPLATE = re.compile(
 )
 
 
+def build_reading_blocks(text: str, *, comparison: bool = False) -> list[dict[str, Any]]:
+    """Expose existing paragraphs/lists as reading units, without creating facts.
+
+    This optional contract is independent of financial sections. A short reply
+    stays short; older saved messages without it retain their original renderer.
+    """
+    blocks: list[dict[str, Any]] = []
+    for paragraph in re.split(r'\n\s*\n', text.strip()):
+        lines = [line.strip() for line in paragraph.splitlines() if line.strip()]
+        prose: list[str] = []
+        items: list[str] = []
+
+        def flush_prose() -> None:
+            if prose:
+                body = '\n'.join(prose)
+                # Emphasize the conclusion, not a whole introductory essay.
+                first_sentence = re.split(r'(?<=[.!?])\s+', body, maxsplit=1)
+                if not blocks and len(first_sentence) == 2:
+                    blocks.append({'kind': 'lead', 'text': first_sentence[0]})
+                    body = first_sentence[1]
+                kind = 'lead' if not blocks and len(body) <= 180 else 'paragraph'
+                sentences = re.split(r'(?<=[.!?])\s+', body)
+                if kind == 'paragraph' and len(body) > 240 and len(sentences) > 2:
+                    # Readability only: preserve every sentence and its order.
+                    for start in range(0, len(sentences), 2):
+                        blocks.append({'kind': 'paragraph', 'text': ' '.join(sentences[start:start + 2])})
+                else:
+                    blocks.append({'kind': kind, 'text': body})
+                prose.clear()
+
+        def flush_items() -> None:
+            if items:
+                kind = 'comparison' if comparison and len(items) == 2 else 'list'
+                blocks.append({'kind': kind, 'items': list(items)})
+                items.clear()
+
+        for line in lines:
+            if re.match(r'^(?:[•*-]|\d+[.)])\s+', line):
+                flush_prose()
+                items.append(re.sub(r'^(?:[•*-]|\d+[.)])\s+', '', line))
+            else:
+                flush_items()
+                prose.append(line)
+        flush_prose()
+        flush_items()
+    return blocks
+
+
 def build_answer_sections(text: str, intent: str, reason: str = '') -> list[dict[str, str]]:
     """Only parse declared format; never infer financial facts in the UI.
 

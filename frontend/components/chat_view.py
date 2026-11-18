@@ -24,6 +24,7 @@ from backend.services.attachment_service import (
     validate_and_decode_attachment,
 )
 from backend.services.orchestrator import process_chat_message
+from backend.services.market_brief import MARKET_INTENTS, WORLD_BRIEF_PROMPT
 from db.repositories import conversation_repo
 from uuid import uuid4
 
@@ -78,6 +79,26 @@ def _display_answer_sections(msg: Dict[str, Any]) -> List[Dict[str, str]]:
             "text": text,
         })
     return sorted(sections, key=lambda section: section["role"] != "conclusion")
+
+
+def _reading_blocks(msg: Dict[str, Any]) -> list[dict[str, Any]]:
+    """Reject incomplete display contracts so no legacy content disappears."""
+    blocks = msg.get('readingBlocks')
+    if not isinstance(blocks, list) or not blocks:
+        return []
+    for block in blocks:
+        if not isinstance(block, dict):
+            return []
+        if block.get('kind') in {'lead', 'paragraph'}:
+            if not isinstance(block.get('text'), str) or not block['text'].strip():
+                return []
+        elif block.get('kind') in {'list', 'comparison'}:
+            items = block.get('items')
+            if not isinstance(items, list) or not items or not all(isinstance(x, str) and x.strip() for x in items):
+                return []
+        else:
+            return []
+    return blocks
 
 
 class ChatViewController:
@@ -370,7 +391,8 @@ class ChatViewController:
 
             # Open canvas automatically ONLY if explicitly requested ("차트", "캔버스") or if canvas is already open
             canvas_already_open = bool(self.is_canvas_visible and self.is_canvas_visible())
-            if result_obj and (ai_msg.get("openCanvasByDefault") or canvas_already_open):
+            if (result_obj and ai_msg.get("intent") not in MARKET_INTENTS
+                    and (ai_msg.get("openCanvasByDefault") or canvas_already_open)):
                 self.on_open_canvas(result_obj, ai_msg.get("preferredCanvasTab"))
         except Exception:
             logging.getLogger(__name__).exception("Chat request failed")
@@ -391,10 +413,22 @@ class ChatViewController:
         """
         if not self.stream_box:
             return
+        latest = self.messages[-1] if self.messages else {}
+        latest_is_brief = bool(latest.get("marketBrief") or latest.get("marketSummary", {}).get("issues"))
         self.stream_box.client.run_javascript(
             "requestAnimationFrame(() => {"
             f"const stream = getHtmlElement({self.stream_box.id});"
-            "if (stream) stream.scrollTop = stream.scrollHeight;"
+            "if (!stream) return;"
+            + (
+                "const briefs = stream.querySelectorAll('.market-brief-card');"
+                "const card = briefs[briefs.length - 1];"
+                "if (card) {"
+                "stream.scrollTop += card.getBoundingClientRect().top - stream.getBoundingClientRect().top - 8;"
+                "return;"
+                "}"
+                if latest_is_brief else ""
+            )
+            + "stream.scrollTop = stream.scrollHeight;"
             "});"
         )
 
@@ -521,6 +555,15 @@ class ChatViewController:
     def _render_assistant_card(self, msg: Dict[str, Any]) -> None:
         intent = msg.get("intent", "analyze")
         result_id = msg.get("resultId", "")
+        saved_result = self.results_by_id.get(result_id, {})
+        market_summary = msg.get("marketSummary") or saved_result.get("marketSummary")
+        if market_summary:
+            self._render_market_summary(market_summary)
+            return
+        market_brief = msg.get("marketBrief") or saved_result.get("marketBrief")
+        if market_brief:
+            self._render_market_brief(market_brief)
+            return
         canvas_available = bool(msg.get("canvasAvailable") and result_id)
         result_obj = self.results_by_id.get(result_id, msg) if canvas_available else None
         companies = msg.get("companies") or []
@@ -530,6 +573,7 @@ class ChatViewController:
         live_quotes = msg.get("liveQuotes") or {}
         fin_summary = msg.get("financialSummary")
         answer_sections = _display_answer_sections(msg)
+        reading_blocks = _reading_blocks(msg)
         has_section_financial_details = any(
             section["role"] in {"financials", "valuation"}
             and any(character.isdigit() for character in section["text"])
@@ -548,6 +592,8 @@ class ChatViewController:
             "clarify": ("분석 대상 기업 확인", "bg-slate-100 text-slate-700 border-slate-300"),
         }
         b_label, b_cls = intent_badge_map.get(intent, ("AI 금융 분석", "bg-slate-100 text-slate-700"))
+        if msg.get('responseMode') == 'company_roles':
+            b_label = '기업별 사업 역할'
 
         with ui.card().classes(
             "w-full p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-none my-2 flex flex-col gap-4"
@@ -572,7 +618,28 @@ class ChatViewController:
 
             # Sections are already grounded by the service. Keep legacy text
             # rendering only when the optional contract is absent or invalid.
-            if answer_sections:
+            if reading_blocks:
+                with ui.column().classes('answer-reading w-full gap-4'):
+                    for block in reading_blocks:
+                        kind = block['kind']
+                        if kind in {'lead', 'paragraph'}:
+                            weight = 'font-semibold text-slate-900' if kind == 'lead' else 'font-normal text-slate-800'
+                            ui.label(block['text']).classes(f'answer-body {weight} whitespace-pre-line')
+                        elif kind == 'comparison':
+                            with ui.element('div').classes('w-full grid grid-cols-1 sm:grid-cols-2 gap-3'):
+                                for item in block['items']:
+                                    with ui.column().classes('w-full rounded-xl bg-slate-50 p-4 gap-1'):
+                                        title, sep, body = item.partition(':')
+                                        if sep:
+                                            ui.label(title).classes('answer-body font-semibold text-slate-900')
+                                            ui.label(body.strip()).classes('answer-body text-slate-800')
+                                        else:
+                                            ui.label(item).classes('answer-body text-slate-800')
+                        else:
+                            with ui.column().classes('w-full gap-2'):
+                                for item in block['items']:
+                                    ui.label('• ' + item).classes('answer-body text-slate-800 whitespace-pre-line')
+            elif answer_sections:
                 for section in answer_sections:
                     if section["role"] == "conclusion":
                         ui.label(section["text"]).classes(
@@ -584,13 +651,13 @@ class ChatViewController:
                         ):
                             ui.label(section["title"]).classes("text-xs font-bold text-slate-700")
                             ui.label(section["text"]).classes(
-                                "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
+                                "answer-body text-slate-800 whitespace-pre-line"
                             )
             else:
                 for paragraph in str(msg.get("content", "")).split("\n\n"):
                     if paragraph.strip():
                         ui.label(paragraph.strip()).classes(
-                            "text-sm text-slate-800 leading-relaxed whitespace-pre-line"
+                            "answer-body text-slate-800 whitespace-pre-line"
                         )
 
             # Single-Company Analyze / Evaluate: Compact Inline KPI Strip (계획02 P02-04 & 계획03 P03-03)
@@ -744,3 +811,58 @@ class ChatViewController:
                         ).props("outline dense no-caps").classes(
                             "text-xs font-medium text-[#008e96] border-teal-200 hover:bg-teal-50 px-3 py-1 rounded-full"
                         )
+
+    def _render_market_summary(self, summary: Dict[str, Any]) -> None:
+        with ui.card().classes("market-brief-card w-full p-4 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-none my-2 gap-3"):
+            ui.label("국내 증시 주요 이슈").classes("text-xl font-bold text-slate-900")
+            if summary.get("metrics"):
+                ui.label(summary["metrics"]).classes(
+                    "text-sm font-medium text-slate-600 whitespace-pre-line tabular-nums"
+                )
+            for line in summary.get("lines", []):  # Earlier saved summaries.
+                ui.label(line).classes("answer-body text-slate-800 break-keep")
+            self._render_market_links(summary["sources"])
+            if summary.get("lead"):
+                ui.label(summary["lead"]).classes("answer-body text-slate-600")
+            for issue in summary.get("issues", []):
+                self._render_market_issue(issue, framed=True)
+            with ui.row().classes("w-full items-center flex-wrap gap-2 pt-3 border-t border-slate-100"):
+                ui.label("세계 증시 브리핑도 알려드릴까요?").classes("text-sm text-slate-600")
+                ui.button(
+                    "세계 증시 브리핑 보기",
+                    icon="chat_bubble_outline",
+                    on_click=lambda: self.send_prompt(WORLD_BRIEF_PROMPT),
+                ).props("outline dense no-caps").classes(
+                    "text-xs rounded-full px-3 py-1 text-teal-700 hover:bg-teal-50"
+                )
+
+    @staticmethod
+    def _render_market_links(sources: List[Dict[str, str]]) -> None:
+        if sources:
+            with ui.row().classes("w-full flex-wrap gap-2 mt-1"):
+                for source in sources:
+                    ui.link(source["label"], source["url"], new_tab=True).classes(
+                        "text-xs font-medium rounded-full border border-slate-200 px-2.5 py-1 "
+                        "text-slate-600 no-underline hover:text-teal-800 hover:bg-teal-50"
+                    )
+
+    def _render_market_brief(self, brief: Dict[str, Any]) -> None:
+        with ui.card().classes("market-brief-card w-full p-4 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-none my-2 gap-4"):
+            ui.label("세계 증시 브리핑").classes("text-xl font-bold text-slate-900")
+            if brief["lead"]:
+                ui.label(brief["lead"]).classes("answer-body text-slate-600")
+            for issue in brief["issues"]:
+                self._render_market_issue(issue)
+
+    def _render_market_issue(self, issue: Dict[str, Any], *, framed: bool = False) -> None:
+        frame = "border rounded-xl p-3.5 sm:p-4 bg-slate-50/50" if framed else "border-t pt-4"
+        with ui.element("section").classes(f"w-full border-slate-200 flex flex-col gap-2 {frame}"):
+            ui.label(issue["region"]).classes("text-xs font-bold text-teal-800")
+            ui.label(issue["title"]).classes("text-base sm:text-lg font-bold text-slate-900 break-keep")
+            if issue["metrics"]:
+                ui.label(issue["metrics"]).classes(
+                    "text-sm font-medium leading-relaxed text-slate-700 whitespace-pre-line tabular-nums"
+                )
+            if issue["analysis"]:
+                ui.label(issue["analysis"]).classes("answer-body text-slate-700 break-keep")
+            self._render_market_links(issue["sources"])

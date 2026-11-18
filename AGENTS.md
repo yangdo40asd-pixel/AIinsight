@@ -7,14 +7,14 @@
 
 ## Runtime & Stack Boundaries
 - **기본 제품 실행 경로 (Primary Python Stack):** Python + NiceGUI 프론트엔드 + FastAPI 백엔드 (`main.py`, 기본 포트 `8080`, 실행 스크립트 `run_nicegui.bat`)
-  - 필수 자동 검증: `python3 -m unittest discover -s tests -p "*.py" -v` (전체 346개 단위·계약·통합·시나리오 회귀 테스트)
+  - 필수 자동 검증: `python3 -m unittest discover -s tests -p "*.py" -v`. 검사 개수는 고정하지 않는다. 최근 기록은 [2026-11-13 검수·재개 기록](docs/reviews/2026-11-13_용어답변개선/검수_및_재개기록.md)의 전체 485건 통과이며, 새 작업의 검증 결과는 실행 후 별도로 기록한다.
 - **데이터 수집 경계:** 시세·연간/분기 재무·뉴스 수집은 **네이버 증권 조회 경로**를 기본으로 하며, 연간 확정 실적의 연결/별도(`CFS/OFS`) 기준 확인에만 선택적 **OpenDART 주요계정 원금액 대조**(`dart_basis.py`)를 사용한다. 거래소(KRX) 직접 실시간 체결 스트리밍이나 DART 수치 교체를 보장한다고 허위 표기하지 않는다.
 - **Runtime LLM:** Groq API only (`GROQ_API_KEY`, `GROQ_MODEL`)
 - Do not add local inference or silent Gemini fallback.
 - Secret keys are server-side only.
 
 ## Work Order
-0. **현재 작업 계획 확인:** 작업 착수 전 [docs/계획/README.md](docs/계획/README.md) 및 docs/계획/현재/ 하위 우선순위별 계획서([계획01(1순위)](docs/계획/현재/계획01_의도분류_뉴스수집_및_답변생성엔진_정상화.md) ~ [계획07(7순위)](docs/계획/현재/계획07_최근주요소식_뉴스요약생성_및_검증기오탐_해소.md))를 먼저 읽는다.
+0. **현재 작업 계획 확인:** 현재 사용자 승인 작업은 [계획10](docs/plans/active/계획10_포트폴리오용_폴더코드문서_정리_및_단계적리팩터링.md)의 구조 정리다. 실행00~04를 마쳤고 다음은 실행05 R05-1이다. [2026-11-17 재개 기록](docs/reviews/2026-11-17_구조정리/구현_검수_및_재개기록.md)을 먼저 읽는다. 계획09의 미완료 품질 검수와 이 정리의 완료 여부를 구분한다.  작업 착수 전 [계획 목차](docs/plans/README.md), [현행 계획09](docs/plans/active/계획09_질문맞춤답변_UIUX_및_8개연속시나리오_검수.md), 연결된 [검수·재개 기록](docs/reviews/2026-11-13_용어답변개선/검수_및_재개기록.md)을 먼저 읽는다. 계획01~08은 기존 기반 기능의 근거이며, 기능 품질 작업의 순서는 계획09 실행01→08이며, 현재 정리 작업 순서는 계획10과 최신 사용자 지시를 따른다.
 1. 관련 PRD·현재 코드·테스트를 먼저 읽는다.
 2. 한 단계의 요구사항과 변경 대상을 제시한다.
 3. 필요한 코드만 작게 수정한다.

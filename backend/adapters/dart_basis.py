@@ -4,13 +4,13 @@ An explicit Naver conflict is not repaired by another provider. DART is only
 used when all three full-year amounts uniquely identify the same CFS/OFS row.
 """
 from __future__ import annotations
+from backend.config import dart_api_key
 
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 import asyncio
 import io
 import json
-import os
 import re
 import time
 import urllib.error
@@ -245,8 +245,7 @@ async def fetch_annual_basis(ticker: str, year: int) -> dict[str, Any] | None:
     """Optional cached lookup. Missing keys/provider failures preserve UNKNOWN."""
     if not re.fullmatch(r'\d{6}', str(ticker)) or not isinstance(year, int) or not 2000 <= year <= 2099:
         return None
-    key = next((os.getenv(name, '').strip() for name in ('DART_API_KEY', 'OPENDART_API_KEY', 'OPEN_DART_API_KEY')
-                if os.getenv(name, '').strip()), '')
+    key = dart_api_key()
     if not key:
         return None
     async with _cache_lock:

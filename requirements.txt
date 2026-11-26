@@ -17,6 +17,7 @@ groq>=0.11.0
 
 # 4. 보고서 및 데이터 내보내기 (Excel / CSV)
 openpyxl>=3.1.5
+pypdf>=7.1.1,<8
 
 # 5. 데이터베이스 인터페이스 (MariaDB 11.4 LTS - 선택적 연동)
 sqlalchemy>=2.0.36

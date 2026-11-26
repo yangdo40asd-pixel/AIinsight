@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 
 from backend.llm.answer_validation import validate_generated_answer, _annual_transitions, _owner_evidence, _selected_comparison_summaries
-from backend.services.financial_service import _build_dynamic_comparison, calculate_financial_summary
+from backend.services.finance.financial_service import _build_dynamic_comparison, calculate_financial_summary
 
 
 def row(year, revenue, profit):

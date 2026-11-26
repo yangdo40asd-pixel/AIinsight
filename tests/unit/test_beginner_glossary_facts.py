@@ -1,7 +1,7 @@
 """Plain-language reference facts stay distinct from full glossary responses."""
 import unittest
 
-from backend.services.term_glossary import TERM_GLOSSARY
+from backend.services.chat.term_glossary import TERM_GLOSSARY
 
 
 class BeginnerGlossaryFactsTests(unittest.TestCase):

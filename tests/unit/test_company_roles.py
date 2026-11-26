@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
-from backend.services.company_roles import summarize_company_roles, wants_company_roles
+from backend.services.finance.company_roles import summarize_company_roles, wants_company_roles
 
 
 class CompanyRoleTests(unittest.TestCase):

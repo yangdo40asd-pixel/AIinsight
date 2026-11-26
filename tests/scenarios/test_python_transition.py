@@ -17,17 +17,17 @@ from db.session import db_manager
 from db.repositories import analysis_result_repo
 from backend.app import get_project_docs
 from backend.adapters.market_client import is_relevant_company_news
-from backend.services.context_resolver import resolve_context
-from backend.services.financial_service import (
+from backend.services.chat.context_resolver import resolve_context
+from backend.services.finance.financial_service import (
     calculate_financial_summary,
     _build_dynamic_comparison,
 )
-from backend.services.orchestrator import (
+from backend.services.chat.orchestrator import (
     sanitize_answer_text,
     synthesize_dynamic_financial_answer,
     process_chat_message,
 )
-from backend.services.excel_exporter import export_report_csv
+from backend.services.documents.excel_exporter import export_report_csv
 
 
 class PythonTransitionTestSuite(unittest.TestCase):
@@ -56,9 +56,7 @@ class PythonTransitionTestSuite(unittest.TestCase):
             self.assertEqual(msg_meta["intent"], "general")
             self.assertEqual(msg_meta["companies"], [])
             self.assertNotIn("0.0조", msg_meta["content"])
-            sug_texts = " ".join(s["text"] for s in msg_meta["suggestions"])
-            self.assertIn("삼성전자", sug_texts)
-            self.assertNotIn("한빛반도체", sug_texts)
+            self.assertEqual(msg_meta["suggestions"], [])
 
         asyncio.run(_run())
 

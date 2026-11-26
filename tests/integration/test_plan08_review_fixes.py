@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.groq_engine import build_evidence_prompt
-from backend.services.attachment_service import (
+from backend.services.documents.attachment_service import (
     DOCUMENT_SUMMARY_UNAVAILABLE,
     is_document_summary_intent,
     read_upload_event_bytes,
@@ -21,8 +21,8 @@ from backend.services.attachment_service import (
     truncation_chip_suffix,
     validate_and_decode_attachment,
 )
-from backend.services.browser_session import resolve_browser_session_id
-from backend.services.orchestrator import process_chat_message
+from backend.services.chat.browser_session import resolve_browser_session_id
+from backend.services.chat.orchestrator import process_chat_message
 from db.repositories import UnknownConversationError, analysis_result_repo, conversation_repo
 from frontend.components.chat_view import ChatViewController, direct_file_input_click_js
 from frontend.components.history_drawer import HISTORY_DRAWER_WIDTH_PX, HistoryDrawerController
@@ -144,20 +144,23 @@ class Plan08ReviewFixTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(minted, "sess-client-reload")
         self.assertEqual(replaced["conversation_session_id"], minted)
 
-    def test_main_uses_browser_storage_and_drops_the_preview_server(self) -> None:
-        source = (ROOT / "main.py").read_text(encoding="utf-8")
-        self.assertIn("resolve_browser_session_id", source)
-        self.assertIn("read_upload_event_bytes", source)
-        self.assertIn("storage_secret=_BROWSER_STORAGE_SECRET", source)
-        self.assertIn("direct_file_input_click_js", source)
-        self.assertIn("attachment-uploader-host", source)
-        self.assertIn("on_before_open=canvas_ctrl.close", source)
-        self.assertNotIn("sess-{client", source)
-        self.assertNotIn("_run_stdlib_preview_server", source)
-        self.assertNotIn("BaseHTTPRequestHandler", source)
-        self.assertNotIn("cdn.tailwindcss.com", source)
-        self.assertNotIn('run_method("pickFiles")', source)
-        self.assertNotIn('.classes("hidden")', source)
+    def test_nicegui_uses_browser_storage_and_drops_the_preview_server(self) -> None:
+        boot_source = (ROOT / "main.py").read_text(encoding="utf-8")
+        page_source = (ROOT / "frontend" / "pages" / "chat_page.py").read_text(encoding="utf-8")
+        self.assertIn("register_chat_page(report_store)", boot_source)
+        self.assertIn("storage_secret=_BROWSER_STORAGE_SECRET", boot_source)
+        self.assertIn("resolve_browser_session_id", page_source)
+        self.assertIn("read_upload_event_bytes", page_source)
+        self.assertIn("direct_file_input_click_js", page_source)
+        self.assertIn("attachment-uploader-host", page_source)
+        self.assertIn("on_before_open=canvas_ctrl.close", page_source)
+        self.assertNotIn('run_method("pickFiles")', page_source)
+        self.assertNotIn('.classes("hidden")', page_source)
+        for source in (boot_source, page_source):
+            self.assertNotIn("sess-{client", source)
+            self.assertNotIn("_run_stdlib_preview_server", source)
+            self.assertNotIn("BaseHTTPRequestHandler", source)
+            self.assertNotIn("cdn.tailwindcss.com", source)
 
     def test_attachment_does_not_replace_theme_or_term_intent(self) -> None:
         note = [{"filename": "memo.txt", "text": "삼성전자 실적 메모"}]
@@ -201,7 +204,7 @@ class Plan08ReviewFixTests(unittest.IsolatedAsyncioTestCase):
                 "isLive": False,
             }
 
-        with patch("backend.services.orchestrator.plan_evidence", new=_plan):
+        with patch("backend.services.chat.orchestrator.plan_evidence", new=_plan):
             resp = await process_chat_message(
                 "반도체 관련주 정리해줘",
                 session_id="sess-review-theme",
@@ -219,7 +222,7 @@ class Plan08ReviewFixTests(unittest.IsolatedAsyncioTestCase):
             seen["only"] = kwargs["evidence"].get("_documentSummaryOnly")
             return None
 
-        with patch("backend.services.orchestrator.generate_groq_response", new=_capture):
+        with patch("backend.services.chat.orchestrator.generate_response", new=_capture):
             resp = await process_chat_message(
                 "이 문서 요약해줘",
                 session_id="sess-review-doc",
@@ -257,7 +260,7 @@ class Plan08ReviewFixTests(unittest.IsolatedAsyncioTestCase):
             seen["text"] = kwargs["evidence"]["_turnAttachments"][0]["text"]
             return {"text": "양자컴퓨터는 큐비트로 연산하는 컴퓨터입니다.", "model": "m", "mode": "groq"}
 
-        with patch("backend.services.orchestrator.generate_groq_response", new=_capture):
+        with patch("backend.services.chat.orchestrator.generate_response", new=_capture):
             resp = await process_chat_message(
                 "양자컴퓨터가 뭐야?",
                 session_id="sess-review-quantum",
@@ -365,7 +368,7 @@ class Plan08ReviewFixTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(app)
         with patch(
-            "backend.services.financial_service.fetch_live_market_data",
+            "backend.services.finance.financial_service.fetch_live_market_data",
             side_effect=_mock_market_snapshot,
         ):
             created = await process_chat_message(

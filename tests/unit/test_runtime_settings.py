@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from backend.config import (PROJECT_ROOT, database_settings, dart_api_key,
                             groq_settings, load_project_environment, runtime_settings)
-from backend.services.server_startup import ensure_port_available
+from backend.core.server_startup import ensure_port_available
 
 
 class RuntimeSettingsTests(unittest.TestCase):

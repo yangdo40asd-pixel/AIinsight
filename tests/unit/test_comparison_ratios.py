@@ -4,7 +4,7 @@ from decimal import Decimal
 import unittest
 
 from backend.llm.answer_validation import validate_generated_answer
-from backend.services.financial_service import (
+from backend.services.finance.financial_service import (
     _build_dynamic_comparison, _comparison_ratio_facts, calculate_financial_summary,
 )
 

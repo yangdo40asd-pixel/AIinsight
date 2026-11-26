@@ -23,10 +23,10 @@ except ImportError:
 from backend.adapters.catalog import COMPANIES
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.groq_engine import build_evidence_prompt, generate_groq_response
-from backend.services.context_resolver import resolve_context
-from backend.services.orchestrator import build_suggestions, process_chat_message
-from backend.services.response_scope import select_response_evidence
-from backend.services.result_data import resolve_company_view
+from backend.services.chat.context_resolver import resolve_context
+from backend.services.chat.orchestrator import build_suggestions, process_chat_message
+from backend.services.chat.response_scope import select_response_evidence
+from backend.services.finance.result_data import resolve_company_view
 from db.repositories import analysis_result_repo
 
 
@@ -199,8 +199,8 @@ class FollowUpExploreTests(unittest.TestCase):
     def test_candidate_exhaustion_returns_scope_guidance_and_keeps_theme_suggestions(self):
         """Counterexample 4: When all verified candidates in a theme are exhausted, explain scope and guide narrowing."""
         async def run():
-            with patch("backend.services.financial_service.fetch_live_market_data", side_effect=_fake_live_snapshot), \
-                 patch("backend.services.orchestrator.generate_groq_response", new=AsyncMock(return_value=None)):
+            with patch("backend.services.finance.financial_service.fetch_live_market_data", side_effect=_fake_live_snapshot), \
+                 patch("backend.services.chat.orchestrator.generate_response", new=AsyncMock(return_value=None)):
                 t1 = await process_chat_message("2차전지 테마 대표 상장주 알려줘")
                 conv_id = t1["conversationId"]
                 t2 = await process_chat_message("이거말고 더 없어?", conversation_id=conv_id)
@@ -261,10 +261,10 @@ class FollowUpExploreTests(unittest.TestCase):
             manager.__aenter__ = AsyncMock(return_value=client)
             manager.__aexit__ = AsyncMock(return_value=False)
 
-            with patch.dict(os.environ, {"GROQ_API_KEY": "unit-test-only"}), \
+            with patch.dict(os.environ, {"GEMINI_API_KEY": "", "GROQ_API_KEY": "unit-test-only"}), \
                  patch("backend.llm.groq_engine.HAS_HTTPX", True), \
                  patch("backend.llm.groq_engine.httpx.AsyncClient", return_value=manager), \
-                 patch("backend.services.financial_service.fetch_live_market_data", side_effect=_fake_live_snapshot):
+                 patch("backend.services.finance.financial_service.fetch_live_market_data", side_effect=_fake_live_snapshot):
                 t1 = await process_chat_message("2차전지 테마 대표 상장주 알려줘")
                 t2 = await process_chat_message("이거말고 더 없어?", conversation_id=t1["conversationId"])
                 msg2 = t2["message"]
@@ -279,8 +279,8 @@ class FollowUpExploreTests(unittest.TestCase):
                 self.assertEqual(msg2["generationMeta"]["reason"], "validation_rejected")
 
             # 3. Collection failure on follow-up explore does not fabricate companies or numbers
-            with patch("backend.services.financial_service.fetch_live_market_data", return_value=None), \
-                 patch("backend.services.orchestrator.generate_groq_response", new=AsyncMock(return_value=None)):
+            with patch("backend.services.finance.financial_service.fetch_live_market_data", return_value=None), \
+                 patch("backend.services.chat.orchestrator.generate_response", new=AsyncMock(return_value=None)):
                 t1_fail = await process_chat_message("2차전지 테마 대표 상장주 알려줘")
                 t2_fail = await process_chat_message("이거말고 더 없어?", conversation_id=t1_fail["conversationId"])
                 msg2_fail = t2_fail["message"]
@@ -327,8 +327,8 @@ class FollowUpExploreTests(unittest.TestCase):
     def test_p08_f1_v1_end_to_end_multi_turn_follow_up_explore_and_card_reopen(self):
         """P08-F1-V1 & Counterexample 6: Initial explore -> 2 follow-up explores -> select additional company -> follow-up -> reopen past cards."""
         async def run():
-            with patch("backend.services.financial_service.fetch_live_market_data", side_effect=_fake_live_snapshot), \
-                 patch("backend.services.orchestrator.generate_groq_response", new=AsyncMock(return_value=None)):
+            with patch("backend.services.finance.financial_service.fetch_live_market_data", side_effect=_fake_live_snapshot), \
+                 patch("backend.services.chat.orchestrator.generate_response", new=AsyncMock(return_value=None)):
                 # Turn 1: Initial theme exploration
                 turn1 = await process_chat_message("2차전지 테마 대표 상장주 알려줘")
                 conv_id = turn1["conversationId"]

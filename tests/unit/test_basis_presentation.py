@@ -3,8 +3,8 @@ from copy import deepcopy
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from backend.services.basis_presentation import basis_label, basis_source_label
-from backend.services.excel_exporter import build_report_rows
+from backend.services.finance.basis_presentation import basis_label, basis_source_label
+from backend.services.documents.excel_exporter import build_report_rows
 from frontend.components.canvas_panel import CanvasPanelController
 
 
@@ -62,7 +62,7 @@ class BasisPresentationTests(unittest.TestCase):
         self.assertIn(['비교 자료 종류·통화', '연간 / KRW'], rows)
         self.assertIn(['지표명 \\ 기간', '2024', '2025', '2026(E)'], rows)
 
-    def test_canvas_table_has_per_row_basis_and_period_linked_source_caption(self):
+    def test_canvas_table_has_per_row_basis_without_showing_internal_source_ids(self):
         data, labels = fixture(), []
         fake_ui = MagicMock()
         fake_ui.label.side_effect = lambda text: labels.append(text) or MagicMock()
@@ -72,7 +72,7 @@ class BasisPresentationTests(unittest.TestCase):
         table = fake_ui.table.call_args.kwargs
         self.assertIn({'name': 'basis', 'label': '회계 기준', 'field': 'basis', 'align': 'left'}, table['columns'])
         self.assertEqual([row['basis'] for row in table['rows']], ['연결(CFS)', '별도(OFS)', '미확인'])
-        self.assertTrue(any('2024: dart-a' in label and '2025: 근거 미기록' in label and '2026(E): 미확인' in label for label in labels))
+        self.assertFalse(any('dart-a' in label or '기준 근거 ·' in label for label in labels))
         self.assertEqual([row['period'] for row in table['rows']], ['2024', '2025', '2026(E)'])
 
 

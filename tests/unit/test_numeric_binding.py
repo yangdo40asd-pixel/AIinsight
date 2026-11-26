@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 
 from backend.llm.answer_validation import validate_generated_answer
-from backend.services.financial_service import calculate_financial_summary
+from backend.services.finance.financial_service import calculate_financial_summary
 
 
 def evidence_fixture():

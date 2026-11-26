@@ -8,7 +8,7 @@ from backend.adapters import market_client
 from backend.adapters.market_client import (
     _parse_financial_sheet, _parse_num, _build_live_snapshot, is_relevant_company_news,
 )
-from backend.services.financial_service import (
+from backend.services.finance.financial_service import (
     _load_company_bundle, _build_dynamic_comparison, calculate_financial_summary,
 )
 
@@ -59,7 +59,7 @@ class FinancialReviewRegressions(unittest.TestCase):
         self.assertEqual(result["annualFinancials"][0]["operatingProfit100M"], 100)
         self.assertIn("quote", result["missingSections"])
         self.assertNotIn("financials", result["missingSections"])
-        with patch("backend.services.financial_service.fetch_live_market_data", new=AsyncMock(return_value=result)):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", new=AsyncMock(return_value=result)):
             bundle_result = asyncio.run(_load_company_bundle("samsung-elec"))
         self.assertFalse(bundle_result["fetchFailed"])
         self.assertEqual(bundle_result["financials"][0]["revenue100M"], 1000)
@@ -151,7 +151,7 @@ class FinancialReviewRegressions(unittest.TestCase):
         self.assertFalse(any(m["metricName"].startswith("매출 성장률") for m in result["metrics"]))
 
     def test_existing_real_company_fetch_failure_does_not_return_its_fixture(self):
-        with patch("backend.services.financial_service.fetch_live_market_data", new=AsyncMock(return_value=None)):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", new=AsyncMock(return_value=None)):
             result = asyncio.run(_load_company_bundle("samsung-elec"))
         self.assertEqual(result["financials"], [])
         self.assertEqual(result["priceHistory"], [])
@@ -159,7 +159,7 @@ class FinancialReviewRegressions(unittest.TestCase):
 
     def test_price_success_financial_failure_preserves_price(self):
         live = {"currentPrice": "100,000", "financials": [], "sources": [], "news": []}
-        with patch("backend.services.financial_service.fetch_live_market_data", new=AsyncMock(return_value=live)):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", new=AsyncMock(return_value=live)):
             result = asyncio.run(_load_company_bundle("samsung-elec"))
         self.assertEqual(result["liveSnapshot"]["currentPrice"], "100,000")
         self.assertEqual(result["financials"], [])
@@ -167,7 +167,7 @@ class FinancialReviewRegressions(unittest.TestCase):
         self.assertFalse(result["fetchFailed"])
 
     def test_explicit_virtual_fixture_remains_available(self):
-        with patch("backend.services.financial_service.fetch_live_market_data", new=AsyncMock(side_effect=AssertionError("network"))):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", new=AsyncMock(side_effect=AssertionError("network"))):
             result = asyncio.run(_load_company_bundle("hanbit-semi"))
         self.assertTrue(result["financials"])
         self.assertFalse(result["isLive"])

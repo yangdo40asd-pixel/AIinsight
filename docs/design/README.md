@@ -4,8 +4,10 @@
 
 | 확인할 내용 | 문서 | 읽는 범위 |
 |---|---|---|
-| 사용하는 기술·패키지·실행·외부 통신 | [현재 기술 스택과 실행 구조](tech-stack-and-architecture.md) | Python/NiceGUI/FastAPI, Groq, 자료 공급자, 실행기 |
+| 사용하는 기술·패키지·실행·외부 통신 | [현재 기술 스택과 실행 구조](tech-stack-and-architecture.md) | Python/NiceGUI/FastAPI, Gemini·Groq, 자료 공급자, 실행기 |
 | 질문 처리·근거·답변·화면·API | [현재 시스템 아키텍처](system-architecture.md) | 현재 역할 경계와 요청·응답·내보내기 계약 |
+| 에이전트 역할과 답변 운영 규칙 | [에이전트 운영 규칙](agent/README.md) | AI와 고정 규칙의 경계, 맥락과 근거, 후속 질문, 리포트 |
+| 실제 화면의 표시 기준과 검수 | [화면별 UX 규칙](ui/README.md) | 홈부터 채팅·비교·캔버스·리포트까지 열 개 화면 |
 | DB 테이블·세션·영구 저장·GitHub 차이 | [현재 DB 구조 및 GitHub 대조](현재_DB구조_및_GitHub대조_2026-11-16.md) | main과 담당 브랜치의 차이. 실제 DB 가동 여부와 코드 존재를 구분 |
 | 이전 React/Node 설명을 찾는 경우 | [2026-11-03 기술 문서 연결 안내](기술스택_및_아키텍처_요약_2026-11-03.md) | 중복 원문은 [설계 이력](../history/react-node/README.md)에 보존 |
 

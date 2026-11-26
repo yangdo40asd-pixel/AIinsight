@@ -17,6 +17,8 @@
 
 대화 기록을 열어 이전 분석을 이어갈 수 있고, 텍스트 파일은 해당 질문에 첨부할 수 있습니다. [서비스 사용 안내](docs/operations/user-guide.md)
 
+앱이 실행 중이면 거래일 마감 자료를 확인해 반도체 리포트를 만들고 상단 **리포트** 수신함에 전달합니다. 이슈별로 기업을 직접 관련·간접 관련·보류로 나눈 이유와 출처를 확인할 수 있습니다. [예약 실행·보관·전달과 검수 기록](docs/history/changes/2026-11-21_반도체_마감_리포트_자동화.md)
+
 ## 빠른 실행
 
 Windows에서는 프로젝트 폴더에서 아래 순서로 실행합니다.
@@ -28,18 +30,26 @@ Windows에서는 프로젝트 폴더에서 아래 순서로 실행합니다.
 
 첫 줄은 처음 설치하거나 의존성을 갱신할 때 실행합니다. 앱 주소는 [http://localhost:8080](http://localhost:8080)입니다. 포트는 `NICEGUI_PORT`로 바꿀 수 있습니다.
 
-`.env.example`을 참고해 `.env`에 설정합니다. 기본 용어와 시황 브리핑은 Groq 키 없이 사용할 수 있습니다. 시황 자료 조회에는 인터넷 연결이 필요하고, 모델이 답변을 생성하는 기능에는 `GROQ_API_KEY`가 필요합니다. [운영체제별 실행과 설정](docs/operations/setup.md)
+`.env.example`을 참고해 `.env`에 `GEMINI_API_KEY`와 예비용 `GROQ_API_KEY`를 설정합니다. 기본 용어, 시황 해설, 근거가 확보된 뉴스와 저장 결과 요약도 Gemini를 먼저 사용합니다. 호출 실패나 근거 검증 실패 시 Groq로 전환하고, 두 공급자를 사용할 수 없으면 확인된 자료로 답합니다. 시황 자료 조회에는 인터넷 연결이 필요합니다. [운영체제별 실행과 설정](docs/operations/setup.md)
+
+기업 분석 뒤 ‘두 곳 다 근래에 무슨 일이 있었어?’처럼 회사명을 생략하면 앞서 본 기업과 필요한 조회를 모델이 판단합니다. 두 회사 중 하나를 뜻할 때는 어떤 회사인지 확인하고, 회사명만 답해도 요청을 이어갑니다. 기업 뉴스는 기사별로 요약을 보여주고 근거를 연결합니다.
 
 ## 구성과 데이터
 
 | 위치 | 역할 |
 |---|---|
-| `main.py`, `frontend/` | Python·NiceGUI 앱 시작, 채팅과 상세 캔버스 표시 |
-| `backend/` | FastAPI, 질문 의도 분류, 자료 조회, 답변 생성과 근거 검증 |
+| `main.py`, `frontend/pages/` | 앱 시작과 경로 등록, 채팅 페이지의 화면·세션 연결 |
+| `frontend/components/` | 채팅, 분석 캔버스, 출처, 대화 기록과 리포트 수신함의 화면 요소 |
+| `backend/api/`, `backend/services/` | FastAPI 요청 처리, 채팅·금융·시황·문서·리포트 서비스 |
+| `backend/adapters/`, `backend/llm/` | 금융 자료 연동, 모델 답변 생성과 근거 검증 |
 | `db/` | SQLAlchemy로 MariaDB에 대화와 결과 보관. DB 없이 실행하면 메모리에 저장 |
 | `tests/`, `docs/` | 자동 검사, 사용·설계 문서, 검수 및 변경 이력 |
 
-네이버 증권에서 지수·시세·재무·뉴스를 조회합니다. 설정에 따라 OpenDART에서 연간 확정 실적의 회계 기준을 대조하고, 생성 답변은 Groq API를 사용합니다. MariaDB 구성은 선택 사항이며, 메모리에 저장한 대화는 서버가 종료되면 사라집니다. [시스템 구조](docs/design/system-architecture.md) · [기술스택과 자료 출처](docs/design/tech-stack-and-architecture.md)
+네이버 증권에서 지수·시세·재무·뉴스를 조회합니다. 설정에 따라 OpenDART에서 연간 확정 실적의 회계 기준을 대조합니다. MariaDB 구성은 선택 사항이며, 메모리에 저장한 대화는 서버가 종료되면 사라집니다. [시스템 구조](docs/design/system-architecture.md) · [기술스택과 자료 출처](docs/design/tech-stack-and-architecture.md)
+
+질문별 금융 자료 조회와 답변 생성을 연결하는 대화 기능, 장 마감 후 자료를 수집해 전달하는 예약 리포트를 제공합니다. 금융 수치와 출처는 코드로 확인하며, 모델이 작성한 설명은 같은 근거 검증을 거칩니다. 답변과 후속 제안의 기준은 에이전트 운영 규칙에서 확인할 수 있습니다. [에이전트 운영 규칙](docs/design/agent/README.md)
+
+홈부터 채팅·비교·캔버스·출처·리포트까지 화면별 동작과 검수 기준을 확인할 수 있습니다. [화면별 UX 규칙](docs/design/ui/README.md)
 
 ## 검증과 변경 이력
 
@@ -47,6 +57,6 @@ Windows에서는 프로젝트 폴더에서 아래 순서로 실행합니다.
 python -m unittest discover -s tests -p "*.py" -v
 ```
 
-시황 질문의 카드 표시, 기사 출처, 세계 증시 후속 연결을 실제 앱에서 확인했습니다. 검증 범위와 남은 시나리오는 품질 문서에 기록합니다. [시황 변경 기록](docs/history/changes/2026-11-18_국내외_시황_브리핑_개선.md) · [품질 문서](docs/quality/README.md) · [문서 목차](docs/README.md)
+자동 검사, 실제 화면, 외부 자료와 모델 응답의 결과는 실행 기록에서 각각 확인할 수 있습니다. [검증 방법](docs/quality/README.md) · [검수 기록](docs/reviews/README.md) · [문서 목차](docs/README.md)
 
 작업 브랜치는 `develop`, 통합 브랜치는 `main`, DB 담당 브랜치는 `dbsrl`입니다. [협업 절차](docs/development/git-workflow.md)

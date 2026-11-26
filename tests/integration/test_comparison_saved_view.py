@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from backend.services.answer_presentation import build_comparison_table_view
+from backend.services.chat.answer_presentation import build_comparison_table_view
 
 
 class SavedComparisonViewTests(unittest.TestCase):

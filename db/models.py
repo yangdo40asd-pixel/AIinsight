@@ -44,6 +44,7 @@ try:
         result_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
         sequence_no: Mapped[int] = mapped_column(Integer, default=0)
         created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+        turn_payload: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True, deferred=True)
         __table_args__ = (Index("idx_messages_conv", "conversation_id"),)
 
     class ConversationContextModel(Base):

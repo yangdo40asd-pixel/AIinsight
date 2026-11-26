@@ -5,8 +5,8 @@ from decimal import Decimal, InvalidOperation
 import re
 from typing import Any
 
-from backend.services.financial_periods import requested_periods, row_matches_period
-from backend.services.financial_service import _comparison_values, _is_confirmed, _period_type
+from backend.services.finance.financial_periods import requested_periods, row_matches_period
+from backend.services.finance.financial_service import _comparison_values, _is_confirmed, _period_type
 
 
 _METRIC = re.compile(r'영업이익률|영업손익|영업손실|영업이익|매출액|매출|PER|PBR|ROE|EPS|BPS', re.I)

@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import unittest
 from copy import deepcopy
+from unittest.mock import AsyncMock, patch
 
-from backend.services.answer_requirements import extract_answer_requirements
-from backend.services.concept_response import (
+from backend.llm.answer_validation import validate_generated_answer
+from backend.services.chat.answer_requirements import extract_answer_requirements
+from backend.services.chat.concept_response import (
     build_concept_grounding,
     build_concept_prompt,
-    requires_concept_generation,
 )
-from backend.services.term_glossary import resolve_concept_entry
+from backend.services.chat.context_resolver import resolve_context
+from backend.services.chat.orchestrator import process_chat_message
+from backend.services.chat.term_glossary import resolve_concept_entry
+from db.repositories import InMemoryAnalysisResultRepository, InMemoryConversationRepository
 
 
 class AnswerRequirementsTests(unittest.TestCase):
@@ -58,21 +62,31 @@ class AnswerRequirementsTests(unittest.TestCase):
         self.assertFalse(extract_answer_requirements("생활 속 비유로 설명해줘")['hypothetical'])
 
 
-class ConceptResponseTests(unittest.TestCase):
-    def test_plain_definition_can_reuse_verified_glossary(self) -> None:
-        question = "반도체가 뭐야?"
-        self.assertFalse(requires_concept_generation(question, resolve_concept_entry(question)))
-        self.assertTrue(requires_concept_generation("양자컴퓨터가 뭐야?", {"isKnownGlossaryTerm": False}))
-
+class ConceptResponseTests(unittest.IsolatedAsyncioTestCase):
     def test_customization_generalizes_across_known_terms(self) -> None:
         for question in (
             "반도체가 뭐야? 주식을 처음 보는 사람도 이해하게 설명해줘.",
             "ESS를 초보자에게 설명해줘", "PBR을 자세히 설명해줘",
             "PER이 낮으면 무조건 싼 주식이라는 뜻이야?",
-            "HBM은 일반 메모리랑 뭐가 달라?",
+            "HBM은 일반 메모리랑 뭐가 달라? 초보자도 이해하게 설명해줘.",
         ):
             with self.subTest(question=question):
-                self.assertTrue(requires_concept_generation(question, resolve_concept_entry(question)))
+                requirements = extract_answer_requirements(question)
+                self.assertTrue(requirements["audience"] == "beginner"
+                                or requirements["verbosity"] == "detailed"
+                                or requirements["conceptTask"] == "interpret")
+    async def test_plain_per_uses_model_with_glossary_grounding(self):
+        model = AsyncMock(return_value={
+            "mode": "gemini", "provider": "gemini", "model": "fixture", "text": "주당순이익과 주가를 비교합니다.",
+        })
+        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
+             patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+             patch("backend.services.chat.orchestrator.generate_response", model):
+            msg = (await process_chat_message("PER이 뭐야?"))["message"]
+        model.assert_awaited_once()
+        self.assertEqual(model.call_args.kwargs["evidence"]["conceptInfo"]["conceptKey"], "per")
+        self.assertEqual(msg["content"], "주당순이익과 주가를 비교합니다.")
+        self.assertEqual(msg["generationMeta"]["mode"], "gemini")
 
     def test_grounding_uses_only_resolved_terms_and_does_not_mutate_info(self) -> None:
         info = resolve_concept_entry("반도체가 뭐야?")
@@ -106,6 +120,16 @@ class ConceptResponseTests(unittest.TestCase):
         self.assertIn("검증된 계산", prompt)
         self.assertIn("공식 금융 근거 검사를 우회하지", prompt)
         self.assertIn("현재 주가·실제 실적", prompt)
+        question = "PER을 가상 숫자로 예를 들어줘"
+        routing = resolve_context(question, {})
+        self.assertEqual(routing["intent"], "concept")
+        self.assertEqual(routing["conceptInfo"]["conceptKey"], "per")
+        data = {"intent": "concept", "conceptInfo": resolve_concept_entry("PER이 뭐야?"),
+                "answerRequirements": extract_answer_requirements(question)}
+        example = "가상 예시로 주가 10,000원, EPS 1,000원이면 PER은 10배입니다."
+        self.assertEqual(validate_generated_answer(example, data), [])
+        self.assertTrue(validate_generated_answer("PER이 실제로 10배입니다.", data))
+        self.assertTrue(validate_generated_answer(example, {**data, "intent": "analyze"}))
 
 
 if __name__ == "__main__":

@@ -8,17 +8,20 @@ Live Market Data Client (Naver Finance Mobile API aggregated adapter).
 - Clearly labels source provenance ("네이버 금융 집계 시세·K-IFRS 재무" vs "언론사 뉴스 요약").
 """
 from __future__ import annotations
+import asyncio
 import json
 import math
 import re
 import time
 import urllib.parse
 import urllib.request
+from contextlib import AsyncExitStack
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 from backend.adapters.financial_basis import resolve_financial_basis
 from backend.adapters.dart_basis import apply_dart_basis, fetch_annual_basis
+from backend.core.time import KST
 
 try:
     import httpx
@@ -173,6 +176,7 @@ HOUSING_NEWS_KEYWORDS: List[str] = [
 ]
 
 _MARKET_CACHE: Dict[str, Dict[str, Any]] = {}
+_COMPANY_NEWS_CACHE: dict[str, tuple[float, list[dict], list[dict]]] = {}
 CACHE_TTL_SECONDS = 300.0  # 5 minutes
 
 
@@ -253,6 +257,44 @@ def _price_history_row(day: Any, date: str) -> Optional[Dict[str, Any]]:
     }
 
 
+def _quote_session_label(basic_data: Dict[str, Any], current_price: str, history: Any) -> str:
+    current = _parse_num(current_price)
+    if current is None or current <= 0:
+        return "조회 시세"
+    market_status = str(basic_data.get("marketStatus") or "").upper()
+    extended = basic_data.get("overMarketPriceInfo") or {}
+    session = str(extended.get("tradingSessionType") or extended.get("marketSessionType") or "")
+    session = session.replace("_", "").lower()
+    extended_price = _parse_num(extended.get("overPrice"))
+    if session == "aftermarket" and extended_price == current:
+        try:
+            traded_on = datetime.fromisoformat(str(extended.get("localTradedAt") or "")).date()
+        except ValueError:
+            return "시간외 시세"
+        return f"{traded_on.month}월 {traded_on.day}일 시간외 시세"
+    if market_status == "OPEN":
+        return "장중 시세"
+    if market_status not in {"CLOSE", "CLOSED"}:
+        return "조회 시세"
+
+    today = datetime.now().date()
+    dated_prices = []
+    for row in history if isinstance(history, list) else ():
+        close = _parse_num(row.get("closePrice")) if isinstance(row, dict) else None
+        if close is None or close <= 0:
+            continue
+        try:
+            traded_on = datetime.fromisoformat(str(row.get("localTradedAt", ""))).date()
+        except ValueError:
+            continue
+        if traded_on <= today:
+            dated_prices.append((traded_on, close))
+    latest = max(dated_prices, key=lambda item: item[0], default=None)
+    if latest and latest[1] == current:
+        return f"{latest[0].month}월 {latest[0].day}일 종가"
+    return "장 마감 시세"
+
+
 def _reported_amount_precision_100m(value: Any) -> Optional[float]:
     """Report the provider's displayed increment without rounding its value."""
     if _parse_num(value) is None:
@@ -281,20 +323,23 @@ def _fetch_json_sync(url: str, timeout: float = 3.5) -> Optional[Any]:
     return None
 
 
-async def _fetch_json_async(url: str, timeout: float = 3.5) -> Optional[Any]:
+async def _fetch_json_async(url: str, timeout: float = 3.5, *, client: Optional[Any] = None) -> Optional[Any]:
     if HAS_HTTPX:
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "Accept": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.get(url, headers=headers)
-                if resp.status_code == 200:
-                    return resp.json()
+            if client is None:
+                async with httpx.AsyncClient(timeout=timeout) as single_request:
+                    resp = await single_request.get(url, headers=headers)
+            else:
+                resp = await client.get(url, headers=headers, timeout=timeout)
+            if resp.status_code == 200:
+                return resp.json()
         except Exception:
             return None
-    return _fetch_json_sync(url, timeout=timeout)
+    return await asyncio.to_thread(_fetch_json_sync, url, timeout=timeout)
 
 
 def search_krx_stock_sync(keyword: str) -> Optional[Dict[str, str]]:
@@ -311,6 +356,8 @@ def search_krx_stock_sync(keyword: str) -> Optional[Dict[str, str]]:
             code = item.get("code", "")
             name = item.get("name", "")
             market = item.get("typeCode", "KOSPI")
+            if re.fullmatch(r"\d{6}", cleaned) and code != cleaned:
+                continue
             if re.match(r"^\d{6}$", code) and name:
                 REAL_TICKER_MAP[f"krx-{code}"] = code
                 NAME_TO_TICKER[name.lower()] = code
@@ -560,6 +607,7 @@ def _build_live_snapshot(
 ) -> Dict[str, Any]:
     company_name = basic_data.get("stockName") or COMPANY_NAME_MAP.get(company_id, company_id)
     current_price = str(basic_data["closePrice"]) if _parse_num(basic_data.get("closePrice")) is not None else "-"
+    quote_label = _quote_session_label(basic_data, current_price, price_list_data)
     change_price = str(basic_data["compareToPreviousClosePrice"]) if _parse_num(basic_data.get("compareToPreviousClosePrice")) is not None else "-"
     ratio = basic_data.get("fluctuationsRatio")
     raw_ratio = str(ratio) if _parse_num(ratio) is not None else "-"
@@ -719,7 +767,7 @@ def _build_live_snapshot(
             )
 
     cited_facts = [
-        {"label": "현재가 / 등락률", "value": f"{current_price}원 ({change_rate})" if _parse_num(current_price) is not None else "현재가 미확인"},
+        {"label": f"{quote_label} / 등락률", "value": f"{current_price}원 ({change_rate})" if _parse_num(current_price) is not None else "현재가 미확인"},
         {"label": "시가총액 / 외국인소진율", "value": f"{market_cap} / {foreign_rate}"},
         {
             "label": "밸류에이션 (PER / PBR / ROE)",
@@ -733,7 +781,6 @@ def _build_live_snapshot(
                 "value": f"매출 {f_row['revenueFormatted']}, 영업손익 {f_row['operatingProfitFormatted']} (이익률 {f_row['operatingMargin']}%)",
             })
 
-    news: List[Dict[str, Any]] = []
     sources: List[Dict[str, Any]] = [
         {
             "sourceId": financial_source_id,
@@ -752,109 +799,8 @@ def _build_live_snapshot(
         }
     ]
 
-    if isinstance(news_data, list):
-        candidate_articles: List[Dict[str, Any]] = []
-        fallback_articles: List[Dict[str, Any]] = []
-        seen_titles: set[str] = set()
-        for cluster in news_data:
-            if not isinstance(cluster, dict):
-                continue
-            items = cluster.get("items") or ([cluster] if cluster.get("title") or cluster.get("titleFull") else [])
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                title = (
-                    str(item.get("title") or item.get("titleFull") or "")
-                    .replace("&quot;", '"')
-                    .replace("&#39;", "'")
-                    .replace("&amp;", "&")
-                    .strip()
-                )
-                if not title or title in seen_titles:
-                    continue
-                body = (
-                    str(item.get("body") or "")
-                    .replace("&quot;", '"')
-                    .replace("&#39;", "'")
-                    .replace("&amp;", "&")
-                    .strip()
-                )
-                if is_relevant_company_news(title, body, company_name):
-                    seen_titles.add(title)
-                    candidate_articles.append((item, title, body))
-                elif _is_clean_stock_feed_article(title, body, company_name):
-                    seen_titles.add(title)
-                    fallback_articles.append((item, title, body))
-
-        def _title_topic_words(t_str: str) -> set[str]:
-            words = re.findall(r"[가-힣A-Za-z0-9]{2,}", (t_str or "").lower())
-            stop = {"상장", "증시", "코스피", "코스닥", "주가", "주식", "오늘", "장중", "국내", company_name.lower()}
-            return {w for w in words if w not in stop and not w.isdigit()}
-
-        def _append_dedup_articles(target_list: List[ Any], source_list: List[Any], max_count: int = 4) -> None:
-            existing_token_sets = [_title_topic_words(t) for _, t, _ in target_list]
-            deferred_dups = []
-            for entry in source_list:
-                if len(target_list) >= max_count:
-                    break
-                _, t_str, _ = entry
-                t_words = _title_topic_words(t_str)
-                if any(len(t_words & ex_set) >= 2 for ex_set in existing_token_sets if ex_set):
-                    deferred_dups.append(entry)
-                else:
-                    target_list.append(entry)
-                    existing_token_sets.append(t_words)
-            for dup_entry in deferred_dups:
-                if len(target_list) >= max_count:
-                    break
-                target_list.append(dup_entry)
-
-        selected_articles: List[Any] = []
-        _append_dedup_articles(selected_articles, candidate_articles, max_count=4)
-        if len(selected_articles) < 2 and fallback_articles:
-            _append_dedup_articles(selected_articles, fallback_articles, max_count=4)
-
-        for item, title, body in selected_articles[:4]:
-            raw_dt = str(item.get("datetime", ""))
-            date_str = f"{raw_dt[0:4]}.{raw_dt[4:6]}.{raw_dt[6:8]}" if len(raw_dt) >= 8 else "미확인"
-            src_id = f"src-live-news-{ticker}-{len(news) + 1}"
-            office_id = item.get("officeId", "")
-            article_id = item.get("articleId", "")
-            article_url = (
-                f"https://n.news.naver.com/mnews/article/{office_id}/{article_id}"
-                if office_id and article_id
-                else None
-            )
-            office_name = item.get("officeName", "언론사")
-            short_title = title[:18] + "…" if len(title) > 18 else title
-
-            news.append({
-                "id": f"news-live-{ticker}-{len(news) + 1}",
-                "title": title,
-                "date": date_str,
-                "sourceId": src_id,
-                "summary": body,
-                "publisher": office_name,
-                "articleUrl": article_url,
-                "companyName": company_name,
-            })
-
-            sources.append({
-                "sourceId": src_id,
-                "title": title,
-                "shortLabel": f"{company_name} 뉴스 · {office_name} ({date_str})",
-                "companyName": company_name,
-                "publisher": f"{office_name} (뉴스 요약)",
-                "date": date_str,
-                "type": "news",
-                "url": article_url,
-                "citedFacts": [
-                    {"label": "보도 일자 / 언론사", "value": f"{date_str} / {office_name}"},
-                    {"label": "기사 제목", "value": short_title},
-                    {"label": "주의사항", "value": "뉴스 검색 요약본(snippet)이며 원문 전체나 확정 공시가 아닐 수 있습니다."},
-                ],
-                "snippet": body,
-            })
+    news, news_sources = _parse_company_news(news_data, ticker, company_name)
+    sources.extend(news_sources)
 
     quote_available = _parse_num(current_price) is not None and (_parse_num(current_price) or 0) > 0
     section_status = {
@@ -872,6 +818,7 @@ def _build_live_snapshot(
         "companyName": company_name,
         "corporationSummary": corp_summary,
         "currentPrice": current_price if quote_available else "-",
+        "quoteLabel": quote_label,
         "changePrice": change_price if quote_available else "-",
         "changeRate": change_rate if quote_available else "-",
         "marketCap": market_cap,
@@ -951,14 +898,262 @@ async def _enrich_annual_basis(snapshot: Dict[str, Any]) -> None:
             existing.add(source['sourceId'])
 
 
-async def fetch_live_market_data(company_id: str, company_name: str = "") -> Optional[Dict[str, Any]]:
+def _parse_company_news(news_data: Any, ticker: str, company_name: str, *, limit: int = 4) -> tuple[list[dict], list[dict]]:
+    news = []
+    sources = []
+
+    if isinstance(news_data, list):
+        candidate_articles: List[Dict[str, Any]] = []
+        fallback_articles: List[Dict[str, Any]] = []
+        seen_titles: set[str] = set()
+        for cluster in news_data:
+            if not isinstance(cluster, dict):
+                continue
+            items = cluster.get("items") or ([cluster] if cluster.get("title") or cluster.get("titleFull") else [])
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                title = (
+                    str(item.get("title") or item.get("titleFull") or "")
+                    .replace("&quot;", '"')
+                    .replace("&#39;", "'")
+                    .replace("&amp;", "&")
+                    .strip()
+                )
+                if not title or title in seen_titles:
+                    continue
+                body = (
+                    str(item.get("body") or "")
+                    .replace("&quot;", '"')
+                    .replace("&#39;", "'")
+                    .replace("&amp;", "&")
+                    .strip()
+                )
+                if is_relevant_company_news(title, body, company_name):
+                    seen_titles.add(title)
+                    candidate_articles.append((item, title, body))
+                elif _is_clean_stock_feed_article(title, body, company_name):
+                    seen_titles.add(title)
+                    fallback_articles.append((item, title, body))
+
+        def _title_topic_words(t_str: str) -> set[str]:
+            words = re.findall(r"[가-힣A-Za-z0-9]{2,}", (t_str or "").lower())
+            stop = {"상장", "증시", "코스피", "코스닥", "주가", "주식", "오늘", "장중", "국내", company_name.lower()}
+            return {w for w in words if w not in stop and not w.isdigit()}
+
+        def _append_dedup_articles(target_list: List[ Any], source_list: List[Any], max_count: int = 4) -> None:
+            existing_token_sets = [_title_topic_words(t) for _, t, _ in target_list]
+            deferred_dups = []
+            for entry in source_list:
+                if len(target_list) >= max_count:
+                    break
+                _, t_str, _ = entry
+                t_words = _title_topic_words(t_str)
+                if any(len(t_words & ex_set) >= 2 for ex_set in existing_token_sets if ex_set):
+                    deferred_dups.append(entry)
+                else:
+                    target_list.append(entry)
+                    existing_token_sets.append(t_words)
+            for dup_entry in deferred_dups:
+                if len(target_list) >= max_count:
+                    break
+                target_list.append(dup_entry)
+
+        selected_articles: List[Any] = []
+        _append_dedup_articles(selected_articles, candidate_articles, max_count=limit)
+        if len(selected_articles) < 2 and fallback_articles:
+            _append_dedup_articles(selected_articles, fallback_articles, max_count=limit)
+
+        for item, title, body in selected_articles:
+            raw_dt = str(item.get("datetime", ""))
+            date_str = f"{raw_dt[0:4]}.{raw_dt[4:6]}.{raw_dt[6:8]}" if len(raw_dt) >= 8 else "미확인"
+            src_id = f"src-live-news-{ticker}-{len(news) + 1}"
+            office_id = item.get("officeId", "")
+            article_id = item.get("articleId", "")
+            article_url = (
+                f"https://n.news.naver.com/mnews/article/{office_id}/{article_id}"
+                if office_id and article_id
+                else None
+            )
+            office_name = item.get("officeName", "언론사")
+            short_title = title[:18] + "…" if len(title) > 18 else title
+
+            news.append({
+                "id": f"news-live-{ticker}-{len(news) + 1}",
+                "title": title,
+                "date": date_str,
+                "publishedAt": raw_dt if raw_dt.isdigit() and len(raw_dt) >= 12 else "",
+                "sourceId": src_id,
+                "summary": body,
+                "publisher": office_name,
+                "articleUrl": article_url,
+                "companyName": company_name,
+            })
+
+            sources.append({
+                "sourceId": src_id,
+                "title": title,
+                "shortLabel": f"{company_name} 뉴스 · {office_name} ({date_str})",
+                "companyName": company_name,
+                "publisher": f"{office_name} (뉴스 요약)",
+                "date": date_str,
+                "type": "news",
+                "url": article_url,
+                "citedFacts": [
+                    {"label": "보도 일자 / 언론사", "value": f"{date_str} / {office_name}"},
+                    {"label": "기사 제목", "value": short_title},
+                    {"label": "주의사항", "value": "뉴스 검색 요약본(snippet)이며 원문 전체나 확정 공시가 아닐 수 있습니다."},
+                ],
+                "snippet": body,
+            })
+
+    return news, sources
+
+
+async def fetch_company_news(company_id: str, company_name: str, *, refresh: bool = False) -> tuple[list[dict], list[dict]]:
+    ticker = get_ticker_for_company(company_id) or get_ticker_for_company(company_name)
+    if not ticker:
+        return [], []
+    cached = _COMPANY_NEWS_CACHE.get(ticker)
+    if not refresh and cached and time.monotonic() < cached[0]:
+        return cached[1], cached[2]
+    feed_url = f"https://m.stock.naver.com/api/news/stock/{ticker}?pageSize=25"
+    pages = await asyncio.gather(*(_fetch_json_async(f"{feed_url}&page={page}") for page in (1, 2)))
+    clusters = [cluster for page in pages if isinstance(page, list) for cluster in page]
+    news, sources = _parse_company_news(clusters, ticker, company_name, limit=16)
+    if news:
+        _COMPANY_NEWS_CACHE[ticker] = (time.monotonic() + CACHE_TTL_SECONDS, news, sources)
+    return news, sources
+
+
+_PRICE_FIELDS = {"currentPrice", "changePrice", "changeRate"}
+_QUOTE_FIELDS = {
+    "currentPrice": ("조회 시세", "원"),
+    "changePrice": ("전일 대비", "원"),
+    "changeRate": ("등락률", "%"),
+    "marketCap": ("시가총액", ""),
+    "per": ("PER", "배"),
+    "pbr": ("PBR", "배"),
+    "eps": ("EPS", "원"),
+    "bps": ("BPS", "원"),
+    "foreignRate": ("외국인 지분율", "%"),
+    "roe": ("ROE", "%"),
+    "debtRatio": ("부채비율", "%"),
+}
+
+
+def _closing_quote(basic: dict, rows: Any, *, today_only: bool) -> dict:
+    today = datetime.now(KST).date()
+    completed_today = str(basic.get("marketStatus") or "").upper() in {"CLOSE", "CLOSED"}
+    closes = {}
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict):
+            continue
+        price = _parse_num(row.get("closePrice"))
+        if price is None or price <= 0:
+            continue
+        try:
+            traded_at = datetime.fromisoformat(str(row.get("localTradedAt") or ""))
+        except ValueError:
+            continue
+        traded_on = traded_at.astimezone(KST).date() if traded_at.tzinfo else traded_at.date()
+        if traded_on < today or (traded_on == today and completed_today
+                                   and price == _parse_num(basic.get("closePrice"))):
+            closes[traded_on] = price
+    dates = sorted(closes, reverse=True)
+    if not dates or (today_only and dates[0] != today):
+        return {"quoteAvailable": False, "quoteLabel": "오늘 종가" if today_only else "종가",
+                "currentPrice": None, "changePrice": None, "changeRate": None}
+    date = dates[0]
+    price = closes[date]
+    previous = closes[dates[1]] if len(dates) > 1 else None
+    return {
+        "quoteAvailable": True,
+        "quoteLabel": f"{date.month}월 {date.day}일 종가",
+        "currentPrice": f"{price:,.0f}",
+        "changePrice": f"{price - previous:+,.0f}" if previous else None,
+        "changeRate": f"{(price / previous - 1) * 100:+.2f}%" if previous else None,
+    }
+
+
+async def fetch_company_quote(company_id: str, company_name: str, fields: list[str], *,
+                              basis: str = "latest") -> dict | None:
+    """Collect the supporting endpoints for the requested quote fields only."""
+    ticker = get_ticker_for_company(company_id) or get_ticker_for_company(company_name)
+    selected = [field for field in fields if field in _QUOTE_FIELDS]
+    if not ticker or not selected:
+        return None
+
+    base = f"https://m.stock.naver.com/api/stock/{ticker}"
+    endpoints = {"basic": f"{base}/basic"}
+    if _PRICE_FIELDS.intersection(selected):
+        endpoints["price"] = f"{base}/price?pageSize=5&page=1"
+    if set(selected).intersection({"marketCap", "per", "pbr", "eps", "bps", "foreignRate"}):
+        endpoints["integration"] = f"{base}/integration"
+    if set(selected).intersection({"roe", "debtRatio"}):
+        endpoints.update(annual=f"{base}/finance/annual", quarter=f"{base}/finance/quarter")
+    async with AsyncExitStack() as requests:
+        client = await requests.enter_async_context(httpx.AsyncClient()) if HAS_HTTPX else None
+        data = dict(zip(endpoints, await asyncio.gather(
+            *(_fetch_json_async(url, client=client) for url in endpoints.values())
+        )))
+    basic = data["basic"] if isinstance(data["basic"], dict) else {"stockName": company_name}
+    snapshot = _build_live_snapshot(company_id, ticker, basic, data.get("integration"), data.get("annual"),
+                                    data.get("quarter"), None, None, data.get("price"))
+    if basis in {"close", "today_close"}:
+        snapshot.update(_closing_quote(basic, data.get("price"), today_only=basis == "today_close"))
+
+    facts = []
+    values = {}
+    for field in selected:
+        label, suffix = _QUOTE_FIELDS[field]
+        if field == "currentPrice":
+            label = snapshot["quoteLabel"]
+        elif field in _PRICE_FIELDS and "currentPrice" not in selected and snapshot["quoteAvailable"]:
+            label = f"{snapshot['quoteLabel']} 기준 {label}"
+        value = (snapshot.get("perDisplay") or snapshot.get("per")) if field == "per" else snapshot.get(field)
+        if value is None or str(value).strip().casefold() in {"", "-", "미제공", "n/a", "nan", "inf", "none"}:
+            value = None
+        values[field] = value
+        facts.append({
+            "label": label,
+            "value": (f"{value}{suffix}" if suffix and not str(value).endswith(suffix) and _parse_num(value) is not None
+                      else str(value)) if value is not None else None,
+        })
+    if not any(fact["value"] for fact in facts):
+        return None
+
+    fetched_at = datetime.now(KST)
+    source = {
+        "sourceId": f"src-live-naver-quote-{ticker}",
+        "companyId": company_id,
+        "companyName": company_name,
+        "title": f"{company_name}({ticker}) 네이버 증권 조회 자료",
+        "shortLabel": f"{company_name} · 시세·지표 ({fetched_at:%Y.%m.%d})",
+        "publisher": "네이버 증권",
+        "date": fetched_at.strftime("%Y.%m.%d"),
+        "type": "market_quote",
+        "url": f"https://finance.naver.com/item/main.naver?code={ticker}",
+        "dataEndpoints": endpoints,
+        "citedFacts": [fact for fact in facts if fact["value"] is not None],
+    }
+    return {
+        "ticker": ticker, "companyId": company_id, "companyName": company_name,
+        "quoteLabel": snapshot["quoteLabel"],
+        "quoteAvailable": "currentPrice" in values and bool(snapshot["quoteAvailable"]),
+        "fetchedAt": fetched_at.strftime("%Y.%m.%d %H:%M"),
+        "quoteFacts": facts, **values, "sources": [source],
+    }
+
+
+async def fetch_live_market_data(company_id: str, company_name: str = "", *, refresh: bool = False) -> Optional[Dict[str, Any]]:
     ticker = get_ticker_for_company(company_id) or get_ticker_for_company(company_name)
     if not ticker:
         return None
 
     cached = _MARKET_CACHE.get(ticker)
     now = time.time()
-    if cached and now < cached["expires_at"]:
+    if not refresh and cached and now < cached["expires_at"]:
         return cached["data"]
 
     now_dt = datetime.now()
@@ -973,13 +1168,14 @@ async def fetch_live_market_data(company_id: str, company_name: str = "") -> Opt
     api_chart_url = f"https://api.stock.naver.com/chart/domestic/item/{ticker}/day?startDateTime={start_str}0000&endDateTime={end_str}2359"
     price_url = f"https://m.stock.naver.com/api/stock/{ticker}/price?pageSize=60&page=1"
 
-    basic_data = await _fetch_json_async(basic_url)
-    integration_data = await _fetch_json_async(integration_url)
-    annual_data = await _fetch_json_async(annual_url)
-    quarter_data = await _fetch_json_async(quarter_url)
-    news_data = await _fetch_json_async(news_url)
-    chart_data = await _fetch_json_async(api_chart_url)
-    price_list_data = await _fetch_json_async(price_url)
+    async with AsyncExitStack() as requests:
+        client = await requests.enter_async_context(httpx.AsyncClient()) if HAS_HTTPX else None
+        basic_data, integration_data, annual_data, quarter_data = await asyncio.gather(
+            *(_fetch_json_async(url, client=client) for url in (basic_url, integration_url, annual_url, quarter_url))
+        )
+        news_data, chart_data, price_list_data = await asyncio.gather(
+            *(_fetch_json_async(url, client=client) for url in (news_url, api_chart_url, price_url))
+        )
 
     snapshot = _build_live_snapshot(
         company_id=company_id,

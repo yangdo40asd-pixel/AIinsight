@@ -16,8 +16,8 @@ except ImportError:
 from db.repositories import conversation_repo
 
 HISTORY_RETENTION_NOTICE = (
-    "같은 브라우저에서 30일 이내 다시 열 수 있습니다. "
-    "서버 재시작 뒤에도 복원하려면 MariaDB와 같은 NICEGUI_STORAGE_SECRET 설정이 필요합니다."
+    "대화 기록은 같은 브라우저 세션에서 열 수 있습니다. "
+    "재시작 후 복원에는 MariaDB와 동일한 세션 설정이 필요합니다."
 )
 HISTORY_DRAWER_WIDTH_PX = 288
 EMPTY_HISTORY_MESSAGE = "저장된 대화가 없습니다."
@@ -109,6 +109,9 @@ class HistoryDrawerController:
         if switched:
             self.status_notice = ""
             self.close()
+        else:
+            self.status_notice = "이 대화 기록을 열 수 없습니다. 최신 목록을 다시 확인해 주세요."
+            self.refresh()
         return switched
 
     def refresh(self) -> None:

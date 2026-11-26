@@ -20,6 +20,19 @@ def groq_settings() -> GroqSettings:
                         os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip())
 
 
+@dataclass(frozen=True)
+class GeminiSettings:
+    api_key: str = field(repr=False)
+    model: str
+
+
+def gemini_settings() -> GeminiSettings:
+    return GeminiSettings(
+        os.getenv("GEMINI_API_KEY", "").strip(),
+        os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite",
+    )
+
+
 def dart_api_key() -> str:
     return next((os.getenv(name, "").strip()
                  for name in ("DART_API_KEY", "OPENDART_API_KEY", "OPEN_DART_API_KEY")
@@ -45,6 +58,15 @@ def database_settings() -> DatabaseSettings:
 
 def database_host_configured() -> bool:
     return bool(os.getenv("DB_HOST", "").strip())
+
+
+def daily_report_path() -> Path:
+    value = os.getenv("DAILY_REPORT_PATH", "").strip()
+    return PROJECT_ROOT / (value or "_local/data/daily_reports.sqlite3")
+
+
+def daily_reports_enabled() -> bool:
+    return os.getenv("DAILY_REPORT_SCHEDULE", "true").strip().lower() in {"true", "1"}
 
 
 def load_project_environment() -> None:

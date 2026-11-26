@@ -28,13 +28,16 @@ Linux/macOS에서는 `.venv/bin/python`을 사용합니다. `.env`는 현재 터
 | NICEGUI_HOST | 기본 0.0.0.0. 내 PC에서만 접속하려면 127.0.0.1 |
 | NICEGUI_SHOW | true/false. false이면 브라우저를 자동 실행하지 않음 |
 | NICEGUI_STORAGE_SECRET | 재시작 후에도 동일하게 유지할 비공개 세션 키 |
-| GROQ_API_KEY / GROQ_MODEL | 근거를 바탕으로 생성하는 답변. 기본 모델 openai/gpt-oss-20b |
+| GEMINI_API_KEY / GEMINI_MODEL | 생성 답변의 우선 공급자. 기본 모델 `gemini-3.5-flash-lite` |
+| GROQ_API_KEY / GROQ_MODEL | Gemini를 사용할 수 없을 때의 예비 공급자. 기본 모델 `openai/gpt-oss-20b` |
 | DART_API_KEY | 선택 사항. 연간 확정 실적의 CFS/OFS 원금액 대조 |
 | DB_HOST 등 DB_* | 선택적 MariaDB. 빈 DB_HOST는 메모리 모드 |
 
-키가 없으면 기본 용어 등 규칙 답변은 가능하지만 생성 답변을 보장하지 않습니다. 금융 자료 수집은 기존 네이버 증권 조회 경로이며, 조회 실패를 가짜 성공으로 대체하지 않습니다. DATA_MODE, APP_URL, NAVER_CLIENT_ID/SECRET은 현재 Python 제품 설정이 아니므로 예시에서 제거했습니다.
+Gemini 키가 비어 있거나 호출 오류·사용량 제한·근거 검증 실패가 있으면 설정된 Groq를 사용합니다. Gemini의 콘텐츠 정책 차단은 Groq 호출을 생략하고 앱의 대체 경로로 처리합니다. 두 모델에서 사용할 수 있는 답변을 얻지 못하면 확인된 정보나 안내를 표시합니다. `/api/health`에서는 두 공급자의 모델과 키 설정 여부를 확인할 수 있습니다.
 
-포트가 사용 중이면 안내 후 실행을 중단합니다. 다른 프로세스를 강제로 종료하지 않습니다. 포트를 바꾸려면 `.env`의 NICEGUI_PORT를 수정하거나 실행 터미널의 환경 변수를 설정합니다.
+금융 자료는 네이버 증권에서 조회하며 실패 시 자료 상태를 표시합니다. 이전 설정인 DATA_MODE, APP_URL, NAVER_CLIENT_ID/SECRET은 현재 Python 실행 경로에서 사용하지 않습니다.
+
+포트가 사용 중이면 실행 배치 창에 오류가 표시되고 키 입력을 기다립니다. 먼저 기본 주소가 열리는지 확인합니다. 이전 앱이 실행 중이라면 해당 서버 창에서 `Ctrl+C`로 종료한 뒤 배치를 다시 실행합니다. 별도 앱을 함께 실행하려면 `.env` 또는 실행 터미널에서 `NICEGUI_PORT`를 다르게 지정합니다.
 
 MariaDB는 담당자가 구성한 스키마가 필요합니다. 메모리 모드의 대화·분석 결과는 서버 종료 시 소실됩니다. Git에서 제거한 예전 SQLite 파일은 로컬 보관 자료이며 현재 앱이 자동 사용하는 저장소가 아닙니다. 키·실제 DB·대화 원문을 저장소에 올리지 않습니다.
 

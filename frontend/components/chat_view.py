@@ -8,23 +8,30 @@ Implements the 5-Stage User Flow with Real-Data-First UX:
 5. Follow-up Suggestion Chips for Multi-turn Loop
 """
 from __future__ import annotations
+from html import escape
 from typing import Any, Callable, Dict, List, Optional
 import logging
+import re
 try:
     from nicegui import ui
 except ImportError:
     ui = None  # type: ignore[assignment]
 from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
-from backend.services.answer_presentation import build_comparison_table_view, partition_turn_sources
-from backend.services.attachment_service import (
-    ATTACHMENT_GROQ_NOTICE,
+from backend.services.chat.industry_context import INDUSTRY_FOCUS
+from backend.services.chat.answer_presentation import build_comparison_table_view, partition_turn_sources
+from backend.services.chat.answer_requirements import extract_answer_requirements, news_answer_layout
+from backend.services.documents.attachment_service import (
+    DEFAULT_EMPTY_PROMPT_WITH_ATTACHMENT,
+    ATTACHMENT_PROVIDER_NOTICE,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENT_COUNT,
     truncation_chip_suffix,
     validate_and_decode_attachment,
 )
-from backend.services.orchestrator import process_chat_message
-from backend.services.market_brief import MARKET_INTENTS, WORLD_BRIEF_PROMPT
+from backend.services.chat.orchestrator import process_chat_message
+from backend.services.market.market_brief import MARKET_INTENTS, WORLD_BRIEF_PROMPT
+from backend.services.chat.question_scope import WEATHER_FORECAST_URL
+from frontend.components.market_cards import render_market_issue, render_market_links
 from db.repositories import conversation_repo
 from uuid import uuid4
 
@@ -79,6 +86,69 @@ def _display_answer_sections(msg: Dict[str, Any]) -> List[Dict[str, str]]:
             "text": text,
         })
     return sorted(sections, key=lambda section: section["role"] != "conclusion")
+
+
+def _linked_news_cards(cards: Any, sources: list[dict]) -> list[tuple[str, dict]]:
+    """Resolve one verified source for each card, including stories from the same outlet."""
+    if not isinstance(cards, list) or not cards:
+        return []
+    by_id = {source["sourceId"]: source for source in sources if source.get("sourceId") and source.get("type") == "news"}
+    linked = []
+    for card in cards:
+        if not isinstance(card, dict) or not isinstance(card.get("sourceId"), str):
+            return []
+        source = by_id.get(card["sourceId"])
+        summary = card.get("summary")
+        if not source or not isinstance(summary, str) or not summary.strip():
+            return []
+        linked.append((summary, source))
+    return linked
+
+
+def _linked_industry_presentation(
+    presentation: Any, sources: list[dict],
+) -> tuple[str, list[tuple[str, str, list[dict], dict]], str] | None:
+    """Keep each discovery claim with its sources or fall back to the saved text."""
+    if not isinstance(presentation, dict):
+        return None
+    overview = presentation.get("overview", "")
+    limitation = presentation.get("limitation", "")
+    raw_items = presentation.get("items")
+    if not isinstance(overview, str) or not isinstance(limitation, str) or not isinstance(raw_items, list):
+        return None
+
+    by_id = {source["sourceId"]: source for source in sources if source.get("sourceId")}
+    items = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            return None
+        company, explanation, source_ids = item.get("company"), item.get("text"), item.get("sourceIds")
+        if (not isinstance(company, str) or not company.strip()
+                or not isinstance(explanation, str) or not explanation.strip()
+                or not isinstance(source_ids, list) or not source_ids
+                or not all(isinstance(source_id, str) and source_id in by_id for source_id in source_ids)):
+            return None
+        # One document may supply the business description AND a production table.
+        # Group its button per company while retaining the individual cited passages.
+        groups = {}
+        for source_id in dict.fromkeys(source_ids):
+            source = by_id[source_id]
+            groups.setdefault(source.get("url") or source_id, []).append(source)
+        linked = []
+        for group in groups.values():
+            passages = list(dict.fromkeys(s["snippet"] for s in group if s.get("snippet")))
+            linked.append({**group[0], "snippet": "\n\n".join(passages)} if len(passages) > 1 else group[0])
+        listing = item.get("listing")
+        if not (isinstance(listing, dict) and isinstance(listing.get("name"), str) and listing["name"].strip()
+                and isinstance(listing.get("activity"), str) and listing["activity"].strip()
+                and isinstance(listing.get("ticker"), str) and re.fullmatch(r"\d{6}", listing["ticker"])
+                and company in (listing["name"], f"{listing['name']} ({listing['ticker']})")):
+            listing = {}
+        items.append((company.strip(), explanation.strip(), linked, listing))
+
+    if not (overview.strip() or items or limitation.strip()):
+        return None
+    return overview.strip(), items, limitation.strip()
 
 
 def _reading_blocks(msg: Dict[str, Any]) -> list[dict[str, Any]]:
@@ -228,8 +298,8 @@ class ChatViewController:
     def note_upload_rejected(self) -> None:
         kb = MAX_ATTACHMENT_BYTES // 1024
         self.attachment_notice = (
-            f"파일은 한 번에 최대 {MAX_ATTACHMENT_COUNT}개, 각 {kb}KB까지만 업로드됩니다. "
-            "한도를 넘는 파일은 전송 전에 제외되었습니다."
+            f"첨부하지 못한 파일이 있습니다. TXT·MD 형식과 최대 {MAX_ATTACHMENT_COUNT}개, "
+            f"파일당 {kb}KB 제한을 확인해 주세요."
         )
         self.render_bottom_attachment_bar()
         self.render_stream()
@@ -311,7 +381,7 @@ class ChatViewController:
                                 icon="close",
                                 on_click=lambda _, i=idx: self.remove_pending_attachment(i),
                             ).props("flat round dense size=xs").classes("text-slate-400 hover:text-slate-700")
-                ui.label(ATTACHMENT_GROQ_NOTICE).classes("text-[11px] text-slate-500")
+                ui.label(ATTACHMENT_PROVIDER_NOTICE).classes("text-[11px] text-slate-500")
             if self.attachment_notice:
                 ui.label(self.attachment_notice).classes("text-[11px] font-medium text-[#008e96]")
 
@@ -320,7 +390,7 @@ class ChatViewController:
             return
         prompt = (text if text is not None else (self.input_field.value if self.input_field else "")).strip()
         if not prompt and self.pending_attachments:
-            prompt = "첨부한 문서를 요약해줘"
+            prompt = DEFAULT_EMPTY_PROMPT_WITH_ATTACHMENT
         if not prompt:
             return
         if self.input_field and text is None:
@@ -376,7 +446,6 @@ class ChatViewController:
                     "content": str(resp["error"]),
                     "intent": "general",
                 })
-                self.render_stream()
                 return
             self.conversation_id = resp["conversationId"]
             self.context = resp["context"]
@@ -387,7 +456,6 @@ class ChatViewController:
 
             self.messages.append(ai_msg)
             self.render_context_bar()
-            self.render_stream()
 
             # Open canvas automatically ONLY if explicitly requested ("차트", "캔버스") or if canvas is already open
             canvas_already_open = bool(self.is_canvas_visible and self.is_canvas_visible())
@@ -436,6 +504,14 @@ class ChatViewController:
         if not self.context_bar:
             return
         self.context_bar.clear()
+        industry = self.context.get(INDUSTRY_FOCUS) or {}
+        if industry.get("request"):
+            topic = industry["request"]["topic"]
+            self.context_bar.set_visibility(True)
+            with self.context_bar:
+                ui.icon("bookmark", size="15px").classes("text-[#008e96]")
+                ui.label(f"현재 탐색 주제: {topic}").classes("text-xs font-bold text-slate-700 break-words")
+            return
         theme_id = self.context.get("themeId")
         comp_ids = self.context.get("companyIds") or []
         if not theme_id and not comp_ids:
@@ -490,7 +566,7 @@ class ChatViewController:
             if self.is_loading:
                 with ui.row().classes("items-center gap-2.5 p-4 rounded-2xl bg-white border border-slate-200 my-2"):
                     ui.spinner(size="sm", color="teal")
-                    ui.label("질문에 필요한 시세·재무·뉴스 자료를 확인하고 있습니다...").classes(
+                    ui.label("답변을 준비하고 있습니다…").classes(
                         "text-xs font-medium text-slate-600"
                     )
 
@@ -538,7 +614,7 @@ class ChatViewController:
                     )
 
             with ui.row().classes("w-full justify-end mt-1.5 mb-7 px-1"):
-                ui.label("Enter 전송 · Shift+Enter 줄바꿈").classes("text-[11px] text-slate-400")
+                ui.label("Enter로 전송").classes("text-[11px] text-slate-400")
 
             # Section Header & 2x2 Quick-Start Question Grid (Recommendation Set A)
             with ui.row().classes("w-full items-baseline gap-2 mb-3 px-0.5"):
@@ -592,33 +668,85 @@ class ChatViewController:
             "clarify": ("분석 대상 기업 확인", "bg-slate-100 text-slate-700 border-slate-300"),
         }
         b_label, b_cls = intent_badge_map.get(intent, ("AI 금융 분석", "bg-slate-100 text-slate-700"))
-        if msg.get('responseMode') == 'company_roles':
+        response_mode = msg.get('responseMode') or saved_result.get('responseMode') or ''
+        if response_mode == "industry_discovery" and (not self.messages or self.messages[-1] is not msg):
+            suggestions = []
+        industry_presentation = (
+            _linked_industry_presentation(msg.get("industryPresentation"), sources)
+            if response_mode == "industry_discovery" else None
+        )
+        performance_key = {"annual_results": "annualResults", "quarterly_results": "quarterlyResults"}.get(response_mode)
+        performance = (msg.get(performance_key) or saved_result.get(performance_key)) if performance_key else None
+        is_company_news = response_mode in {"company_news", "news_refresh", "news_direct", "news_facts", "news_original"}
+        news_items = msg.get("newsCards") or saved_result.get("newsCards")
+        news_cards = _linked_news_cards(news_items, sources) if is_company_news else []
+        news_fact_groups = (msg.get("newsFactGroups") or saved_result.get("newsFactGroups") or []) if response_mode == "news_facts" else []
+        if response_mode == 'company_roles':
             b_label = '기업별 사업 역할'
+        elif is_company_news:
+            b_label = '기업 소식'
+        elif response_mode in {"profitability", "profitability_cause"}:
+            b_label = '수익성 비교'
+        elif response_mode == "business_roles":
+            b_label = '기업 사업 소개'
+        elif response_mode == "industry_discovery":
+            b_label = "기업 탐색"
+        elif response_mode == "valuation_reading":
+            b_label = '기업 지표 해석'
+        elif response_mode == "quote_lookup":
+            b_label = "시세·지표 조회"
+        elif response_mode == "price_trend":
+            b_label = '주가 흐름'
+        elif response_mode == "industry_impact":
+            b_label = '산업 영향'
+        elif performance_key:
+            b_label = '분기 실적' if response_mode == "quarterly_results" else '연간 실적'
 
         with ui.card().classes(
             "w-full p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-none my-2 flex flex-col gap-4"
         ):
-            # Card Header: Intent Badge + Live Status Badge + Open Canvas Button
-            with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
-                with ui.row().classes("items-center gap-2"):
-                    ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
-                    if live_quotes:
-                        live_badge_text = "기업 사업개요 · 실시간 시세 연동" if intent == "explore" else "네이버 증권 조회 자료"
-                        ui.label(live_badge_text).classes(
-                            "text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200"
+            if industry_presentation is None:
+                # Card Header: Intent Badge + Live Status Badge + Open Canvas Button
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
+                        if live_quotes and not performance_key:
+                            live_badge_text = "네이버 증권 조회 자료"
+                            ui.label(live_badge_text).classes(
+                                "text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            )
+                    if (canvas_available and result_obj and intent != "explore" and response_mode != "news_original"
+                            and (performance is None or performance.get("rows"))):
+                        ui.button(
+                            "재무 차트 보기" if performance else "상세 캔버스 열기",
+                            icon="analytics",
+                            on_click=lambda _, ro=result_obj, tab=msg.get("preferredCanvasTab"): self.on_open_canvas(ro, tab),
+                        ).props("outline dense no-caps").classes(
+                            "text-xs font-bold text-[#008e96] border-teal-300 hover:bg-teal-50 px-3 py-1 rounded-lg"
                         )
-                if canvas_available and result_obj and intent != "explore":
-                    ui.button(
-                        "상세 캔버스 열기",
-                        icon="analytics",
-                        on_click=lambda _, ro=result_obj, tab=msg.get("preferredCanvasTab"): self.on_open_canvas(ro, tab),
-                    ).props("outline dense no-caps").classes(
-                        "text-xs font-bold text-[#008e96] border-teal-300 hover:bg-teal-50 px-3 py-1 rounded-lg"
-                    )
 
             # Sections are already grounded by the service. Keep legacy text
             # rendering only when the optional contract is absent or invalid.
-            if reading_blocks:
+            if performance:
+                self._render_performance(performance, label=b_label)
+            elif news_fact_groups:
+                with ui.column().classes("w-full min-w-0 gap-3"):
+                    for group in news_fact_groups:
+                        with ui.column().classes("w-full min-w-0 gap-1.5"):
+                            ui.label(group["title"]).classes("text-sm font-semibold text-slate-900")
+                            for item in group["items"]:
+                                ui.label(item).classes("answer-body text-slate-800 whitespace-pre-line")
+            elif news_cards:
+                layout = msg.get("newsLayout") or saved_result.get("newsLayout")
+                if layout not in {"prose", "list", "cards"}:
+                    question = msg.get("question") or saved_result.get("question") or ""
+                    layout = news_answer_layout(extract_answer_requirements(question), len(news_cards))
+                headings = {item["sourceId"]: item["heading"] for item in news_items if isinstance(item.get("heading"), str)}
+                self._render_company_news(news_cards, headings, layout,
+                                          msg.get("newsCoverageNote") or saved_result.get("newsCoverageNote") or "")
+            elif industry_presentation is not None:
+                self._render_industry_answer(*industry_presentation)
+            elif reading_blocks:
                 with ui.column().classes('answer-reading w-full gap-4'):
                     for block in reading_blocks:
                         kind = block['kind']
@@ -661,7 +789,8 @@ class ChatViewController:
                         )
 
             # Single-Company Analyze / Evaluate: Compact Inline KPI Strip (계획02 P02-04 & 계획03 P03-03)
-            if (intent in ("analyze", "evaluate") and len(companies) == 1
+            if (intent in ("analyze", "evaluate") and len(companies) == 1 and not is_company_news
+                    and not performance_key and response_mode not in {"business_roles", "valuation_reading", "price_trend", "quote_lookup"}
                     and (msg.get("generationMeta") or {}).get("reason") != "calculated_financial_change"
                     and (bool(live_quotes) or intent == "evaluate" or not has_section_financial_details)):
                 c0 = companies[0]
@@ -672,7 +801,8 @@ class ChatViewController:
                             q0_avail = bool(q0.get("quoteAvailable", q0.get("currentPrice") not in (None, "", "-", "0")))
                             per_kpi_str = q0.get("perDisplay") or q0.get("per", "-")
                             with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
-                                ui.label(f"{c0['name']} ({q0.get('ticker', '-')}) 현재가").classes("text-[11px] text-slate-500")
+                                quote_label = q0.get("quoteLabel") or "조회 시세"
+                                ui.label(f"{c0['name']} ({q0.get('ticker', '-')}) · {quote_label}").classes("text-[11px] text-slate-500")
                                 ui.label(
                                     f"{q0['currentPrice']}원 ({q0.get('changeRate', '-')})" if q0_avail else "현재가 미확인"
                                 ).classes("text-xs font-bold text-slate-900")
@@ -717,11 +847,18 @@ class ChatViewController:
                             ui.label(card_desc).classes(
                                 "text-[11px] text-slate-700 font-medium leading-snug"
                             )
+                            business_source = next((source for source in sources
+                                                    if c.get("businessSourceId")
+                                                    and c["businessSourceId"] == source.get("sourceId")), None)
+                            if business_source:
+                                ui.button("사업 근거", icon="verified_user").props("flat dense no-caps").classes(
+                                    "text-[11px] text-teal-700"
+                                ).on("click.stop", lambda _, so=business_source: self.on_open_source(so))
                             if q:
                                 q_avail = bool(q.get("quoteAvailable", q.get("currentPrice") not in (None, "", "-", "0")))
                                 price_txt = f"{q['currentPrice']}원 ({q.get('changeRate', '-')})" if q_avail else "현재가 미확인"
                                 ui.label(
-                                    f"실시간 시세: {price_txt} · 시총 {q.get('marketCap', '-')}"
+                                    f"{q.get('quoteLabel') or '조회 시세'} · {price_txt} · 시총 {q.get('marketCap', '-')}"
                                 ).classes("text-[11px] font-semibold text-[#008e96] pt-0.5")
 
             # Compare Mode: 3-Column Comparison Metrics Table (P03-UI1 ~ P03-UI4)
@@ -732,7 +869,7 @@ class ChatViewController:
                     live_quotes=live_quotes,
                     companies=companies,
                 )
-                if intent == "compare" and comparison
+                if intent == "compare" and comparison and not is_company_news and response_mode not in {"profitability", "profitability_cause", "business_roles"}
                 else None
             )
             if table_view and table_view.get("rows"):
@@ -742,8 +879,6 @@ class ChatViewController:
                         ui.label(table_view["scopeCaption"]).classes(
                             "text-[11px] font-medium text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md"
                         )
-                    if table_view.get("basisCaption"):
-                        ui.label(table_view["basisCaption"]).classes("text-[11px] text-slate-500")
                     if table_view.get("quoteCaption"):
                         ui.label(table_view["quoteCaption"]).classes("text-xs text-slate-600")
 
@@ -769,25 +904,36 @@ class ChatViewController:
                             )
 
             # Sources Bar with Distinct Per-Company/Document Labels & Turn-Scope Distinction (UI01 / P08-V5)
-            if sources:
+            if performance:
+                source_ids = performance.get("sourceIds") or []
+                sources = [source for source in sources if source.get("sourceId") in source_ids]
+
+            if sources and not news_cards and industry_presentation is None:
                 used_sources, extra_sources = partition_turn_sources({
                     "sources": sources,
                     "content": msg.get("content", ""),
                     "question": (result_obj or {}).get("question") or msg.get("question") or "",
                     "answerSections": msg.get("answerSections") or [],
                     "comparison": comparison,
+                    "newsSourceIds": msg.get("newsSourceIds", saved_result.get("newsSourceIds")),
                 })
                 with ui.row().classes("w-full items-center gap-1.5 pt-2 border-t border-slate-100 flex-wrap"):
                     ui.label("근거 출처:").classes("text-[11px] font-bold text-slate-400 mr-1")
-                    seen_labels = set()
-                    for s in used_sources[:4]:
+                    seen_sources = set()
+                    for s in used_sources if response_mode == "industry_discovery" else used_sources[:4]:
                         badge_label = (
+                            {"financial_statement": "네이버 증권 재무 자료", "official": "OpenDART 사업보고서"}.get(s.get("type"))
+                            if performance else None
+                        ) or (
                             s.get("shortLabel")
                             or f"{s.get('companyName', '') + ' · ' if s.get('companyName') else ''}{s.get('title', s.get('publisher', '출처'))} ({s.get('date', '-')})"
                         )
-                        if badge_label in seen_labels:
+                        if s.get("type") == "news" and s.get("title") and response_mode != "industry_discovery":
+                            badge_label = s["title"]
+                        source_key = s.get("sourceId") or s.get("url") or badge_label
+                        if source_key in seen_sources:
                             continue
-                        seen_labels.add(badge_label)
+                        seen_sources.add(source_key)
                         ui.button(
                             badge_label,
                             icon="verified_user",
@@ -804,28 +950,162 @@ class ChatViewController:
             if suggestions:
                 with ui.row().classes("w-full flex-wrap gap-1.5 pt-1"):
                     for sug in suggestions:
+                        if response_mode == "out_of_scope" and sug.get("url") == WEATHER_FORECAST_URL:
+                            ui.link(sug["label"], WEATHER_FORECAST_URL, new_tab=True).classes(
+                                "inline-flex items-center text-xs font-medium text-[#008e96] "
+                                "rounded-full border border-teal-200 hover:bg-teal-50 px-3 py-1"
+                            )
+                            continue
                         ui.button(
-                            sug.get("text", ""),
+                            sug.get("label") or sug.get("text", ""),
                             icon="chat_bubble_outline",
                             on_click=lambda _, stext=sug.get("text", ""): self.send_prompt(stext),
                         ).props("outline dense no-caps").classes(
                             "text-xs font-medium text-[#008e96] border-teal-200 hover:bg-teal-50 px-3 py-1 rounded-full"
                         )
 
+    def _render_industry_answer(
+        self, overview: str, items: list[tuple[str, str, list[dict], dict]], limitation: str,
+    ) -> None:
+        body_classes = "answer-body w-full min-w-0 text-slate-800 whitespace-pre-line break-words"
+        if overview:
+            ui.label(overview).classes(body_classes)
+        if items:
+            is_list = len(items) > 1
+            listing_cards = all(listing for _, _, _, listing in items)
+            container = (
+                ui.element("div").classes("grid w-full min-w-0 gap-2 grid-cols-1" + (" sm:grid-cols-2" if is_list else ""))
+                if listing_cards else
+                ui.element("ul").classes("w-full min-w-0 list-disc space-y-3 pl-5")
+                if is_list else ui.column().classes("w-full min-w-0 gap-2")
+            )
+            with container:
+                for company, explanation, sources, listing in items:
+                    entry = (ui.card().classes("w-full min-w-0 p-3 sm:p-4 border border-slate-200 bg-slate-50/60 rounded-xl shadow-none gap-2")
+                             if listing_cards else ui.element("li" if is_list else "div").classes("w-full min-w-0"))
+                    with entry:
+                        sentence = explanation
+                        if listing_cards:
+                            with ui.row().classes("items-baseline gap-2 flex-wrap"):
+                                ui.label(listing["name"]).classes("font-semibold text-slate-900")
+                                ui.label(listing["ticker"]).classes("text-xs text-slate-500")
+                                ui.label(listing["activity"]).classes("text-xs text-slate-700")
+                                ui.button("상세 분석", on_click=lambda _, code=listing["ticker"]:
+                                          self.send_prompt(f"{code} 현재 주가와 실적 분석해줘")).props("flat dense no-caps").classes(
+                                    "ml-auto text-xs text-teal-800"
+                                )
+                        elif company.casefold() not in explanation.casefold():
+                            sentence = f"{company} · {explanation}"
+                        ui.label(sentence).classes(body_classes)
+                        with ui.row().classes("w-full min-w-0 flex-wrap gap-1"):
+                            for source in sources:
+                                title = str(source.get("title") or "").strip()
+                                publisher = str(source.get("publisher") or "").strip()
+                                label = " · ".join(dict.fromkeys(value for value in (publisher, title) if value))
+                                button = ui.button(
+                                    label or "근거 자료", icon="link",
+                                    on_click=lambda _, value=source: self.on_open_source(value),
+                                )
+                                button.props("flat dense no-caps align=left").classes(
+                                    "max-w-full text-left text-xs font-medium text-teal-800 px-1"
+                                ).style("white-space: normal; overflow-wrap: anywhere")
+        if limitation and limitation != overview:
+            ui.label(limitation).classes(body_classes)
+
+    def _render_company_news(self, items: list[tuple[str, dict]], headings: dict[str, str], layout: str, coverage_note: str) -> None:
+        companies = {source.get("companyName") for _, source in items if source.get("companyName")}
+        container = ui.element("ol").classes("news-summary-list w-full min-w-0 list-decimal pl-5 space-y-2") if layout == "list" else ui.column().classes("w-full min-w-0 gap-3")
+        with container:
+            for summary, source in items:
+                if layout == "cards":
+                    with ui.card().classes("news-issue-card w-full min-w-0 p-3 sm:p-4 rounded-xl bg-slate-50/60 border border-slate-200 shadow-none gap-2"):
+                        heading = headings.get(source.get("sourceId")) or source.get("title")
+                        if heading:
+                            ui.label(heading).classes("text-sm font-semibold text-slate-900 break-words")
+                        ui.label(summary).classes("answer-body text-slate-900 whitespace-pre-line break-words w-full min-w-0")
+                        self._render_news_source_link(source)
+                else:
+                    with ui.element("li" if layout == "list" else "p").classes("answer-body news-summary-item text-slate-900 min-w-0 break-words"):
+                        name = source.get("companyName")
+                        if len(companies) > 1 and name and name not in summary:
+                            ui.html(escape(f"{name} · "), tag="strong").classes("font-semibold")
+                        ui.html(escape(summary), tag="span")
+                        self._render_news_source_link(source)
+        if coverage_note:
+            ui.label(coverage_note).classes("answer-body text-slate-600 break-words w-full")
+
+    def _render_news_source_link(self, source: dict) -> None:
+        publisher = str(source.get("publisher") or "기사 출처").removesuffix(" (뉴스 요약)")
+        date = source.get("date")
+        source_label = f"{publisher} · {date}" if date else publisher
+        source_button = ui.button(source_label, icon="link", on_click=lambda _, value=source: self.on_open_source(value))
+        source_button.props("flat dense no-caps").classes("text-xs font-medium text-teal-800 px-1 ml-1 align-baseline")
+        if source.get("title"):
+            source_button.tooltip(source["title"])
+
+    def _render_performance(self, results: Dict[str, Any], *, label: str) -> None:
+        with ui.column().classes("annual-results w-full min-w-0 gap-3"):
+            if context := results.get("context"):
+                ui.label(context).classes("text-xs font-medium text-slate-600")
+            ui.label(results["headline"]).classes("text-base sm:text-lg font-semibold text-slate-900 leading-relaxed")
+            if rows := results.get("rows"):
+                columns = results["columns"]
+                with ui.element("div").classes("w-full min-w-0 overflow-x-auto rounded-xl border border-slate-200"):
+                    table = ui.element("table").classes(
+                        "w-full table-fixed border-collapse text-xs sm:text-sm"
+                    ).props(f'aria-label="{label} 비교"')
+                    if len(columns) > 4:
+                        table.style(f"min-width: {len(columns) * 94}px")
+                    with table:
+                        with ui.element("thead").classes("bg-slate-50 text-slate-600"):
+                            with ui.element("tr"):
+                                for i, label in enumerate(columns):
+                                    align = "text-left" if i == 0 else "text-right"
+                                    with ui.element("th").props("scope=col").classes(
+                                        f"px-2 sm:px-4 py-3 align-middle font-medium {align}"
+                                    ):
+                                        ui.label(label).classes("block break-keep")
+                        with ui.element("tbody"):
+                            for row in rows:
+                                with ui.element("tr").classes("border-t border-slate-100"):
+                                    with ui.element("th").props("scope=row").classes(
+                                        "text-left px-2 sm:px-4 py-3 font-medium text-slate-700"
+                                    ):
+                                        ui.label(row[0]).classes("block break-keep")
+                                    for value in row[1:]:
+                                        with ui.element("td").classes(
+                                            "text-right px-2 sm:px-4 py-3 text-slate-900 tabular-nums"
+                                        ):
+                                            ui.label(value).classes("block break-keep [overflow-wrap:anywhere]")
+            if explanation := results.get("interpretation"):
+                ui.label(explanation).classes("text-sm text-slate-800 leading-relaxed")
+            if note := results.get("basisNote"):
+                ui.label(note).classes("text-xs text-slate-600 leading-relaxed")
+            if missing := results.get("missingNote"):
+                ui.label(missing).classes("text-sm text-slate-700 leading-relaxed")
+
     def _render_market_summary(self, summary: Dict[str, Any]) -> None:
         with ui.card().classes("market-brief-card w-full p-4 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-none my-2 gap-3"):
-            ui.label("국내 증시 주요 이슈").classes("text-xl font-bold text-slate-900")
-            if summary.get("metrics"):
-                ui.label(summary["metrics"]).classes(
-                    "text-sm font-medium text-slate-600 whitespace-pre-line tabular-nums"
-                )
-            for line in summary.get("lines", []):  # Earlier saved summaries.
-                ui.label(line).classes("answer-body text-slate-800 break-keep")
-            self._render_market_links(summary["sources"])
-            if summary.get("lead"):
-                ui.label(summary["lead"]).classes("answer-body text-slate-600")
-            for issue in summary.get("issues", []):
-                self._render_market_issue(issue, framed=True)
+            ui.label(summary.get("title", "국내 증시 주요 이슈")).classes("text-xl font-bold text-slate-900")
+            if (compact_lines := summary.get("compactLines")) is not None:
+                for line in compact_lines:
+                    ui.label(line).classes("answer-body text-slate-800 break-keep")
+                render_market_links(summary.get("compactSources", summary["sources"]))
+            else:
+                if summary.get("metrics"):
+                    ui.label(summary["metrics"]).classes(
+                        "text-sm font-medium text-slate-600 whitespace-pre-line tabular-nums"
+                    )
+                for line in summary.get("lines", []):  # Earlier saved summaries.
+                    ui.label(line).classes("answer-body text-slate-800 break-keep")
+                render_market_links(summary["sources"])
+                if summary.get("lead"):
+                    ui.label(summary["lead"]).classes("answer-body text-slate-600")
+                if not summary.get("compactRepeat"):
+                    for issue in summary.get("issues", []):
+                        render_market_issue(issue, framed=True)
+            if summary.get("sourcesOnly"):
+                return
             with ui.row().classes("w-full items-center flex-wrap gap-2 pt-3 border-t border-slate-100"):
                 ui.label("세계 증시 브리핑도 알려드릴까요?").classes("text-sm text-slate-600")
                 ui.button(
@@ -836,33 +1116,11 @@ class ChatViewController:
                     "text-xs rounded-full px-3 py-1 text-teal-700 hover:bg-teal-50"
                 )
 
-    @staticmethod
-    def _render_market_links(sources: List[Dict[str, str]]) -> None:
-        if sources:
-            with ui.row().classes("w-full flex-wrap gap-2 mt-1"):
-                for source in sources:
-                    ui.link(source["label"], source["url"], new_tab=True).classes(
-                        "text-xs font-medium rounded-full border border-slate-200 px-2.5 py-1 "
-                        "text-slate-600 no-underline hover:text-teal-800 hover:bg-teal-50"
-                    )
-
     def _render_market_brief(self, brief: Dict[str, Any]) -> None:
         with ui.card().classes("market-brief-card w-full p-4 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-none my-2 gap-4"):
-            ui.label("세계 증시 브리핑").classes("text-xl font-bold text-slate-900")
+            ui.label(brief.get("title", "세계 증시 브리핑")).classes("text-xl font-bold text-slate-900")
             if brief["lead"]:
                 ui.label(brief["lead"]).classes("answer-body text-slate-600")
+            render_market_links(brief.get("sources", []))
             for issue in brief["issues"]:
-                self._render_market_issue(issue)
-
-    def _render_market_issue(self, issue: Dict[str, Any], *, framed: bool = False) -> None:
-        frame = "border rounded-xl p-3.5 sm:p-4 bg-slate-50/50" if framed else "border-t pt-4"
-        with ui.element("section").classes(f"w-full border-slate-200 flex flex-col gap-2 {frame}"):
-            ui.label(issue["region"]).classes("text-xs font-bold text-teal-800")
-            ui.label(issue["title"]).classes("text-base sm:text-lg font-bold text-slate-900 break-keep")
-            if issue["metrics"]:
-                ui.label(issue["metrics"]).classes(
-                    "text-sm font-medium leading-relaxed text-slate-700 whitespace-pre-line tabular-nums"
-                )
-            if issue["analysis"]:
-                ui.label(issue["analysis"]).classes("answer-body text-slate-700 break-keep")
-            self._render_market_links(issue["sources"])
+                render_market_issue(issue)

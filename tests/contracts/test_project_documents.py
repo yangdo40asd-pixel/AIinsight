@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from backend.services import project_docs
+from backend.services.documents import project_docs
 
 
 class ProjectDocumentsTests(unittest.TestCase):
@@ -19,15 +19,14 @@ class ProjectDocumentsTests(unittest.TestCase):
         self.assertIn('[사이트](https://example.com)', content)
         self.assertIn('목차', content)
 
-    def test_public_documents_exist_and_exclude_agent_and_archived_plans(self):
+    def test_public_documents_exist_and_exclude_internal_material(self):
         docs = project_docs.get_project_docs()
         self.assertEqual(len(docs), len(project_docs.PUBLIC_DOCUMENTS))
         self.assertEqual(len({doc['id'] for doc in docs}), len(docs))
         for doc in docs:
             self.assertTrue(doc['content'].strip())
-            self.assertNotIn('history/', doc['path'])
-            self.assertNotIn('plans/', doc['path'])
-            self.assertNotIn('AGENTS', doc['path'])
+            for internal_path in ('history/', 'plans/', 'reviews/', 'design/agent/', '.agents/', 'AGENTS'):
+                self.assertNotIn(internal_path, doc['path'])
 
     def test_missing_document_is_visible_to_maintainers(self):
         with tempfile.TemporaryDirectory() as directory:

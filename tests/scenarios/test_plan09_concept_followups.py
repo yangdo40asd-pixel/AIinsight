@@ -1,7 +1,7 @@
 """Concept meaning and conversation continuity; no provider or financial API calls."""
 import unittest
 
-from backend.services.term_glossary import is_concept_follow_up, resolve_concept_entry
+from backend.services.chat.term_glossary import is_concept_follow_up, resolve_concept_entry
 
 
 class ConceptFollowUpTests(unittest.TestCase):

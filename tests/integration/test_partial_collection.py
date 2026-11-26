@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from backend.adapters.market_client import _MARKET_CACHE, _build_live_snapshot, fetch_live_market_data
-from backend.services.excel_exporter import build_report_rows
-from backend.services.financial_service import calculate_financial_summary
-from backend.services.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
+from backend.services.documents.excel_exporter import build_report_rows
+from backend.services.finance.financial_service import calculate_financial_summary
+from backend.services.chat.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
 from frontend.components.canvas_panel import CanvasPanelController
 from frontend.components.chat_view import ChatViewController
 
@@ -211,7 +211,7 @@ class PartialCollectionTests(unittest.TestCase):
             # Simulate expired partial cache followed by full quote recovery
             _MARKET_CACHE["005930"] = {"data": partial_snap, "expires_at": 0.0}
 
-            async def fake_fetch_json(url, timeout=3.5):
+            async def fake_fetch_json(url, timeout=3.5, *, client=None):
                 if "/basic" in url:
                     return {"stockName": "삼성전자", "closePrice": "61,000", "compareToPreviousClosePrice": "1,000", "fluctuationsRatio": "1.67"}
                 return None
@@ -240,8 +240,8 @@ class PartialCollectionTests(unittest.TestCase):
                 "missingSections": ["quote", "financials"],
                 "collectionIssues": ["quote", "financials"],
             }
-            with patch("backend.services.orchestrator.plan_evidence", AsyncMock(return_value=ev)), \
-                 patch("backend.services.orchestrator.generate_groq_response", AsyncMock(return_value=None)):
+            with patch("backend.services.chat.orchestrator.plan_evidence", AsyncMock(return_value=ev)), \
+                 patch("backend.services.chat.orchestrator.generate_response", AsyncMock(return_value=None)):
                 out = await process_chat_message("삼성전자 최근 소식과 현황 알려줘")
                 self.assertEqual(out["message"]["missingSections"], ["quote", "financials"])
                 self.assertEqual(out["result"]["missingSections"], ["quote", "financials"])

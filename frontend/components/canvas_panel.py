@@ -15,14 +15,17 @@ try:
     from nicegui import ui
 except ImportError:
     ui = None  # type: ignore[assignment]
-from backend.services.result_data import (
+from backend.services.finance.result_data import (
     annual_financial_rows,
     build_financial_chart_options,
     is_forecast_row,
+    percent_value,
     resolve_company_view,
     select_chart_financial_rows,
+    select_price_history,
+    source_http_url,
 )
-from backend.services.basis_presentation import basis_label, basis_sources_caption
+from backend.services.finance.basis_presentation import basis_label
 from backend.adapters.market_client import quote_change_fields
 
 METRIC_TOOLTIPS: Dict[str, str] = {
@@ -52,6 +55,14 @@ class CanvasPanelController:
         self.current_result = result
         self.selected_company_idx = 0
         self.active_tab = preferred_tab or result.get("preferredCanvasTab") or "financials"
+        if result.get("quarterlyResults"):
+            self.fin_mode = "quarter"
+            self.include_forecast = False
+        elif result.get("annualResults"):
+            self.fin_mode = "annual"
+            self.include_forecast = False
+        if result.get("preferredPricePeriod"):
+            self.price_period = result["preferredPricePeriod"]
         if self.root_box:
             self.root_box.set_visibility(True)
         self.render()
@@ -185,7 +196,7 @@ class CanvasPanelController:
                 elif self.active_tab == "financials":
                     self._render_financials_tab(target_comp, quote, active_data)
                 else:
-                    self._render_news_tab(target_comp, active_data, res)
+                    self._render_news_tab(target_comp, active_data)
 
     def _render_price_tab(
         self,
@@ -201,6 +212,8 @@ class CanvasPanelController:
                 with ui.row().classes("w-full items-baseline justify-between flex-wrap gap-2"):
                     with ui.row().classes("items-baseline gap-2.5"):
                         if quote_available:
+                            if quote.get("quoteLabel"):
+                                ui.label(quote["quoteLabel"]).classes("text-xs font-medium text-slate-600")
                             ui.label(f"{quote.get('currentPrice', '-')}원").classes("text-2xl font-extrabold text-slate-900")
                             changes = quote_change_fields(quote)
                             amount_text = f"{changes['changePrice']}원" if changes['changePrice'] is not None else "미확인"
@@ -222,8 +235,7 @@ class CanvasPanelController:
                 ui.label("현재가 미확인 · 공시된 재무 및 뉴스 탭 데이터를 확인해 주세요.").classes("text-xs text-slate-500 mt-1")
 
         history: List[Dict[str, Any]] = active_data.get("priceHistory") or []
-        slice_map = {"1M": 22, "3M": 65, "1Y": 250, "ALL": 9999}
-        sliced = history[-slice_map.get(self.price_period, 250):] if history else []
+        sliced = select_price_history(history, self.price_period)
 
         with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
             with ui.row().classes("w-full items-center justify-between mb-3 flex-wrap gap-2"):
@@ -269,7 +281,7 @@ class CanvasPanelController:
                     },
                     "series": [
                         {
-                            "name": "종가(원)",
+                            "name": "일별 주가(원)",
                             "type": "line",
                             "smooth": True,
                             "symbol": "none",
@@ -380,7 +392,12 @@ class CanvasPanelController:
                     ).classes("text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 mb-2 w-full")
                 ui.echart(chart_bundle["echartOptions"]).classes("w-full h-[400px] sm:h-80")
             else:
-                ui.label("표시할 재무 추이 데이터가 없습니다.").classes("text-xs text-slate-400 py-8 text-center w-full")
+                empty_message = (
+                    "확정 실적이 없습니다. 추정치(E) 포함을 선택하면 확인할 수 있습니다."
+                    if has_any_forecast and not self.include_forecast
+                    else "표시할 재무 추이 데이터가 없습니다."
+                )
+                ui.label(empty_message).classes("text-xs text-slate-400 py-8 text-center w-full")
 
         if norm_rows:
             with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none"):
@@ -404,31 +421,29 @@ class CanvasPanelController:
                         "revenue": "미확인" if f.get('normalizedRevenue') is None else f"{f['normalizedRevenue']:,.2f}",
                         "operatingProfit": "미확인" if f.get('normalizedOperatingProfit') is None else f"{f['normalizedOperatingProfit']:,.2f}",
                         "netIncome": (
-                            "미공시"
+                            "미확인"
                             if f.get("normalizedNetIncome") is None
                             else f"{f.get('normalizedNetIncome', 0):,.2f}"
                         ),
-                        "operatingMargin": f"{f.get('operatingMargin', 0)}%",
+                        "operatingMargin": f"{margin:g}%" if (margin := percent_value(f.get('operatingMargin'))) is not None else "미확인",
                     }
                     for f in norm_rows
                 ]
                 ui.table(columns=columns, rows=rows, row_key="period").props("flat bordered dense").classes("w-full text-xs")
-                ui.label(basis_sources_caption(display_list)).classes("text-[11px] text-slate-500 leading-relaxed break-all")
 
     def _render_news_tab(
         self,
         company: Dict[str, Any],
         active_data: Dict[str, Any],
-        res: Dict[str, Any],
     ) -> None:
         news_list: List[Dict[str, Any]] = active_data.get("news") or []
-        sources_list: List[Dict[str, Any]] = res.get("sources") or []
+        sources_list: List[Dict[str, Any]] = active_data.get("sources") or []
         src_map = {s["sourceId"]: s for s in sources_list if s.get("sourceId")}
 
         with ui.column().classes("w-full gap-3"):
             ui.label(f"{company.get('name', '-')} 관련 핵심 뉴스 및 공시 근거").classes("text-xs font-bold text-slate-800")
             if not news_list:
-                ui.label("관련 뉴스 데이터가 없습니다.").classes("text-xs text-slate-400")
+                ui.label("이 분석에서 확인된 관련 뉴스가 없습니다.").classes("text-xs text-slate-400")
             for n in news_list:
                 with ui.card().classes("w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-none gap-2"):
                     with ui.row().classes("w-full items-center justify-between"):
@@ -443,10 +458,10 @@ class CanvasPanelController:
                                 on_click=lambda _, so=src_obj: self.on_open_source(so),
                             ).props("flat dense no-caps").classes("text-[11px] text-slate-600 hover:text-[#008e96]")
 
-                    if n.get("articleUrl"):
+                    if article_url := source_http_url(n.get("articleUrl")):
                         ui.link(
                             f"{n.get('title', '-')} ↗",
-                            n["articleUrl"],
+                            article_url,
                             new_tab=True,
                         ).classes("text-sm font-bold text-slate-900 hover:text-[#008e96] no-underline leading-snug")
                     else:

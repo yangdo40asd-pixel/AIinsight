@@ -11,8 +11,12 @@ from decimal import Decimal, InvalidOperation
 import re
 from typing import Any, Iterable
 from backend.llm.causal_evidence import review_operating_causes
+from backend.llm.industry_narrative import read_industry_narrative
 from backend.llm.valuation_evidence import review_valuation_claims
 from backend.llm.ratio_evidence import comparison_ratio_value
+from backend.services.chat.concept_response import approved_valuation_examples
+from backend.services.market.market_generation import inspect_market_generation
+from backend.llm.turn_output import read_industry_companies, validate_topic_plan, validate_turn_plan
 
 NUMBER = r"[-+−]?\d[\d,]*(?:\.\d+)?"
 QUANTITY = re.compile(
@@ -478,14 +482,66 @@ def _explore_company_findings(text: str, evidence: dict[str, Any]) -> list[str]:
     return findings
 
 
-def validate_generated_answer(text: str, evidence: dict[str, Any]) -> list[str]:
+def validate_generated_answer(text: str, evidence: dict[str, Any], *, decisions: dict | None = None) -> list[str]:
     """Return machine-readable rejection reasons; an empty list permits output.
 
     General prose without financial quantities is not rejected. These checks do
     not certify every qualitative conclusion or every news number's semantics.
     """
-    expected = _evidence_quantities(evidence)
+    if evidence.get("topicPlanning"):
+        return validate_topic_plan(text)
+    if request := evidence.get("turnPlanning"):
+        return validate_turn_plan(text, request)
+    if request := evidence.get("industryNarrative"):
+        return read_industry_narrative(text, request)[1]
+    if request := evidence.get("industryDiscovery"):
+        companies, findings = read_industry_companies(text, request)
+        return [] if companies else findings
+    if request := evidence.get("marketGeneration"):
+        accepted, findings = inspect_market_generation(text, request)
+        # A valid card can be used when another card keeps its verified default.
+        return [] if accepted else findings
+    expected = (quantities(evidence["confirmedNarrative"]) if evidence.get("narrativeKind") == "summary"
+                else _evidence_quantities(evidence))
     findings = []
+    if re.search(r'(?:선택\s*결과|\{)\s*\{?\s*"actions"\s*:', text):
+        findings.append("internal_action_payload")
+    if evidence.get("intent") == "evaluate" and len(evidence.get("companies") or []) == 1:
+        quote = next(iter((evidence.get("liveQuotes") or {}).values()), {})
+        if "종가" in str(quote.get("quoteLabel") or "") and re.search(r"현재가(?:는|가|[:：])?\s*[\d,]+\s*원", text):
+            findings.append("closing_price_reported_as_live")
+        if re.search(r"(?:높은|낮은)\s*(?:수익성(?:과|·)\s*)?밸류에이션|밸류에이션(?:은|이|가)\s*(?:상대적으로\s*)?(?:높|낮)", text):
+            findings.append("valuation_level_without_benchmark")
+        for sentence in re.split(r"\n|(?<=[다요])\.\s*", text):
+            if (re.search(r"제공되지\s*않|자료가\s*없|확인되지\s*않|미확인|누락", sentence)
+                    and not re.search(r"추이|과거|전년|평균|별도\s*기간", sentence)):
+                for key, label in {"roe": r"ROE|자기자본이익률", "debtRatio": r"부채비율", "marketCap": r"시가총액|시총"}.items():
+                    if quote.get(key) not in (None, "", "-", "N/A") and re.search(label, sentence, re.I):
+                        findings.append(f"available_metric_reported_missing:{key}")
+    if decisions and evidence.get("narrativeKind") == "news":
+        by_id = {source.get("sourceId"): source for source in evidence.get("news") or []}
+        for item in decisions.get("newsCards") or []:
+            source = by_id.get(item["sourceId"]) or {}
+            reference = " ".join(filter(None, (source.get("summary"), source.get("context"))))
+            facts = quantities(reference)
+            if any(not any(_same_quantity(claim, fact) for fact in facts) for claim in quantities(item["summary"])):
+                findings.append("news_quantity_not_in_attributed_article")
+    if (evidence.get("narrativeKind") == "news" and evidence.get("newsSectionLimit", 2) > 1 and len(evidence.get("companies") or []) > 1
+            and any(article.get("companyName") and article["companyName"] not in text for article in evidence.get("news") or [])):
+        findings.append("missing_news_company")
+    if evidence.get("narrativeKind") and re.search(r"https?\s*:|(?:[a-z0-9-]+\.)+[a-z]{2,}", text, re.I):
+        findings.append("narrative_external_link")
+    if (
+        evidence.get("intent") == "concept"
+        and (evidence.get("answerRequirements") or {}).get("conceptTask") == "example"
+        and not evidence.get("companies")
+        and re.search(r"가상|예를\s*들|예시", text)
+    ):
+        for example in approved_valuation_examples(evidence.get("conceptInfo") or {}):
+            expected.extend(quantities(example))
+    if limit := evidence.get("narrativeLineLimit"):
+        if sum(bool(line.strip()) for line in text.splitlines()) > limit:
+            findings.append("narrative_line_limit")
     for claim in quantities(text):
         approved_ratio = False
         if claim.dimension == '배':

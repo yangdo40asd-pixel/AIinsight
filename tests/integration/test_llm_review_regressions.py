@@ -13,7 +13,7 @@ except ImportError:
 
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.groq_engine import generate_groq_response
-from backend.services.financial_service import calculate_financial_summary
+from backend.services.finance.financial_service import calculate_financial_summary
 
 
 def evidence_fixture():

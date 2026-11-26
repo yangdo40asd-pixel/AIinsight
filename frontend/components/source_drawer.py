@@ -9,6 +9,8 @@ try:
 except ImportError:
     ui = None  # type: ignore[assignment]
 
+from backend.services.finance.result_data import source_http_url, source_type_label
+
 
 class SourceDrawerController:
     def __init__(self) -> None:
@@ -19,7 +21,7 @@ class SourceDrawerController:
                 with ui.row().classes("items-center gap-2"):
                     ui.icon("verified", size="20px").classes("text-teal-400")
                     ui.label("근거 데이터 및 산출식 검증").classes("text-sm font-bold")
-                ui.button(icon="close", on_click=self.dialog.close).props("flat round dense color=white")
+                ui.button(icon="close", on_click=self.dialog.close).props('flat round dense color=white aria-label="출처 상세 닫기"')
             self.container = ui.column().classes("w-full flex-1 overflow-y-auto p-5 gap-4")
 
     def open_source(self, source: Optional[Dict[str, Any]]) -> None:
@@ -27,25 +29,21 @@ class SourceDrawerController:
             return
         self.container.clear()
         with self.container:
-            src_type = source.get("type", "report")
-            badge_label = (
-                "재무·시세 자료"
-                if src_type == "financial_statement"
-                else ("언론사 보도 / 공시 요약" if src_type == "news" else "산업 리서치 리포트")
-            )
-            ui.label(badge_label).classes(
+            ui.label(source_type_label(source.get("type"))).classes(
                 "text-[11px] font-bold px-2.5 py-1 rounded bg-teal-50 text-[#008e96] border border-teal-200 self-start"
             )
             ui.label(source.get("title", "-")).classes("text-base font-bold text-slate-900 leading-snug")
 
             with ui.row().classes("text-xs text-slate-500 gap-3"):
-                ui.label(f"발행기관: {source.get('publisher', '-')}")
-                ui.label(f"기준일: {source.get('date', '-')}")
+                if publisher := source.get("publisher"):
+                    ui.label(f"발행기관: {publisher}")
+                if source.get("date") not in (None, "", "-"):
+                    ui.label(f"기준일: {source['date']}")
 
             if source.get("snippet"):
                 with ui.card().classes("w-full bg-slate-50 border border-slate-200 p-3.5 rounded-xl shadow-none"):
                     ui.label("핵심 발췌 (요약본)").classes("text-xs font-bold text-slate-700 mb-1")
-                    ui.label(source["snippet"]).classes("text-xs text-slate-600 leading-relaxed")
+                    ui.label(source["snippet"]).classes("text-xs text-slate-600 leading-relaxed whitespace-pre-line")
 
             cited_facts = source.get("citedFacts") or []
             if cited_facts:
@@ -63,10 +61,10 @@ class SourceDrawerController:
                     ui.label("지표 산출 공식 (Calculation Formula)").classes("text-xs font-bold text-[#008e96] mb-1")
                     ui.label(source["formula"]).classes("text-xs text-slate-700 font-mono leading-relaxed")
 
-            if source.get("url"):
+            if url := source_http_url(source.get("url")):
                 ui.link(
                     "원문 출처 페이지 열기 ↗",
-                    source["url"],
+                    url,
                     new_tab=True,
                 ).classes(
                     "mt-3 w-full text-center py-2.5 rounded-xl bg-[#008e96] text-white text-xs font-bold no-underline hover:bg-[#00747b]"

@@ -1,0 +1,378 @@
+"""Read small model decisions without letting them supply tools, links or IDs."""
+from __future__ import annotations
+
+import json
+import re
+
+
+DECISIONS_MARKER = "\n[선택 결과]"
+_TRAILING_DECISIONS = re.compile(r'\s*(?:[\[*`]*선택\s*결과[\]*`:：]*\s*)?(\{\s*"actions"\s*:[^{}]*\})\s*$', re.S)
+
+
+def read_json(text: str) -> dict:
+    text = text.strip()
+    if text.startswith("```json\n") and text.endswith("```"):
+        text = text[8:-3].strip()
+    if len(text) > 2_000:
+        return {}
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def validate_turn_plan(text: str, request: dict) -> list[str]:
+    decision = read_json(text)
+    operation = decision.get("operation")
+    target = decision.get("target")
+    if not isinstance(operation, str) or not isinstance(target, str):
+        return ["invalid_turn_plan"]
+    if set(decision) != {"operation", "target"} or target not in request["options"].get(operation, ()):
+        return ["unavailable_turn_operation"]
+    return []
+
+
+def validate_topic_plan(text: str) -> list[str]:
+    decision = read_json(text)
+    relation, terms = decision.get("relation"), decision.get("searchTerms")
+    if (set(decision) != {"relation", "searchTerms"} or relation not in ("business", "event")
+            or not isinstance(terms, list) or len(terms) > 2
+            or not all(isinstance(term, str) and re.fullmatch(r"[가-힣A-Za-z0-9][가-힣A-Za-z0-9 ]{1,19}", term)
+                       for term in terms) or (relation == "business" and terms)):
+        return ["invalid_topic_plan"]
+    return []
+
+
+_COMPANY_NAME = re.compile(r"[가-힣A-Za-z][가-힣A-Za-z0-9 .&()+·-]{1,34}")
+_PERFORMED = (
+    r"(?:하(?:고|며|는|여|였|다)|해|했|합니|한다|한(?=\s*(?:적|경험|제품|사례))|"
+    r"\s*중(?:이(?:다|며|고|라)|입니다|(?=\W|$))|(?:을|를)?\s*(?:시작|개시)했)"
+)
+_PRODUCTION_BUSINESS = r"\s*(?:(?:을|를)\s*주(?:요|된)\s*사업으로|사업(?:을|으로))\s*(?:영위|하고)"
+_ACTION_CLAIM = {
+    "manufacturing": re.compile(
+        rf"^(?:제조|생산|양산)(?:\s*(?:[·및]\s*)?판매)?(?:{_PERFORMED}|{_PRODUCTION_BUSINESS})"
+        r"|^만들(?:고|며|어|었|었다)"
+    ),
+    "development": re.compile(rf"^(?:개발|운영){_PERFORMED}"),
+    "supply": re.compile(rf"^(?:공급|납품){_PERFORMED}"),
+    "release": re.compile(rf"^출시{_PERFORMED}|^선보(?:였|였으며|인다|이고|이며)|^내놓(?:았|으며|는다)|^내놨"),
+}
+_SERVICE_ACTIVITY_CLAIM = {
+    "development": re.compile(rf"^개발{_PERFORMED}"),
+    "operation": re.compile(rf"^운영{_PERFORMED}"),
+}
+_UNCONFIRMED_ACTIVITY = re.compile(
+    r"(?:하지|하지는|하진|있지|있지는)\s*(?:않|못)|(?:이|가)\s*아니|"
+    r"(?:할|될)\s*(?:예정|계획|가능성|수)|(?:하기|하는\s*것)을?\s*(?:검토|논의|제안)|"
+    r"하고\s*싶|(?:사실이|사실은)\s*아니|(?:적이|적은)\s*없|(?:를|을)?\s*(?:중단|보류)했|상용화\s*이전"
+)
+_THIRD_PARTY_ACTIVITY = re.compile(
+    r"^(?:제조|생산|양산|개발|운영|공급|납품|출시)하(?:는|던|고\s*있는)\s*"
+    r"(?:기업|업체|회사|공장|사업부|법인|조직|곳)"
+)
+_ACTION_END = re.compile(r"[,;]|\s(?:이어|한편|이후|또한|다만)\s|(?:있으며|했으며)(?=\s)")
+_ACTIVITY_PREFIX = r"(?:(?:직접|자체|자체적으로|공동으로|대량으로|독자적으로|꾸준히|지속적으로|이미|현재|주로|주력으로)\s+)*"
+_DIRECT_PRODUCT = (
+    r"(?:을|를|의)?\s*(?:(?:완제품|신제품|제품군|시리즈)(?:을|를)?\s+)?"
+    r"(?:[‘'\"“][^’'\"”]{1,32}[’'\"”](?:을|를)?\s*)?"
+)
+_OTHER_ACTOR = re.compile(r"(?<![가-힣A-Za-z0-9])[가-힣A-Za-z0-9·&]{2,30}(?:(?<!하|되|있|없|받|보|쓰)는|은|이|가)\s+")
+_CLAUSE_BREAK = re.compile(r"[!?。…\n]|\.(?=\s|\.|$)")
+
+
+def _reported_exposure(article: dict, name: str, topic: re.Pattern[str], quote: str) -> bool:
+    # Keep the whole reported relation, including qualifications and direction.
+    # A price move, headline co-mention or another company's sales cannot supply it.
+    metric = r"(?:수요|판매량|매출|주문량|원가|비용|수출량|공급량)"
+    link = r"(?:영향으로|때문에|에\s*따라|로\s*인해|으로|로|여파로|에\s*힘입어)"
+    movement = r"(?:늘|줄|증가|감소|확대|축소|상승|하락|증대|개선|악화)"
+    pattern = re.compile(rf"{topic.pattern}[^,.!?;]{{0,20}}?{link}\s+(?P<business>[^,.!?;]{{0,32}}?){metric}(?:이|가|은|는|도)?\s*{movement}", re.I)
+    for sentence in _CLAUSE_BREAK.split(article.get("excerpt") or ""):
+        sentence = sentence.strip()
+        if sentence != quote or not (relation := pattern.search(sentence)):
+            continue
+        actor = re.match(rf"{re.escape(name)}(?:은|는|이|가|의)\s+", sentence, re.I)
+        if actor and not _OTHER_ACTOR.search(sentence[actor.end():relation.start()]) and not _OTHER_ACTOR.search(relation["business"]):
+            tail = sentence[actor.end():]
+            if not re.search(r"경쟁사|자회사|계열사|타사|업계\s*전체", tail) and not re.search(
+                rf"(?<![가-힣])[가-힣A-Za-z0-9]{{2,20}}의\s+(?:\S+\s+)?{metric}", tail
+            ):
+                return True
+    return False
+
+
+def industry_subject_pattern(topic: str) -> re.Pattern[str]:
+    """Keep the product qualifiers together and exclude Korean verb endings."""
+    terms = [term for term in topic.split() if term not in {"관련", "관련된"}] or topic.split()
+    separator = r"[\s·/-]*"
+    if len(terms) != len(topic.split()):
+        separator += r"(?:(?:관련(?:된)?|전용|기반|공유|관리)\s+)?"
+    parts = [re.sub(r"(?<=[가-힣])(?=[가-힣])", lambda _: r"\s*", re.escape(term)) for term in terms]
+    return re.compile(r"(?<![가-힣A-Za-z0-9])" + separator.join(parts), re.I)
+
+
+def discovery_subject_pattern(request: dict) -> re.Pattern[str]:
+    topic = request["topic"]
+    if request.get("relation") == "event" and request.get("background"):
+        # Direction matters. Generic topic mentions can describe the opposite
+        # event. The specific event still has to be in the cited causal clause.
+        terms = [term for term in request.get("searchTerms", []) if term.strip() and term.casefold() != topic.casefold()]
+        if terms:
+            return re.compile("(?:" + "|".join(industry_subject_pattern(term).pattern for term in terms) + ")", re.I)
+        return industry_subject_pattern(request["background"])
+    return industry_subject_pattern(topic)
+
+
+def _industry_action_clause(
+    name: str, subject: re.Pattern[str], role: str, sentence: str, buyer: str, service_activity: str = "",
+    own_production: bool = False,
+) -> bool:
+    company = re.search(
+        rf"(?<![가-힣A-Za-z0-9]){re.escape(name)}\s*(?:\([^()]{1,20}\)\s*)?"
+        r"(?:(?:은|는|이|가|도|에서는)\s+|[,:：]\s*|\s*(?:관계자는|측은)\s+)",
+        sentence, re.I,
+    )
+    if not company:
+        return False
+    statement = sentence[company.end():]
+    recipient = (
+        rf"(?<![가-힣A-Za-z0-9]){re.escape(buyer)}\s*(?:측\s*)?(?:에게|에)(?=\s|$)(?!\s*(?:따르|의하))\s*"
+        if buyer else ""
+    )
+    product_prefix = re.compile(rf"^{_DIRECT_PRODUCT}(?:{recipient})?{_ACTIVITY_PREFIX}" if recipient
+                                else rf"^{_DIRECT_PRODUCT}{_ACTIVITY_PREFIX}", re.I)
+    action_pattern = _SERVICE_ACTIVITY_CLAIM.get(service_activity, _ACTION_CLAIM[role])
+    for target in subject.finditer(statement):
+        before = statement[:target.start()]
+        if _OTHER_ACTOR.search(before):
+            continue
+        after = statement[target.end():]
+        prefix = product_prefix.match(after)
+        action = after[prefix.end():]
+        if own_production and not (
+            re.search(r"(?:^|\s)(?:직접|자체(?:적으로)?)\s+(?:(?:주로|현재|지속적으로)\s+)*$", prefix[0])
+            or re.search(r"(?:직접|자체(?:적으로)?)\s*$", before)
+        ):
+            continue
+        if recipient and not re.search(recipient, statement[:target.end() + prefix.end()], re.I):
+            continue
+        if not action_pattern.match(action):
+            continue
+        # Reject other roles and qualifiers attached to this action, while allowing
+        # a separate future project later in the same article.
+        claim = _ACTION_END.split(action, maxsplit=1)[0]
+        if own_production and re.search(r"위탁|외주|의뢰|맡기|맡겼|대행|협력사|자회사|종속회사", statement[:target.start()] + claim):
+            continue
+        if _UNCONFIRMED_ACTIVITY.search(claim) or _THIRD_PARTY_ACTIVITY.match(claim):
+            continue
+        return True
+    return False
+
+
+def industry_activity_supported(
+    article: dict, name: str, subject: re.Pattern[str], role: str, quote: str, *,
+    buyer: str = "", product: str = "", roster_verified: bool = False, service_activity: str = "",
+    own_production: bool = False,
+) -> bool:
+    """Check quoted business activity against a subject and its article body."""
+    # Media excerpts often omit a trailing period, while models copy it verbatim.
+    quote = quote.rstrip(".!?。…").strip()
+    excerpt = article.get("excerpt") or ""
+    title = article.get("title") or ""
+    if role == "exposure":
+        return _reported_exposure(article, name, subject, quote)
+    if (role not in _ACTION_CLAIM or name not in quote or not (quote in excerpt or quote in title)
+            or (service_activity and (role != "development" or service_activity not in _SERVICE_ACTIVITY_CLAIM))):
+        return False
+    sentences = [sentence.strip() for sentence in _CLAUSE_BREAK.split(excerpt) if sentence.strip()]
+    # A headline can identify what the quote refers to, but the body has to
+    # corroborate the activity before it becomes evidence.
+    if quote not in title:
+        sentences = [sentence for sentence in sentences if quote in sentence]
+    if subject.search(quote) and any(
+        _industry_action_clause(name, subject, role, sentence, buyer, service_activity, own_production) for sentence in sentences
+    ):
+        return True
+    if own_production or role != "manufacturing" or not roster_verified or not product or buyer:
+        return False
+    # Add a brand only when a verified manufacturer demonstrably released or
+    # produced that exact named product. The roster proves the manufacturing role.
+    named_product = industry_subject_pattern(product)
+    return any(product in quote and (
+        _industry_action_clause(name, named_product, "release", sentence, "")
+        or _industry_action_clause(name, named_product, "manufacturing", sentence, "")
+    ) for sentence in sentences)
+
+
+def allowed_discovery_roles(request: dict) -> tuple[str, ...]:
+    if request["role"] != "direct":
+        return (request["role"],)
+    if request.get("relation") == "event":
+        return ("exposure",)
+    roles = ("manufacturing", "development", "release")
+    return roles if request.get("explicitRole") else (*roles, "exposure")
+
+
+def read_industry_companies(text: str, request: dict) -> tuple[list[dict], list[str]]:
+    output = read_json(text)
+    candidates = output.get("companies")
+    if not isinstance(candidates, list) or len(candidates) > 6:
+        return [], ["invalid_industry_companies"]
+
+    articles = {article["id"]: article for article in request["articles"]}
+    roles = allowed_discovery_roles(request)
+    subject = discovery_subject_pattern(request)
+    buyer = request.get("buyer") or ""
+    service_activity = request.get("serviceActivity") or ""
+    manufacturer_names = request.get("manufacturerNames", ())
+    companies = []
+    findings = []
+    for candidate in candidates:
+        if not isinstance(candidate, dict) or not all(isinstance(candidate.get(key), str)
+                                                       for key in ("name", "source", "quote", "role")):
+            findings.append("invalid_industry_company")
+            continue
+        name, source_id, quote, role = (candidate[key].strip() for key in ("name", "source", "quote", "role"))
+        article = articles.get(source_id)
+        product = candidate.get("product", "")
+        product = product.strip() if isinstance(product, str) else ""
+        if not (
+            product and len(product) <= 30 and product in quote
+            and not re.search(r"[\n\[\]{}<>\x60]|https?[:/]", product)
+            and product != name
+        ):
+            product = ""
+        if not (
+            _COMPANY_NAME.fullmatch(name) and article and (role in _ACTION_CLAIM or role == "exposure")
+            and role in roles
+            and 8 <= len(quote) <= 180
+        ):
+            findings.append("unsupported_industry_company")
+            continue
+        if not industry_activity_supported(
+            article, name, subject, role, quote, buyer=buyer, product=product,
+            roster_verified=name in manufacturer_names, service_activity=service_activity,
+        ):
+            findings.append("unbound_industry_activity")
+            continue
+        company = {"name": name, "source": source_id, "product": product, "role": role, "quote": quote}
+        if role == "development":
+            actual_activity = service_activity or next((
+                activity for activity in _SERVICE_ACTIVITY_CLAIM
+                if industry_activity_supported(article, name, subject, role, quote, service_activity=activity)
+            ), "")
+            if actual_activity:
+                company["serviceActivity"] = actual_activity
+        companies.append(company)
+    return companies, findings
+
+
+def split_decisions(text: str, evidence: dict) -> tuple[str, dict]:
+    if "turnChoices" not in evidence:
+        return text, {}
+    if DECISIONS_MARKER in text:
+        answer, _, choices = text.partition(DECISIONS_MARKER)
+        return answer.strip(), read_json(choices)
+    if match := _TRAILING_DECISIONS.search(text):
+        return text[:match.start()].strip(), read_json(match[1])
+    return text, {}
+
+
+_CONTRACT_CERTAINTY = re.compile(r"계약.{0,16}(?:확정|체결|성사)|(?:확정|체결)된.{0,10}계약|계약을\s*(?:맺|따냈)")
+_EXPECTATION_ACTION = r"예상(?:하고|했|한|합니다)|전망(?:하고|했|한|합니다)|기대(?:하고|했|한|합니다)|내다봤"
+_UNSUPPORTED_FORMAT = re.compile(r"src-|https?[:/]|[\n\[\]{}<>`]|출처\s*:", re.I)
+_MARKET_NEWS_TITLE = re.compile(r"목표\s*(?:주가|가)|(?:주가|증시|코스피|코스닥).{0,16}(?:급등|급락|반등|하락)|(?:급등|급락|반등).{0,12}(?:증시|주가|코스피)")
+_COMPANY_EVENT = re.compile(r"연구\s*개발|협력사|실적\s*(?:발표|공시)|생산|양산|수주|공급계약|제품\s*(?:출시|개발)|투자\s*(?:결정|확대)|임원\s*인사|선임|공장|시설\s*가동")
+_PERSONNEL_RETURN = re.compile(r"복귀|복직|귀환|돌아(?:왔|온|옵|오)")
+_EXISTING_CONTRACT = re.compile(r"(?:맺|체결한).{0,12}상태|이미.{0,20}(?:맺|체결)|기존.{0,10}계약")
+_NEW_CONTRACT = re.compile(r"(?:새로|새로운|이번에).{0,22}(?:맺|체결|확정)|(?:계약을|계약이)\s*(?:체결|확정|맺었).{0,12}(?:습니다|됐|났)")
+_PRICE_TARGET_REVISION = re.compile(r"목표\s*(?:주가|가).{0,16}(?:상향|하향|낮췄|높였|올렸|낮추(?:었|고|기))")
+
+
+def news_article_role(title: str, body: str) -> str:
+    if _MARKET_NEWS_TITLE.search(f"{title} {body}") or _EXISTING_CONTRACT.search(body) or news_market_driver(title, body):
+        return "market"
+    return "business" if _COMPANY_EVENT.search(f"{title} {body}") else "other"
+
+
+def news_market_driver(title: str, body: str) -> str:
+    """Identify a repeated market catalyst without treating a headline as evidence."""
+    text = f"{title} {body}"
+    if _PERSONNEL_RETURN.search(text) and re.search(r"CEO|최고경영자|불확실성|주가|코스피|시총", text, re.I):
+        return "executive_return"
+    return ""
+
+
+def read_news_sections(text: str, evidence: dict) -> tuple[str, dict, list[str]]:
+    output = read_json(text)
+    sections = output.get("sections")
+    articles = {article["sourceId"]: article for article in evidence["news"] if article.get("sourceId")}
+    max_sections = min(evidence.get("newsSectionLimit", len(articles)), len(articles))
+    if not isinstance(sections, list) or not 1 <= len(sections) <= max_sections:
+        return "", {}, ["invalid_news_sections"]
+
+    paragraphs = []
+    sources = []
+    covered = set()
+    companies = [company["name"] for company in evidence["companies"]]
+    for section in sections:
+        if not isinstance(section, dict):
+            return "", {}, ["invalid_news_section"]
+        source_id, summary = section.get("source"), section.get("summary")
+        if not isinstance(source_id, str) or source_id not in articles or source_id in sources:
+            return "", {}, ["invalid_news_source"]
+        if not isinstance(summary, str) or not summary.strip() or len(summary) > 260 or _UNSUPPORTED_FORMAT.search(summary):
+            return "", {}, ["invalid_news_summary"]
+
+        article = articles[source_id]
+        reference = " ".join(filter(None, (article["summary"], article.get("context"))))
+        heading = section.get("heading") or ""
+        if (not isinstance(heading, str) or len(heading) > 60 or _UNSUPPORTED_FORMAT.search(heading)
+                or heading.strip() in companies or not set(re.findall(r"\d[\d,.]*", heading)).issubset(re.findall(r"\d[\d,.]*", summary))):
+            heading = ""
+        claim = " ".join(filter(None, (heading, summary)))
+        if any(company in claim and company not in reference for company in companies):
+            return "", {}, ["news_company_not_in_source"]
+        if _CONTRACT_CERTAINTY.search(claim) and not _CONTRACT_CERTAINTY.search(reference):
+            return "", {}, ["unchecked_contract_status"]
+        if _EXISTING_CONTRACT.search(reference) and _NEW_CONTRACT.search(claim) and not _EXISTING_CONTRACT.search(claim):
+            return "", {}, ["existing_contract_presented_as_new"]
+        if _PERSONNEL_RETURN.search(claim) and not _PERSONNEL_RETURN.search(reference):
+            return "", {}, ["unverified_personnel_return"]
+        if _PRICE_TARGET_REVISION.search(claim) and not _PRICE_TARGET_REVISION.search(reference):
+            return "", {}, ["unverified_price_target_revision"]
+        for company in companies:
+            attributed_expectation = re.compile(rf"{re.escape(company)}(?:는|은|이|가)\s*[^.!?]{{0,60}}(?:{_EXPECTATION_ACTION})")
+            if attributed_expectation.search(claim) and not attributed_expectation.search(reference):
+                return "", {}, ["unchecked_expectation_attribution"]
+        # The provider paraphrases the article. The app supplies publisher,
+        # ordering, and per-company attribution from the verified source.
+        name = article.get("companyName")
+        covered.add(name)
+        label = f"{name} · " if name and len(companies) > 1 else ""
+        paragraphs.append((source_id, f"{label}{article['publisher']} 보도에 따르면, {summary.strip()}", summary.strip(), heading.strip()))
+        sources.append(source_id)
+
+    if max_sections > 1 and covered != {article.get("companyName") for article in articles.values()}:
+        return "", {}, ["missing_news_company"]
+    if not evidence.get("newsMarketFocus"):
+        for company in covered:
+            business_sources = {sid for sid, article in articles.items()
+                                if article.get("companyName") == company and article.get("role") == "business"}
+            if business_sources and business_sources.isdisjoint(sources):
+                return "", {}, ["omitted_available_company_event"]
+    missing = [name for name in companies if name not in covered]
+    notes = [f"{name}의 사업을 별도로 설명할 수 있는 최근 보도는 이번 조회에서 확인하지 못했습니다." for name in missing]
+    if not evidence.get("newsMarketFocus"):
+        priority = {"business": 0, "other": 1, "market": 2}
+        paragraphs.sort(key=lambda paragraph: priority[articles[paragraph[0]].get("role") or news_article_role(
+            articles[paragraph[0]].get("title") or "", paragraph[2],
+        )])
+    body = [f"{index}. {paragraph}" for index, (_, paragraph, _, _) in enumerate(paragraphs, 1)]
+    return "\n\n".join(["최근 주요 소식", *body, *notes]), {
+        "sources": [source for source, _, _, _ in paragraphs], "actions": output.get("actions"),
+        "newsCards": [{"sourceId": source, "summary": summary, "heading": heading} for source, _, summary, heading in paragraphs],
+        "newsCoverageNote": " ".join(notes),
+    }, []

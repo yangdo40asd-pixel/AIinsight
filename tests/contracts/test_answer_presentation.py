@@ -1,9 +1,9 @@
 """P02 explicit sections and evidence-preserving summary selection."""
 import unittest
 
-from backend.services.answer_presentation import build_answer_sections
-from backend.services.answer_policy import explain_profit_change, summarize_previous_answer
-from backend.services.financial_service import calculate_financial_summary
+from backend.services.chat.answer_presentation import build_answer_sections
+from backend.services.chat.answer_policy import explain_profit_change, summarize_previous_answer
+from backend.services.finance.financial_service import calculate_financial_summary
 
 
 class AnswerPresentationTests(unittest.TestCase):
@@ -78,7 +78,7 @@ class AnswerPresentationTests(unittest.TestCase):
         self.assertNotIn('→', answer)
 
     def test_comparison_table_view_three_columns_and_order_swap(self):
-        from backend.services.answer_presentation import build_comparison_table_view
+        from backend.services.chat.answer_presentation import build_comparison_table_view
 
         comp_ab = {
             'company1Name': '삼성전자',

@@ -3,8 +3,8 @@ from copy import deepcopy
 import unittest
 
 from backend.llm.groq_engine import build_evidence_prompt
-from backend.services.financial_service import _build_dynamic_comparison, calculate_financial_summary
-from backend.services.response_scope import select_response_evidence
+from backend.services.finance.financial_service import _build_dynamic_comparison, calculate_financial_summary
+from backend.services.chat.response_scope import select_response_evidence
 
 
 def fixture(question):

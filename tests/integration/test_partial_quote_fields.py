@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from backend.adapters import market_client
 from backend.adapters.market_client import _build_live_snapshot, quote_change_fields
-from backend.services.excel_exporter import build_report_rows
+from backend.services.documents.excel_exporter import build_report_rows
 from frontend.components.canvas_panel import CanvasPanelController
 
 
@@ -58,6 +58,19 @@ def canvas_labels(quote):
 
 
 class PartialQuoteFieldsTests(TestCase):
+    def test_closed_quote_labels_last_matching_regular_session_without_using_after_hours(self):
+        basic = {"stockName": COMPANY["name"], "closePrice": "61,000", "marketStatus": "CLOSE",
+                 "overMarketPriceInfo": {"localTradedAt": "2025-01-03T20:00:00+09:00", "overPrice": "61,500"}}
+        older = {"localTradedAt": "2025-01-02", "closePrice": "61,000"}
+        close = {"localTradedAt": "2025-01-03", "closePrice": "61,000"}
+        complete = snapshot(basic=basic, fallback=[older, close])
+        self.assertEqual(complete["quoteLabel"], "1월 3일 종가")
+        self.assertIn("1월 3일 종가", [text for text, _ in canvas_labels(complete)])
+        inconsistent = snapshot(basic=basic, fallback=[older, {**close, "closePrice": "62,000"}])
+        self.assertEqual(inconsistent["quoteLabel"], "장 마감 시세")
+        self.assertEqual(snapshot(basic={**basic, "marketStatus": "OPEN"})["quoteLabel"], "장중 시세")
+        self.assertEqual(snapshot(basic={**basic, "marketStatus": None})["quoteLabel"], "조회 시세")
+
     def test_missing_changes_are_neutral_in_canvas_and_unknown_in_export(self):
         for missing in (None, "-", "N/A", "NaN", float("nan"), float("inf")):
             with self.subTest(missing=missing):

@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 from unittest.mock import MagicMock, Mock, patch
-from backend.services.result_data import build_financial_chart_options, normalize_financial_rows_unit
+from backend.services.finance.result_data import build_financial_chart_options, normalize_financial_rows_unit
 from frontend.components.canvas_panel import CanvasPanelController
 
 

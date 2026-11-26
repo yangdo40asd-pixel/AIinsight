@@ -4,9 +4,9 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from backend.llm.groq_engine import build_evidence_prompt
-from backend.services.answer_policy import explain_profit_change
-from backend.services.financial_service import calculate_financial_summary
-from backend.services.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
+from backend.services.chat.answer_policy import explain_profit_change
+from backend.services.finance.financial_service import calculate_financial_summary
+from backend.services.chat.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
 from db.repositories import InMemoryAnalysisResultRepository, InMemoryConversationRepository
 
 
@@ -79,10 +79,10 @@ class P01IntegrationTests(unittest.TestCase):
         async def run():
             data = fixture()
             model = AsyncMock()
-            with patch('backend.services.orchestrator.conversation_repo', InMemoryConversationRepository()), \
-                 patch('backend.services.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
-                 patch('backend.services.orchestrator.plan_evidence', AsyncMock(return_value=data)), \
-                 patch('backend.services.orchestrator.generate_groq_response', model):
+            with patch('backend.services.chat.orchestrator.conversation_repo', InMemoryConversationRepository()), \
+                 patch('backend.services.chat.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
+                 patch('backend.services.chat.orchestrator.plan_evidence', AsyncMock(return_value=data)), \
+                 patch('backend.services.chat.orchestrator.generate_response', model):
                 result = await process_chat_message('삼성전자 영업이익이 왜 늘었어?')
             model.assert_not_awaited()
             self.assertIn('회사 설명에 따르면', result['message']['content'])

@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from backend.services.result_data import (
+from backend.services.finance.result_data import (
     build_financial_chart_options,
     format_financial_period_label,
     is_forecast_row,

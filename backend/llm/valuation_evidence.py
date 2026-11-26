@@ -23,7 +23,7 @@ CLAIM_PATTERNS = (
     ('trade_recommendation', re.compile(r'(?:매수|매도).{0,12}(?:권장|추천)|보수적\s*매수|매도\s*후\s*추적')),
     ('unsupported_valuation_conclusion', re.compile(r'저평가|고평가|과대평가|투자\s*매력도가?\s*높')),
     ('unsupported_valuation_average', re.compile(r'(?:PER|PBR).{0,30}평균\s*수준', re.I)),
-    ('unsupported_valuation_assessment', re.compile(r'합리적(?:인)?\s*가격|매력적(?:인)?\s*가격|(?:PER|PBR|주가수익비율|주가순자산비율).{0,90}안정적(?:인)?\s*수준', re.I)),
+    ('unsupported_valuation_assessment', re.compile(r'합리적(?:인)?\s*가격|매력적(?:인)?\s*가격|(?:PER|PBR|주가수익비율|주가순자산비율).{0,90}안정적(?:인)?\s*(?:수준|밸류에이션|평가)', re.I)),
     ('unsupported_balance_sheet_assessment', re.compile(r'부채비율.{0,90}(?:안정적|건전성.{0,10}(?:높|양호|우수))')),
 )
 
@@ -93,7 +93,7 @@ def review_valuation_claims(text: str, evidence: dict[str, Any]) -> list[str]:
         contextual_patterns = []
         if re.search(r'PER|PBR|주가수익비율|주가순자산비율', sentence_context, re.I):
             contextual_patterns.extend([
-                ('unsupported_valuation_assessment', re.compile(r'안정적(?:인)?\s*수준')),
+                ('unsupported_valuation_assessment', re.compile(r'안정적(?:인)?\s*(?:수준|밸류에이션|평가)')),
                 ('unsupported_valuation_average', re.compile(r'평균\s*수준')),
             ])
         if '부채비율' in sentence_context:

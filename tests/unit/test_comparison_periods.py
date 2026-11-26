@@ -4,10 +4,10 @@ from copy import deepcopy
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from backend.services.financial_service import _build_dynamic_comparison, calculate_financial_summary, plan_evidence
-from backend.services.financial_periods import requested_periods
-from backend.services.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
-from backend.services.response_scope import select_response_evidence
+from backend.services.finance.financial_service import _build_dynamic_comparison, calculate_financial_summary, plan_evidence
+from backend.services.finance.financial_periods import requested_periods
+from backend.services.chat.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
+from backend.services.chat.response_scope import select_response_evidence
 from db.repositories import InMemoryConversationRepository, InMemoryAnalysisResultRepository
 
 
@@ -99,7 +99,7 @@ class ComparisonPeriodTests(unittest.TestCase):
         self.assertEqual([r['period'] for r in view['financials']], ['2024'])
         self.assertEqual(view['financialSummary']['latestPeriod'], '2024')
         answer = synthesize_dynamic_financial_answer(message, 'compare', False, data)
-        self.assertIn('2024 동일 결산', answer)
+        self.assertIn('2024 연간 실적(연결)', answer)
         self.assertNotIn('2025', answer)
 
     def test_unavailable_requested_year_or_forecast_never_falls_back_to_common_older_year(self):
@@ -278,7 +278,7 @@ class ComparisonWiringTests(unittest.TestCase):
         bundles = [bundle('A', a), bundle('B', b)]
         original = deepcopy(bundles)
         message = '2024년 두 기업 비교'
-        with patch('backend.services.financial_service._load_company_bundle', AsyncMock(side_effect=bundles)):
+        with patch('backend.services.finance.financial_service._load_company_bundle', AsyncMock(side_effect=bundles)):
             data = asyncio.run(plan_evidence('compare', target_company_ids=['A', 'B'], request_message=message))
         self.assertEqual(data['comparison']['selection']['toPeriod'], '2024')
         self.assertEqual(data['financials'], a)
@@ -294,10 +294,10 @@ class ComparisonWiringTests(unittest.TestCase):
             data['comparison'].update(comparable=False, summary='비교 보류')
             plan = AsyncMock(return_value=data)
             model = AsyncMock(side_effect=AssertionError('model call'))
-            with patch('backend.services.orchestrator.conversation_repo', InMemoryConversationRepository()), \
-                 patch('backend.services.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
-                 patch('backend.services.orchestrator.plan_evidence', plan), \
-                 patch('backend.services.orchestrator.generate_groq_response', model):
+            with patch('backend.services.chat.orchestrator.conversation_repo', InMemoryConversationRepository()), \
+                 patch('backend.services.chat.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
+                 patch('backend.services.chat.orchestrator.plan_evidence', plan), \
+                 patch('backend.services.chat.orchestrator.generate_response', model):
                 await process_chat_message(message)
             self.assertEqual(plan.await_args.kwargs['request_message'], message)
             model.assert_not_awaited()
@@ -311,36 +311,36 @@ class ComparisonWiringTests(unittest.TestCase):
             plan = AsyncMock(side_effect=[first_data, next_data])
             model = AsyncMock(return_value=dict(text=first_data['comparison']['summary'], mode='groq', model='offline-test'))
             results = InMemoryAnalysisResultRepository()
-            with patch('backend.services.orchestrator.conversation_repo', InMemoryConversationRepository()), \
-                 patch('backend.services.orchestrator.analysis_result_repo', results), \
-                 patch('backend.services.orchestrator.plan_evidence', plan), \
-                 patch('backend.services.orchestrator.generate_groq_response', model):
+            with patch('backend.services.chat.orchestrator.conversation_repo', InMemoryConversationRepository()), \
+                 patch('backend.services.chat.orchestrator.analysis_result_repo', results), \
+                 patch('backend.services.chat.orchestrator.plan_evidence', plan), \
+                 patch('backend.services.chat.orchestrator.generate_response', model):
                 first = await process_chat_message(first_question)
                 reply = await process_chat_message(next_question, first['conversationId'])
                 old = await results.get_result(first['result']['resultId'])
             self.assertEqual(plan.await_count, 2)
             self.assertEqual(plan.await_args.kwargs['request_message'], next_question)
-            self.assertEqual(model.await_count, 1)
+            model.assert_not_awaited()
             self.assertEqual(old['comparison']['selection']['toPeriod'], '2024')
             self.assertEqual(reply['result']['comparison']['selection']['toPeriod'], '2025')
             self.assertNotIn('2024', reply['message']['content'])
             self.assertIn('2025', reply['message']['content'])
         asyncio.run(run())
 
-    def test_plain_or_same_period_summary_reuses_snapshot_without_new_data_or_model(self):
+    def test_plain_or_same_period_summary_reuses_snapshot_for_generation(self):
         async def run(next_question):
             first_question = '삼성전자와 SK하이닉스의 2024년 실적 비교해줘'
             data = conversation_evidence(first_question)
             plan = AsyncMock(return_value=data)
             model = AsyncMock(return_value=dict(text=data['comparison']['summary'], mode='groq', model='offline-test'))
-            with patch('backend.services.orchestrator.conversation_repo', InMemoryConversationRepository()), \
-                 patch('backend.services.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
-                 patch('backend.services.orchestrator.plan_evidence', plan), \
-                 patch('backend.services.orchestrator.generate_groq_response', model):
+            with patch('backend.services.chat.orchestrator.conversation_repo', InMemoryConversationRepository()), \
+                 patch('backend.services.chat.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
+                 patch('backend.services.chat.orchestrator.plan_evidence', plan), \
+                 patch('backend.services.chat.orchestrator.generate_response', model):
                 first = await process_chat_message(first_question)
                 reply = await process_chat_message(next_question, first['conversationId'])
             self.assertEqual(plan.await_count, 1)
-            self.assertEqual(model.await_count, 1)
+            model.assert_awaited_once()
             self.assertEqual(reply['result']['comparison']['selection'], first['result']['comparison']['selection'])
             self.assertIn('2024', reply['message']['content'])
             self.assertNotIn('2025', reply['message']['content'])
@@ -356,7 +356,7 @@ class ComparisonWiringTests(unittest.TestCase):
         self.assertIn('KRX 직접 연동은 제공하지 않습니다', answer)
         self.assertNotIn('OpenDART나 KRX를 직접 조회하는 방식은 아닙니다', answer)
 
-    def test_single_company_explicit_period_summary_preserves_one_call_budget(self):
+    def test_single_company_explicit_period_summary_preserves_one_data_query(self):
         async def run():
             question = '삼성전자 2023년 대비 2025년 실적 분석해줘'
             data = conversation_evidence(question)
@@ -367,14 +367,14 @@ class ComparisonWiringTests(unittest.TestCase):
             plan = AsyncMock(return_value=data)
             model = AsyncMock(return_value=dict(text='삼성전자의 2023년 대비 2025년 매출은 90억 원에서 120억 원으로 증가했습니다.',
                                                mode='groq', model='offline-test'))
-            with patch('backend.services.orchestrator.conversation_repo', InMemoryConversationRepository()), \
-                 patch('backend.services.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
-                 patch('backend.services.orchestrator.plan_evidence', plan), \
-                 patch('backend.services.orchestrator.generate_groq_response', model):
+            with patch('backend.services.chat.orchestrator.conversation_repo', InMemoryConversationRepository()), \
+                 patch('backend.services.chat.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
+                 patch('backend.services.chat.orchestrator.plan_evidence', plan), \
+                 patch('backend.services.chat.orchestrator.generate_response', model):
                 first = await process_chat_message(question)
                 reply = await process_chat_message('2023년 대비 2025년 실적을 세 줄로 요약해줘', first['conversationId'])
             self.assertEqual(plan.await_count, 1)
-            self.assertEqual(model.await_count, 1)
+            self.assertEqual(model.await_count, 2)
             self.assertEqual(reply['result']['financials'], first['result']['financials'])
             self.assertIsNone(reply['result']['comparison'])
         asyncio.run(run())

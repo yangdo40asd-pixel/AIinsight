@@ -10,7 +10,7 @@ if not exist ".venv\Scripts\python.exe" (
     python -m venv .venv
     if errorlevel 1 exit /b 1
 )
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
+".venv\Scripts\python.exe" -X utf8 -m pip install -r requirements.txt
 if errorlevel 1 exit /b 1
 if not exist ".env" if exist ".env.example" copy ".env.example" ".env" >nul
 echo Setup complete. Edit .env and run run_nicegui.bat.

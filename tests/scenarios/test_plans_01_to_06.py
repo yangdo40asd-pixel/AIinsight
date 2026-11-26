@@ -15,11 +15,11 @@ from backend.adapters.market_client import (
 )
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.groq_engine import build_evidence_prompt, generate_groq_response, httpx
-from backend.services.answer_policy import summarize_previous_answer
-from backend.services.answer_presentation import build_answer_sections, build_comparison_table_view
-from backend.services.context_resolver import resolve_context
-from backend.services.financial_service import _build_dynamic_comparison, calculate_financial_summary
-from backend.services.orchestrator import (
+from backend.services.chat.answer_policy import summarize_previous_answer
+from backend.services.chat.answer_presentation import build_answer_sections, build_comparison_table_view
+from backend.services.chat.context_resolver import resolve_context
+from backend.services.finance.financial_service import _build_dynamic_comparison, calculate_financial_summary
+from backend.services.chat.orchestrator import (
     build_suggestions,
     process_chat_message,
     summarize_news_articles,
@@ -485,13 +485,13 @@ class Plan05ThemeExploreUiAndConcisenessTests(unittest.TestCase):
                 for c in comps
             },
             "sources": [
-                {"sourceId": f"s-{c['id']}", "companyName": c["name"], "shortLabel": f"{c['name']} · 사업개요/시세 (2026.11.08)", "date": "2026.11.08"}
+                {"sourceId": f"s-{c['id']}", "companyName": c["name"], "shortLabel": f"{c['name']} · 재무/시세 (2026.11.08)", "date": "2026.11.08"}
                 for c in comps
             ],
         }
         ans = synthesize_dynamic_financial_answer("2차전지 테마 대표 상장주 알려줘", "explore", False, evidence)
         self.assertIn("배터리 셀 제조사", ans)
-        self.assertIn("양·음극재 소재사", ans)
+        self.assertIn("배터리 소재사", ans)
         self.assertNotIn("테마 편입 근거:", ans)
         self.assertNotIn("카드 선택 안내", ans)
         self.assertNotIn("아래 2x2 카드에서", ans)
@@ -528,9 +528,10 @@ class Plan05ThemeExploreUiAndConcisenessTests(unittest.TestCase):
                 "suggestions": build_suggestions("explore", evidence),
             })
         self.assertNotIn("상세 캔버스 열기", chat_buttons)
-        self.assertIn("기업 사업개요 · 실시간 시세 연동", chat_labels)
+        self.assertIn("네이버 증권 조회 자료", chat_labels)
+        self.assertFalse(any("실시간 시세" in label for label in chat_labels), chat_labels)
         self.assertFalse(any("테마 편입 근거:" in lbl for lbl in chat_labels), chat_labels)
-        self.assertTrue(any("사업개요/시세" in btn for btn in chat_buttons), chat_buttons)
+        self.assertTrue(any("재무/시세" in btn for btn in chat_buttons), chat_buttons)
 
         # Verify new landing hero renders Recommendation Set A (4 core questions)
         landing_labels = []

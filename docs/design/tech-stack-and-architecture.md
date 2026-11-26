@@ -1,6 +1,6 @@
 # 현재 기술 스택과 실행 구조
 
-기준일: 2026-11-16. 대상: `D:/AIinsight` 로컬 작업본. GitHub `main=750c488`에 계획09의 미커밋 변경이 더해진 상태다. 현재 상태와 과거 설계를 구분해서 읽는다.
+대상은 `D:/AIinsight` 로컬 작업본이다. 기술 구성의 최초 확인일은 2026-11-16이며, 2026-11-24에 생성 공급자 경로를 갱신했다.
 
 ## 1. 실제 사용하는 기술
 
@@ -9,9 +9,9 @@
 | 언어·실행 | Python, `main.py` | 화면·질문 처리·자료 조회·저장 연결 | React/Node 서버를 함께 실행하지 않음 |
 | 웹 화면 | NiceGUI `>=3.19.0,<4` | 대화, 기록 서랍, 첨부, 차트 캔버스, 출처 | 선언적 Python 화면. 브라우저 동작용 JavaScript는 일부 필요 |
 | 웹 API | FastAPI, Uvicorn, Pydantic | 요청 검증, 결과 조회, 파일 내려받기 | NiceGUI 앱에 기존 FastAPI의 `/api/` 경로를 등록 |
-| 외부 통신 | httpx, urllib | 네이버 증권·Groq·선택적 OpenDART 요청 | 전체 서비스가 완전 오프라인이라는 의미가 아님 |
+| 외부 통신 | httpx, urllib | 네이버 증권·Gemini·Groq·선택적 OpenDART 요청 | 금융 자료 조회와 모델 호출에는 네트워크가 필요 |
 | 설정 | python-dotenv | 서버 측 환경 설정 불러오기 | 비밀값은 문서나 Git에 포함하지 않음 |
-| AI | Groq Chat Completions API | 질문에 맞는 금융·용어 설명 생성 | 기본 모델은 코드상 `openai/gpt-oss-20b`, 실제 환경 설정이 우선 |
+| AI | Gemini Developer API, Groq Chat Completions API | 질문에 맞는 금융·용어 설명 생성과 공급자 대체 | Gemini `gemini-3.5-flash-lite` 우선, Groq `openai/gpt-oss-20b` 예비. 환경 설정으로 모델 변경 가능 |
 | 차트 | NiceGUI ECharts | 주가·거래량·재무 시각화 | 삭제한 Recharts 컴포넌트와 별개 |
 | 파일 내보내기 | openpyxl, Python csv | 선택 결과의 XLSX·CSV 구성 | 세션/결과/선택 기업 범위를 확인 |
 | DB 연결 | SQLAlchemy + PyMySQL | 설정된 MariaDB에 대화·문맥·결과 저장 | main은 연결 실패 시 메모리 방식. SQLite 담당 브랜치와 구분 |
@@ -24,7 +24,7 @@
 
 - **네이버 증권:** 종목 검색, 시세·투자 지표, 요약 재무, 주가 이력, 사업개요, 종목 뉴스.
 - **OpenDART:** 설정 시 연간 확정 실적의 연결/별도 회계 기준을 원금액과 대조하는 보조 경로. 모든 네이버 수치를 DART로 교체하지 않는다.
-- **Groq:** 필요한 근거와 질문을 받아 답변을 생성한다. 단순 용어 정의·일부 계산·안내는 검증된 규칙 자료를 재사용할 수 있다.
+- **Gemini·Groq:** 기본 용어와 시황 해설을 포함한 생성 대상에 대해 질문과 선별 근거를 Gemini에 보낸다. Gemini 호출이 불가능하거나 채택할 답변이 없으면 Groq가 대체한다. 공급자 정책에서 차단된 응답은 앱의 대체 경로에서 처리한다. 금융 수치·거래 시점·출처는 서버가 유지하며, 시황은 승인된 카드에만 생성 해설을 반영한다. [생성 공급자 선택](../../backend/llm/generation.py) · [시황 해설 검증](../../backend/services/market/market_generation.py)
 - **사용자 첨부:** txt/md 원문은 보낸 질문에서만 사용한다. 실제 공시·기업 수치의 근거와 분리한다.
 
 거래소 직접 체결 스트리밍이나 별도의 유료 시세 계약이 구현됐다는 뜻으로 “실시간”을 확대해서 쓰지 않는다.

@@ -11,8 +11,8 @@ except ImportError:
     from backend.llm.groq_engine import httpx  # type: ignore[no-redef]
 
 from backend.llm.groq_engine import build_evidence_prompt, generate_groq_response
-from backend.services.financial_service import calculate_financial_summary
-from backend.services.response_scope import select_response_evidence
+from backend.services.finance.financial_service import calculate_financial_summary
+from backend.services.chat.response_scope import select_response_evidence
 
 
 def fixture():

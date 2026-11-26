@@ -8,7 +8,7 @@ try:
     from nicegui import ui
 except ImportError:
     ui = None  # type: ignore[assignment]
-from backend.services.project_docs import get_project_docs, prepare_document_view
+from backend.services.documents.project_docs import get_project_docs, prepare_document_view
 
 
 class DocsModalController:

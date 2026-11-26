@@ -1,159 +1,30 @@
-"""
-FastAPI Backend Application (`backend/app.py`).
-Provides REST API endpoints for the Conversational Finance UX:
-- GET  /api/health
-- GET  /api/themes
-- GET  /api/companies/{company_id}
-- POST /api/chat
-- GET  /api/results/{result_id}
-- GET  /api/export/{result_id}
-- GET  /api/docs
-"""
+"""FastAPI application and startup for the standalone HTTP entry point."""
 from __future__ import annotations
-from typing import Any, Dict, List, Optional
-from urllib.parse import quote
-from backend.config import groq_settings
 
-from backend.adapters.catalog import THEMES, COMPANIES_LIST as COMPANIES
-from backend.services.project_docs import get_project_docs
-from backend.services.financial_service import analyze_company_financials
-from backend.services.orchestrator import process_chat_message
-from backend.services.excel_exporter import export_report_excel_or_csv
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.api.routes import router
+from backend.services.documents.project_docs import get_project_docs
 from db.session import db_manager
-from db.repositories import analysis_result_repo
-
-try:
-    from fastapi import FastAPI, HTTPException, Query
-    from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import Response
-    from pydantic import BaseModel
-    HAS_FASTAPI = True
-except ImportError:
-    HAS_FASTAPI = False
 
 
+app = FastAPI(
+    title="AI 금융 인사이트 리서치 API (FastAPI + NiceGUI)",
+    version="2.0.0",
+    description="한국어 대화형 금융 UX 참조 구현 백엔드 API",
+)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-if HAS_FASTAPI:
-    class ChatPayload(BaseModel):
-        message: str = ""
-        conversationId: Optional[str] = None
-        context: Optional[Dict[str, Any]] = None
-        sessionId: Optional[str] = None
-        attachments: Optional[List[Dict[str, Any]]] = None
+@app.on_event("startup")
+async def on_startup() -> None:
+    db_manager.initialize()
 
-    app = FastAPI(
-        title="AI 금융 인사이트 리서치 API (FastAPI + NiceGUI)",
-        version="2.0.0",
-        description="한국어 대화형 금융 UX 참조 구현 백엔드 API",
-    )
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
-    @app.on_event("startup")
-    async def on_startup() -> None:
-        db_manager.initialize()
-
-    @app.get("/api/health")
-    async def health_check() -> Dict[str, Any]:
-        settings = groq_settings()
-        return {
-            "status": "ok",
-            "stack": "Python FastAPI + NiceGUI",
-            "groqConfigured": bool(settings.api_key),
-            "groqModel": settings.model,
-            "database": db_manager.status_dict(),
-        }
-
-    @app.get("/api/themes")
-    async def list_themes() -> Dict[str, Any]:
-        return {"themes": THEMES, "companies": COMPANIES}
-
-    @app.get("/api/companies/{company_id}")
-    async def get_company_detail(company_id: str) -> Dict[str, Any]:
-        data = await analyze_company_financials(company_id)
-        return data
-
-    @app.post("/api/chat")
-    async def chat_endpoint(payload: ChatPayload) -> Dict[str, Any]:
-        if (not payload.message or not payload.message.strip()) and not payload.attachments:
-            raise HTTPException(status_code=400, detail="질문 내용(message)을 입력해 주세요.")
-        resp = await process_chat_message(
-            message=payload.message,
-            conversation_id=payload.conversationId,
-            client_context=payload.context,
-            session_id=payload.sessionId,
-            attachments=payload.attachments,
-        )
-        if resp.get("forbidden"):
-            raise HTTPException(status_code=403, detail=resp.get("error", "접근 권한이 없습니다."))
-        if resp.get("notFound"):
-            raise HTTPException(status_code=404, detail=resp.get("error", "요청한 대화를 찾을 수 없습니다."))
-        if resp.get("busy"):
-            raise HTTPException(status_code=409, detail=resp.get("error", "이전 질문 처리 중입니다."))
-        if resp.get("error"):
-            raise HTTPException(status_code=400, detail=resp.get("error"))
-        return resp
-
-    def _require_session_id(*candidates: Optional[str]) -> str:
-        for candidate in candidates:
-            cleaned = (candidate or "").strip()
-            if cleaned:
-                return cleaned
-        raise HTTPException(status_code=400, detail="세션 정보(session_id)가 필요합니다.")
-
-    @app.get("/api/results/{result_id}")
-    async def get_result_endpoint(
-        result_id: str,
-        session_id: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
-        sessionId: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
-    ) -> Dict[str, Any]:
-        resolved_session = _require_session_id(session_id, sessionId)
-        res = analysis_result_repo.get_for_session(result_id, resolved_session)
-        if not res:
-            raise HTTPException(status_code=404, detail="요청하신 분석 결과(resultId)를 찾을 수 없습니다.")
-        return res
-
-    @app.get("/api/export/{result_id}")
-    async def export_result_endpoint(
-        result_id: str,
-        format: str = Query(default="xlsx", description="xlsx 또는 csv"),
-        company_id: Optional[str] = Query(default=None, description="선택 종목 ID"),
-        session_id: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
-        sessionId: Optional[str] = Query(default=None, description="클라이언트 세션 ID"),
-    ) -> Response:
-        resolved_session = _require_session_id(session_id, sessionId)
-        res = analysis_result_repo.get_for_session(result_id, resolved_session)
-        if not res:
-            raise HTTPException(status_code=404, detail="내보낼 분석 결과(resultId)를 찾을 수 없습니다.")
-        if res.get("marketBrief") or res.get("marketSummary"):
-            raise HTTPException(status_code=400, detail="시황 답변은 파일 내보내기를 지원하지 않습니다.")
-        prefer_xlsx = format.lower() != "csv"
-        try:
-            file_bytes, filename, media_type = export_report_excel_or_csv(
-                res,
-                prefer_xlsx=prefer_xlsx,
-                company_id=company_id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        encoded_name = quote(filename)
-        return Response(
-            content=file_bytes,
-            media_type=media_type,
-            headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
-            },
-        )
-
-    @app.get("/api/docs")
-    async def list_docs_endpoint() -> Dict[str, Any]:
-        return {"docs": get_project_docs()}
-else:
-    app = None
+app.include_router(router)

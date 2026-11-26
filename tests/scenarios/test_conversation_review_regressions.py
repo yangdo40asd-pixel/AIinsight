@@ -2,11 +2,11 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
-from backend.services.answer_policy import explain_profit_change, summarize_previous_answer
-from backend.services.context_resolver import resolve_context
-from backend.services.financial_service import calculate_financial_summary
-from backend.services.excel_exporter import build_report_rows
-from backend.services.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
+from backend.services.chat.answer_policy import explain_profit_change, summarize_previous_answer
+from backend.services.chat.context_resolver import resolve_context
+from backend.services.finance.financial_service import calculate_financial_summary
+from backend.services.documents.excel_exporter import build_report_rows
+from backend.services.chat.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
 from db.repositories import InMemoryConversationRepository, InMemoryAnalysisResultRepository
 from frontend.components.chat_view import ChatViewController
 from frontend.components.canvas_panel import CanvasPanelController
@@ -84,18 +84,22 @@ class AnswerPolicyTests(unittest.TestCase):
         self.assertIn('남는 비중', answer)
         self.assertNotIn('2023 → 2024', answer)
 
-    def test_summary_reuses_snapshot_without_data_or_model_call(self):
+    def test_summary_reuses_snapshot_for_generation_and_retains_fallback(self):
         async def run():
             conversations = InMemoryConversationRepository()
             results = InMemoryAnalysisResultRepository()
             plan = AsyncMock(return_value=evidence())
-            generate = AsyncMock(return_value={'text': '매출은 줄었습니다. 영업손실로 전환했습니다. 수익성도 낮아졌습니다.', 'model': 'test'})
-            with patch('backend.services.orchestrator.conversation_repo', conversations), patch('backend.services.orchestrator.analysis_result_repo', results), patch('backend.services.orchestrator.plan_evidence', plan), patch('backend.services.orchestrator.generate_groq_response', generate):
+            generate = AsyncMock(side_effect=[
+                {'text': '매출은 줄었습니다. 영업손실로 전환했습니다. 수익성도 낮아졌습니다.', 'model': 'test'},
+                None,
+            ])
+            with patch('backend.services.chat.orchestrator.conversation_repo', conversations), patch('backend.services.chat.orchestrator.analysis_result_repo', results), patch('backend.services.chat.orchestrator.plan_evidence', plan), patch('backend.services.chat.orchestrator.generate_response', generate):
                 first = await process_chat_message('삼성전자 분석해줘')
                 old = await results.get_result(first['result']['resultId'])
                 reply = await process_chat_message('세 줄로 다시 요약해줘', first['conversationId'])
                 self.assertEqual(plan.await_count, 1)
-                self.assertEqual(generate.await_count, 1)
+                self.assertEqual(generate.await_count, 2)
+                self.assertEqual(generate.await_args.kwargs['evidence']['narrativeKind'], 'summary')
                 self.assertEqual(len(reply['message']['content'].splitlines()), 3)
                 self.assertNotEqual(reply['result']['resultId'], first['result']['resultId'])
                 self.assertNotIn('previousAnswer', old)
@@ -104,7 +108,7 @@ class AnswerPolicyTests(unittest.TestCase):
     def test_calculated_profit_reply_does_not_call_model_then_discard_it(self):
         async def run():
             model = AsyncMock()
-            with patch('backend.services.orchestrator.plan_evidence', AsyncMock(return_value=evidence())), patch('backend.services.orchestrator.generate_groq_response', model):
+            with patch('backend.services.chat.orchestrator.plan_evidence', AsyncMock(return_value=evidence())), patch('backend.services.chat.orchestrator.generate_response', model):
                 reply = await process_chat_message('삼성전자 영업이익이 왜 줄었어?')
             model.assert_not_awaited()
             self.assertEqual(reply['message']['generationMeta']['reason'], 'calculated_financial_change')
@@ -149,8 +153,8 @@ class ChatLifecycleTests(unittest.IsolatedAsyncioTestCase):
         fake_ui.label.side_effect = lambda text: captured.append(text) or Mock()
         canvas = CanvasPanelController(Mock())
         with patch('frontend.components.canvas_panel.ui', fake_ui):
-            canvas._render_news_tab({'name': 'B'}, {'news': []}, {'news': [{'title': 'A-only event'}]})
-        self.assertIn('관련 뉴스 데이터가 없습니다.', captured)
+            canvas._render_news_tab({'name': 'B'}, {'news': []})
+        self.assertIn('이 분석에서 확인된 관련 뉴스가 없습니다.', captured)
         self.assertNotIn('A-only event', str(captured))
 
     async def test_reset_while_request_pending_does_not_restore_old_chat(self):

@@ -12,10 +12,10 @@ except ImportError:
     from backend.llm.groq_engine import httpx  # type: ignore[no-redef]
 
 from backend.llm.groq_engine import generate_groq_response
-from backend.services.answer_presentation import build_comparison_table_view, partition_turn_sources
-from backend.services.excel_exporter import export_report_csv
-from backend.services.financial_service import _build_dynamic_comparison, calculate_financial_summary
-from backend.services.orchestrator import process_chat_message
+from backend.services.chat.answer_presentation import build_comparison_table_view, partition_turn_sources
+from backend.services.documents.excel_exporter import export_report_csv
+from backend.services.finance.financial_service import _build_dynamic_comparison, calculate_financial_summary
+from backend.services.chat.orchestrator import process_chat_message
 from db.repositories import InMemoryAnalysisResultRepository, InMemoryConversationRepository
 from frontend.components.canvas_panel import CanvasPanelController
 from frontend.components.chat_view import ChatViewController
@@ -144,10 +144,10 @@ class P08EndToEndAndResilienceTests(unittest.TestCase):
                     "fetchFailed": False,
                 }
 
-            with patch("backend.services.orchestrator.conversation_repo", conversations), \
-                 patch("backend.services.orchestrator.analysis_result_repo", results), \
-                 patch("backend.services.orchestrator.plan_evidence", side_effect=fake_plan), \
-                 patch("backend.services.orchestrator.generate_groq_response", AsyncMock(return_value=None)):
+            with patch("backend.services.chat.orchestrator.conversation_repo", conversations), \
+                 patch("backend.services.chat.orchestrator.analysis_result_repo", results), \
+                 patch("backend.services.chat.orchestrator.plan_evidence", side_effect=fake_plan), \
+                 patch("backend.services.chat.orchestrator.generate_response", AsyncMock(return_value=None)):
 
                 # 1. Explore Theme
                 t1 = await process_chat_message("반도체 테마 대표 상장주 알려줘")
@@ -249,8 +249,8 @@ class P08EndToEndAndResilienceTests(unittest.TestCase):
                     self.assertEqual(client.post.call_count, 1)
 
                 # Orchestrator falls back cleanly to deterministic financial answer without exposing raw error codes
-                with patch("backend.services.orchestrator.plan_evidence", AsyncMock(return_value=ev)), \
-                     patch("backend.services.orchestrator.generate_groq_response", AsyncMock(return_value=out)):
+                with patch("backend.services.chat.orchestrator.plan_evidence", AsyncMock(return_value=ev)), \
+                     patch("backend.services.chat.orchestrator.generate_response", AsyncMock(return_value=out)):
                     reply = await process_chat_message("삼성전자 실적 분석해줘")
                     self.assertEqual(reply["message"]["generationMeta"]["mode"], "rule_based")
                     self.assertEqual(reply["message"]["generationMeta"]["reason"], expected_mode)

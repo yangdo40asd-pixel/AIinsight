@@ -4,10 +4,10 @@ from copy import deepcopy
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from backend.services.answer_policy import summarize_previous_answer, _selected_transition, explain_profit_change
-from backend.services.answer_presentation import build_answer_sections
-from backend.services.financial_service import _build_dynamic_comparison, calculate_financial_summary
-from backend.services.orchestrator import process_chat_message
+from backend.services.chat.answer_policy import summarize_previous_answer, _selected_transition, explain_profit_change
+from backend.services.chat.answer_presentation import build_answer_sections
+from backend.services.finance.financial_service import _build_dynamic_comparison, calculate_financial_summary
+from backend.services.chat.orchestrator import process_chat_message
 from db.repositories import InMemoryConversationRepository, InMemoryAnalysisResultRepository
 
 
@@ -38,6 +38,16 @@ def fixture(question='', reverse=False, real=False):
 
 
 class ComparisonSummaryTests(unittest.TestCase):
+    def test_explicit_comparison_fallback_describes_both_periods_for_each_company(self):
+        data = fixture("2023년과 2024년 연간 실적을 비교해줘")
+        comparison = data["comparison"]
+        self.assertTrue(comparison["comparable"])
+        answer = comparison["summary"]
+        self.assertIn("2023부터 2024까지 연간 실적", answer)
+        self.assertIn("한빛반도체 · 2023 → 2024", answer)
+        self.assertIn("새롬메모리 · 2023 → 2024", answer)
+        self.assertNotIn("2025", answer)
+
     def test_common_past_period_does_not_become_primary_only_latest(self):
         data = fixture('한빛반도체와 새롬메모리 실적 비교해줘')
         answer = summarize_previous_answer('세 줄로 요약해줘', data)
@@ -139,20 +149,20 @@ class ComparisonSummaryTests(unittest.TestCase):
         rows = [row('2024Q3', 100, 10, 'quarter'), row('2025Q3', 100, 20, 'quarter')]
         self.assertIsNone(_selected_transition(calculate_financial_summary(rows), '2024년 대비 2025년 연간 실적', rows))
 
-    def test_summary_turn_reuses_snapshot_without_data_or_model_call(self):
+    def test_summary_turn_reuses_snapshot_when_model_is_unavailable(self):
         async def run():
             data = fixture(real=True)
             planner = AsyncMock(return_value=data)
-            model = AsyncMock(return_value={'text': data['previousAnswer'], 'model': 'unit-test'})
-            with patch('backend.services.orchestrator.conversation_repo', InMemoryConversationRepository()), \
-                 patch('backend.services.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
-                 patch('backend.services.orchestrator.plan_evidence', planner), \
-                 patch('backend.services.orchestrator.generate_groq_response', model), \
-                 patch('backend.services.context_resolver.search_krx_stock_sync', return_value=None):
+            model = AsyncMock(return_value=None)
+            with patch('backend.services.chat.orchestrator.conversation_repo', InMemoryConversationRepository()), \
+                 patch('backend.services.chat.orchestrator.analysis_result_repo', InMemoryAnalysisResultRepository()), \
+                 patch('backend.services.chat.orchestrator.plan_evidence', planner), \
+                 patch('backend.services.chat.orchestrator.generate_response', model), \
+                 patch('backend.services.chat.context_resolver.search_krx_stock_sync', return_value=None):
                 first = await process_chat_message('삼성전자와 SK하이닉스 실적 비교해줘')
                 second = await process_chat_message('세 줄로 요약해줘', first['conversationId'])
             self.assertEqual(planner.await_count, 1)
-            self.assertEqual(model.await_count, 1)
+            model.assert_awaited_once()
             self.assertNotEqual(first['result']['resultId'], second['result']['resultId'])
             self.assertNotIn('2025', second['message']['content'])
         asyncio.run(run())

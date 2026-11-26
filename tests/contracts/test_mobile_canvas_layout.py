@@ -19,15 +19,16 @@ class MobileCanvasLayoutTests(unittest.TestCase):
         self.assertIn(".canvas-scroll-body", CUSTOM_CSS)
         self.assertIn("overscroll-behavior: contain !important;", CUSTOM_CSS)
 
-    def test_main_entry_uses_mobile_canvas_overlay_and_min_h_0_scroll_containers(self):
-        main_src = Path(__file__).resolve().parents[2].joinpath("main.py").read_text(encoding="utf-8")
-        self.assertIn("mobile-canvas-overlay", main_src)
-        self.assertIn("z-[2100]", main_src)
-        self.assertIn("h-[100dvh]", main_src)
-        self.assertIn("lg:static", main_src)
-        self.assertIn("lg:w-[520px]", main_src)
-        self.assertIn("min-h-0", main_src)
-        self.assertIn("overscroll-contain", main_src)
+    def test_chat_page_uses_mobile_canvas_overlay_and_min_h_0_scroll_containers(self):
+        page_path = Path(__file__).resolve().parents[2] / "frontend" / "pages" / "chat_page.py"
+        page_source = page_path.read_text(encoding="utf-8")
+        self.assertIn("mobile-canvas-overlay", page_source)
+        self.assertIn("z-[2100]", page_source)
+        self.assertIn("h-[100dvh]", page_source)
+        self.assertIn("lg:static", page_source)
+        self.assertIn("lg:w-[520px]", page_source)
+        self.assertIn("min-h-0", page_source)
+        self.assertIn("overscroll-contain", page_source)
 
     def test_canvas_panel_header_close_button_and_tab_switching_stay_pinned_with_scroll_body(self):
         row_classes = []

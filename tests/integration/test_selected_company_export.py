@@ -5,8 +5,8 @@ from copy import deepcopy
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from backend.services.excel_exporter import build_report_rows, export_report_csv, export_report_excel_or_csv
-from backend.services.result_data import resolve_company_view
+from backend.services.documents.excel_exporter import build_report_rows, export_report_csv, export_report_excel_or_csv
+from backend.services.finance.result_data import resolve_company_view
 from frontend.components.canvas_panel import CanvasPanelController
 
 

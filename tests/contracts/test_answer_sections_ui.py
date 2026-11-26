@@ -7,7 +7,7 @@ from frontend.components.chat_view import ChatViewController
 
 
 class AnswerSectionsUITests(TestCase):
-    def render_message(self, message):
+    def render_message(self, message, *, is_latest=True):
         labels, buttons = [], []
         fake_ui = MagicMock()
         fake_ui.label.side_effect = lambda text: labels.append(text) or MagicMock()
@@ -19,6 +19,7 @@ class AnswerSectionsUITests(TestCase):
         fake_ui.button.side_effect = button
         canvas, source = Mock(), Mock()
         controller = ChatViewController(canvas, source)
+        controller.messages = [message] if is_latest else [message, {"role": "assistant"}]
         with patch('frontend.components.chat_view.ui', fake_ui):
             controller._render_assistant_card(message)
         return labels, buttons, canvas, source
@@ -94,6 +95,80 @@ class AnswerSectionsUITests(TestCase):
         canvas.assert_called_once_with(message, 'financials')
         next(item[1]['on_click'] for item in buttons if item[0] == 'A 재무 자료')(None)
         source.assert_called_once_with(message['sources'][0])
+
+    def test_industry_presentation_exposes_the_source_next_to_each_company(self):
+        first_source = {"sourceId": "a", "publisher": "공시 시스템", "title": "가람 정기 보고서"}
+        second_source = {"sourceId": "b", "publisher": "제품 사이트", "title": "나래 제품 정보"}
+        labels, buttons, _, open_source = self.render_message({
+            "intent": "general",
+            "responseMode": "industry_discovery",
+            "content": "기존 형식으로 저장한 전체 답변입니다.",
+            "industryPresentation": {
+                "overview": "시설을 점검하는 제품을 판매하는 회사가 있어요.",
+                "items": [
+                    {"company": "가람", "text": "가람은 발전소 점검 장비를 공급해요.", "sourceIds": ["a", "a"]},
+                    {"company": "나래", "text": "배관 점검 장비를 판매해요.", "sourceIds": ["b"]},
+                ],
+                "limitation": "나래의 직접 제조 여부는 확인되지 않았어요.",
+            },
+            "sources": [first_source, second_source],
+            "suggestions": [{"text": "그중 국내 상장사만 보여줘"}],
+        })
+
+        self.assertEqual(labels, [
+            "시설을 점검하는 제품을 판매하는 회사가 있어요.",
+            "가람은 발전소 점검 장비를 공급해요.",
+            "나래 · 배관 점검 장비를 판매해요.",
+            "나래의 직접 제조 여부는 확인되지 않았어요.",
+        ])
+        self.assertEqual([label for label, _ in buttons], [
+            "공시 시스템 · 가람 정기 보고서", "제품 사이트 · 나래 제품 정보", "그중 국내 상장사만 보여줘",
+        ])
+        buttons[1][1]["on_click"](None)
+        open_source.assert_called_once_with(second_source)
+
+    def test_saved_industry_answer_remains_readable_if_a_source_is_missing(self):
+        # Without all the cited records, render the saved plain answer instead.
+        labels, _, _, _ = self.render_message({
+            "intent": "general",
+            "responseMode": "industry_discovery",
+            "content": "저장된 기업 탐색 답변입니다.",
+            "industryPresentation": {
+                "overview": "출처가 함께 있어야 표시할 문장입니다.",
+                "items": [{"company": "가람", "text": "설비를 생산해요.", "sourceIds": ["missing"]}],
+            },
+        })
+
+        self.assertEqual(labels, ["기업 탐색", "저장된 기업 탐색 답변입니다."])
+
+    def test_listed_discovery_binds_detail_to_saved_ticker_and_excerpts_to_its_filing(self):
+        submission = Mock()
+        item = {"company": "가람 (123456)", "text": "정수기를 생산합니다.", "sourceIds": ["a", "b"],
+                "listing": {"name": "가람", "ticker": "123456", "activity": "직접 생산"}}
+        sources = [{"sourceId": key, "url": "https://example.org/filing", "publisher": "공시",
+                    "title": "분기보고서", "snippet": excerpt}
+                   for key, excerpt in (("a", "완제품 생산"), ("b", "생산실적표"))]
+        with patch.object(ChatViewController, "send_prompt", submission):
+            labels, buttons, _, open_source = self.render_message({
+                "responseMode": "industry_discovery", "intent": "general", "content": "저장 본문",
+                "industryPresentation": {"overview": "가람이 직접 생산합니다.", "items": [item]},
+                "sources": sources,
+            })
+            self.assertTrue({"가람", "123456", "직접 생산", "정수기를 생산합니다."}.issubset(labels))
+            actions = {label: props["on_click"] for label, props in buttons}
+            actions["상세 분석"](None)
+            submission.assert_called_once_with("123456 현재 주가와 실적 분석해줘")
+            actions["공시 · 분기보고서"](None)
+            self.assertEqual(open_source.call_args.args[0]["snippet"], "완제품 생산\n\n생산실적표")
+
+    def test_past_industry_reply_hides_actions_that_rely_on_the_latest_topic(self):
+        labels, buttons, _, _ = self.render_message({
+            "responseMode": "industry_discovery",
+            "content": "이전 탐색을 읽을 수 있어요.",
+            "suggestions": [{"text": "다른 곳도 더 알려줘"}],
+        }, is_latest=False)
+        self.assertIn("이전 탐색을 읽을 수 있어요.", labels)
+        self.assertNotIn("다른 곳도 더 알려줘", [label for label, _ in buttons])
 
     def test_comparison_table_renders_three_columns_with_equal_company_styles(self):
         styled_labels = []

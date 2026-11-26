@@ -6,13 +6,13 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from backend.services.attachment_service import (
+from backend.services.documents.attachment_service import (
     MAX_FILE_BYTES,
     MAX_CHARS_PER_FILE,
     validate_and_decode_attachment,
     prepare_turn_attachments,
 )
-from backend.services.orchestrator import process_chat_message
+from backend.services.chat.orchestrator import process_chat_message
 from db.repositories import conversation_repo, analysis_result_repo
 from frontend.components.chat_view import ChatViewController
 
@@ -147,8 +147,8 @@ class TestPlan08Attachments(unittest.IsolatedAsyncioTestCase):
             seen_evidence["text"] = evidence["_turnAttachments"][0]["text"]
             return {"text": model_summary, "model": "openai/gpt-oss-20b", "mode": "groq"}
 
-        with patch("backend.services.financial_service.fetch_live_market_data") as mock_fetch, \
-             patch("backend.services.orchestrator.generate_groq_response", new=_capture_groq):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data") as mock_fetch, \
+             patch("backend.services.chat.orchestrator.generate_response", new=_capture_groq):
             resp1 = await process_chat_message(
                 message="이 메모 핵심만 요약해줘",
                 session_id="sess-att-1",
@@ -239,7 +239,7 @@ class TestPlan08Attachments(unittest.IsolatedAsyncioTestCase):
             "메모: 삼성전자 HBM 패키징 수율 점검 포인트."
         ).encode("utf-8")
 
-        with patch("backend.services.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot) as mock_fetch:
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot) as mock_fetch:
             resp = await process_chat_message(
                 message="이 메모를 참고해서 삼성전자 실적을 설명해줘",
                 session_id="sess-att-company",

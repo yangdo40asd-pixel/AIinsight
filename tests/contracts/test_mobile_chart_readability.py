@@ -1,7 +1,7 @@
 """Narrow layout reserves separate room without changing financial chart data."""
 import unittest
 from copy import deepcopy
-from backend.services.result_data import build_financial_chart_options
+from backend.services.finance.result_data import build_financial_chart_options
 
 
 class MobileChartReadabilityTests(unittest.TestCase):

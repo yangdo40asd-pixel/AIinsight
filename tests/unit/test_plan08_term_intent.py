@@ -13,8 +13,8 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from db.repositories import conversation_repo
-from backend.services.context_resolver import resolve_context
-from backend.services.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
+from backend.services.chat.context_resolver import resolve_context
+from backend.services.chat.orchestrator import process_chat_message, synthesize_dynamic_financial_answer
 from frontend.components.chat_view import ChatViewController
 
 
@@ -31,7 +31,7 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
             ("휴머노이드란?", "humanoid", "휴머노이드(Humanoid)는"),
             ("변압기가 뭔가요?", "transformer", "변압기(Transformer)는"),
         ]
-        with patch("backend.services.financial_service.fetch_live_market_data", new_callable=AsyncMock) as mock_fetch:
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", new_callable=AsyncMock) as mock_fetch:
             for query, expected_key, expected_prefix in term_queries:
                 with self.subTest(query=query):
                     resp = await process_chat_message(query)
@@ -89,6 +89,9 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
         resp_per = await process_chat_message("PER이 뭐야?")
         self.assertEqual(resp_per["message"]["intent"], "concept")
         self.assertTrue(resp_per["message"]["content"].startswith("PER(주가수익비율)은"))
+        self.assertIn("같은 업종", resp_per["message"]["content"])
+        self.assertIn("적자", resp_per["message"]["content"])
+        self.assertEqual(resp_per["message"]["companies"], [])
 
     async def test_t10_to_t15_t19_t20_pending_action_one_shot_and_short_responses(self) -> None:
         """P08-06, P08-17: Pending proposal executes once on '응', separates original vs effective message, and declines cleanly on '아니'/'괜찮아'."""
@@ -107,8 +110,8 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(len(r2["message"]["companies"]) >= 2)
 
         # Turn 3: Sending '응' again after proposal is already consumed -> does NOT re-run explore or Groq
-        with patch("backend.services.orchestrator.plan_evidence", new_callable=AsyncMock) as mock_plan, \
-             patch("backend.services.orchestrator.generate_groq_response", new_callable=AsyncMock) as mock_groq:
+        with patch("backend.services.chat.orchestrator.plan_evidence", new_callable=AsyncMock) as mock_plan, \
+             patch("backend.services.chat.orchestrator.generate_response", new_callable=AsyncMock) as mock_groq:
             mock_plan.return_value = {"companies": [], "liveQuotes": {}, "sources": []}
             r3 = await process_chat_message("응", conversation_id=conv_id)
             self.assertEqual(r3["message"]["intent"], "general")
@@ -153,7 +156,7 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
     async def test_t23_to_t27_unregistered_term_no_per_fallback_and_deep_dive_context(self) -> None:
         """P08-04, P08-16, P08-18: Unregistered term ('양자컴퓨터가 뭐야?') uses Groq or honest fallback, never PER; '더 자세히 설명해줘' preserves context."""
         # 1. Unregistered term when Groq fails/disconnected -> honest fallback, never PER
-        with patch("backend.services.orchestrator.generate_groq_response", new_callable=AsyncMock, return_value=None):
+        with patch("backend.services.chat.orchestrator.generate_response", new_callable=AsyncMock, return_value=None):
             r_unreg = await process_chat_message("양자컴퓨터가 뭐야?")
             msg_unreg = r_unreg["message"]
             self.assertEqual(msg_unreg["intent"], "concept")
@@ -162,7 +165,7 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
 
         # 2. Unregistered term when Groq succeeds -> returns Groq explanation
         with patch(
-            "backend.services.orchestrator.generate_groq_response",
+            "backend.services.chat.orchestrator.generate_response",
             new_callable=AsyncMock,
             return_value={"text": "양자컴퓨터는 양자역학적 중첩과 얽힘 현상을 이용해 연산하는 차세대 컴퓨터입니다.", "model": "openai/gpt-oss-20b", "mode": "groq"},
         ):
@@ -212,7 +215,7 @@ class Plan08TermIntentTests(unittest.IsolatedAsyncioTestCase):
 
         compared = resolve_context("삼성전자와 SK하이닉스 실적 비교해줘", {})
         with patch(
-            "backend.services.context_resolver.search_krx_stock_sync",
+            "backend.services.chat.context_resolver.search_krx_stock_sync",
             side_effect=AssertionError("pronoun must not search"),
         ):
             pronoun = resolve_context("그 회사는 어때?", compared["nextContext"])

@@ -6,9 +6,12 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from backend.services.orchestrator import process_chat_message
-from backend.services.conversation_history import compute_conversation_title, format_kst_mmdd
-from db.repositories import conversation_repo, analysis_result_repo
+from backend.services.chat.orchestrator import process_chat_message
+from backend.core.time import format_kst_mmdd
+from backend.services.chat.conversation_history import compute_conversation_title
+from db.repositories import (
+    InMemoryAnalysisResultRepository, InMemoryConversationRepository, conversation_repo, analysis_result_repo,
+)
 from frontend.components.chat_view import ChatViewController
 from frontend.components.history_drawer import (
     HistoryDrawerController,
@@ -94,6 +97,27 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
         conversation_repo._busy_locks.clear()
         analysis_result_repo._store.clear()
 
+    async def test_restore_rehydrates_saved_canvas_and_sources_from_a_minimal_message_row(self) -> None:
+        conversations, results = InMemoryConversationRepository(), InMemoryAnalysisResultRepository()
+        owner = "restored-browser"
+        cid = (await conversations.get_or_create_conversation(session_id=owner))["id"]
+        await conversations.append_message(
+            cid, {"id": "saved-message", "role": "assistant", "content": "기존 비교 답변", "resultId": "saved-result"},
+            session_id=owner,
+        )
+        result = {"conversationId": cid, "sessionId": owner, "resultId": "saved-result", "intent": "compare",
+                  "companies": [{"id": "samsung-elec"}, {"id": "sk-hynix"}], "preferredCanvasTab": "financials",
+                  "comparison": {"selection": {"fromPeriod": "2024.12", "toPeriod": "2025.12"}},
+                  "sources": [{"sourceId": "financial-evidence"}], "suggestions": [{"text": "세 줄로 요약해줘"}]}
+        await results.save_result(result)
+        restored = conversations.restore_conversation_for_session(cid, owner, results)
+        msg = restored["messages"][0]
+        self.assertTrue(msg["canvasAvailable"])
+        for key in ("intent", "companies", "preferredCanvasTab", "comparison", "sources", "suggestions"):
+            self.assertEqual(msg[key], result[key])
+        self.assertEqual(msg["content"], "기존 비교 답변")
+        self.assertIsNone(conversations.restore_conversation_for_session(cid, "another-browser", results))
+
     async def test_h01_h02_h05_h08_drawer_closed_by_default_and_title_rules(self) -> None:
         """
         H01, H02, H05, H08:
@@ -110,14 +134,14 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(drawer.is_open, "Drawer must be closed by default (H01)")
         self.assertEqual(drawer.get_items(), [], "Initial history list must be empty (H01)")
-        self.assertIn("30일 이내", HISTORY_RETENTION_NOTICE)
+        self.assertIn("같은 브라우저 세션", HISTORY_RETENTION_NOTICE)
         self.assertIn("MariaDB", HISTORY_RETENTION_NOTICE)
-        self.assertIn("NICEGUI_STORAGE_SECRET", HISTORY_RETENTION_NOTICE)
+        self.assertIn("동일한 세션 설정", HISTORY_RETENTION_NOTICE)
         self.assertEqual(EMPTY_HISTORY_MESSAGE, "저장된 대화가 없습니다.")
         self.assertFalse(hasattr(drawer, "on_open_docs"))
         self.assertFalse(hasattr(drawer, "_handle_open_docs"))
 
-        with patch("backend.services.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot):
             # 1) Explore conversation -> title '반도체'
             r1 = await process_chat_message("반도체 관련주 알려줘", session_id=session_a)
             conv1_id = r1["conversationId"]
@@ -159,7 +183,7 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
             on_close_history=lambda: history_closed.append(True),
         )
 
-        with patch("backend.services.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot):
             # Conversation A: 반도체 탐색
             await chat_ctrl.send_prompt("반도체 관련주 알려줘")
             conv_a_id = chat_ctrl.conversation_id
@@ -214,7 +238,7 @@ class TestPlan08ConversationHistory(unittest.IsolatedAsyncioTestCase):
         """
         sess_a = "sess-owner-a"
         sess_b = "sess-intruder-b"
-        with patch("backend.services.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot):
+        with patch("backend.services.finance.financial_service.fetch_live_market_data", side_effect=_mock_market_snapshot):
             resp_a = await process_chat_message("삼성전자 현재 주가와 실적 분석해줘", session_id=sess_a)
         conv_a_id = resp_a["conversationId"]
         res_a_id = resp_a["message"]["resultId"]

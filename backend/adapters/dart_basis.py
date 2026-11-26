@@ -241,6 +241,30 @@ def _corp_mapping(content: bytes) -> dict[str, str]:
         return {}
 
 
+async def resolve_dart_corp_code(ticker: str) -> str | None:
+    """Resolve a listed ticker using the directory shared with annual reports."""
+    key = dart_api_key()
+    if not key or not re.fullmatch(r'\d{6}', str(ticker)):
+        return None
+    async with _cache_lock:
+        return await _cached_corp_code(ticker, key)
+
+
+async def _cached_corp_code(ticker: str, key: str) -> str | None:
+    global _failure_until
+    now = time.monotonic()
+    if now >= _corp_cache['expires']:
+        if now < _failure_until:
+            return None
+        content = await _get_bytes(CORP_URL, {'crtfc_key': key})
+        mapping = _corp_mapping(content) if content else {}
+        if not mapping:
+            _failure_until = time.monotonic() + 60
+            return None
+        _corp_cache.update(mapping=mapping, expires=time.monotonic() + 86400)
+    return _corp_cache['mapping'].get(ticker)
+
+
 async def fetch_annual_basis(ticker: str, year: int) -> dict[str, Any] | None:
     """Optional cached lookup. Missing keys/provider failures preserve UNKNOWN."""
     if not re.fullmatch(r'\d{6}', str(ticker)) or not isinstance(year, int) or not 2000 <= year <= 2099:
@@ -260,14 +284,7 @@ async def _fetch_cached_report(ticker: str, year: int, key: str) -> dict[str, An
         return deepcopy(cached[1])
     if now < _failure_until:
         return None
-    if now >= _corp_cache['expires']:
-        content = await _get_bytes(CORP_URL, {'crtfc_key': key})
-        mapping = _corp_mapping(content) if content else {}
-        if not mapping:
-            _failure_until = time.monotonic() + 60
-            return None
-        _corp_cache.update(mapping=mapping, expires=time.monotonic() + 86400)
-    corp_code = _corp_cache['mapping'].get(ticker)
+    corp_code = await _cached_corp_code(ticker, key)
     if not corp_code:
         _report_cache[(ticker, year)] = (time.monotonic() + 60, None)
         return None

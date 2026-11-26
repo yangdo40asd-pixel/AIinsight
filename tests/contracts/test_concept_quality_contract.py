@@ -11,9 +11,9 @@ import re
 import unittest
 from unittest.mock import patch
 
-from backend.services.answer_requirements import extract_answer_requirements
-from backend.services.answer_presentation import build_reading_blocks
-from backend.services.concept_response import build_concept_grounding, build_concept_prompt
+from backend.services.chat.answer_requirements import extract_answer_requirements
+from backend.services.chat.answer_presentation import build_reading_blocks
+from backend.services.chat.concept_response import build_concept_grounding, build_concept_prompt
 
 
 _GLOSSARY = {
@@ -44,7 +44,7 @@ class ConceptGroundingQualityTests(unittest.TestCase):
 
     def test_beginner_grounding_omits_unrequested_technical_detail(self) -> None:
         requirements = extract_answer_requirements("처음 보는 사람도 이해하게 설명해줘")
-        with patch("backend.services.concept_response.TERM_GLOSSARY", _GLOSSARY):
+        with patch("backend.services.chat.concept_response.TERM_GLOSSARY", _GLOSSARY):
             selected = build_concept_grounding(self.info, requirements)
         self.assertIn("BASIC_A_FACT", selected)
         self.assertNotIn("ADVANCED_A_DETAIL", selected)
@@ -54,7 +54,7 @@ class ConceptGroundingQualityTests(unittest.TestCase):
         requirements = extract_answer_requirements("초보자도 이해하게 작동 원리를 자세히 설명해줘")
         self.assertEqual(requirements["audience"], "beginner")
         self.assertEqual(requirements["verbosity"], "detailed")
-        with patch("backend.services.concept_response.TERM_GLOSSARY", _GLOSSARY):
+        with patch("backend.services.chat.concept_response.TERM_GLOSSARY", _GLOSSARY):
             selected = build_concept_grounding(self.info, requirements)
         self.assertIn("BASIC_A_FACT", selected)
         self.assertIn("ADVANCED_A_DETAIL", selected)
@@ -62,7 +62,7 @@ class ConceptGroundingQualityTests(unittest.TestCase):
 
     def test_exact_line_request_does_not_pull_in_a_technical_essay(self) -> None:
         requirements = extract_answer_requirements("초보자에게 두 문장으로 설명해줘")
-        with patch("backend.services.concept_response.TERM_GLOSSARY", _GLOSSARY):
+        with patch("backend.services.chat.concept_response.TERM_GLOSSARY", _GLOSSARY):
             selected = build_concept_grounding(self.info, requirements)
         self.assertEqual(requirements["requestedLines"], 2)
         self.assertIn("BASIC_A_FACT", selected)
@@ -71,7 +71,7 @@ class ConceptGroundingQualityTests(unittest.TestCase):
     def test_comparison_keeps_both_relevant_definitions(self) -> None:
         info = {"conceptKey": "compare:sample-a:sample-b", "isKnownGlossaryTerm": True}
         requirements = extract_answer_requirements("두 도구가 어떻게 다른지 초보자에게 설명해줘")
-        with patch("backend.services.concept_response.TERM_GLOSSARY", _GLOSSARY):
+        with patch("backend.services.chat.concept_response.TERM_GLOSSARY", _GLOSSARY):
             selected = build_concept_grounding(info, requirements)
         self.assertIn("BASIC_A_FACT", selected)
         self.assertIn("BASIC_B_FACT", selected)
@@ -81,7 +81,7 @@ class ConceptGroundingQualityTests(unittest.TestCase):
         info = deepcopy(self.info)
         before = deepcopy(info)
         requirements = extract_answer_requirements("쉽게 설명해줘")
-        with patch("backend.services.concept_response.TERM_GLOSSARY", _GLOSSARY):
+        with patch("backend.services.chat.concept_response.TERM_GLOSSARY", _GLOSSARY):
             selected = build_concept_grounding(info, requirements)
             prompt = build_concept_prompt("쉽게 설명해줘", info, requirements)
         self.assertIn(selected, prompt)
@@ -91,7 +91,7 @@ class ConceptGroundingQualityTests(unittest.TestCase):
         # The behavior generalizes to another glossary subject, not one canned
         # semiconductor question or answer.
         other = {"conceptKey": "sample-b", "isKnownGlossaryTerm": True}
-        with patch("backend.services.concept_response.TERM_GLOSSARY", _GLOSSARY):
+        with patch("backend.services.chat.concept_response.TERM_GLOSSARY", _GLOSSARY):
             other_prompt = build_concept_prompt("쉽게 설명해줘", other, requirements)
         self.assertIn("BASIC_B_FACT", other_prompt)
         self.assertNotIn("BASIC_A_FACT", other_prompt)

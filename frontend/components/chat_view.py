@@ -136,8 +136,20 @@ def _linked_industry_presentation(
             groups.setdefault(source.get("url") or source_id, []).append(source)
         linked = []
         for group in groups.values():
-            passages = list(dict.fromkeys(s["snippet"] for s in group if s.get("snippet")))
-            linked.append({**group[0], "snippet": "\n\n".join(passages)} if len(passages) > 1 else group[0])
+            excerpts = []
+            seen_passages = set()
+            for s in group:
+                snippet = (s.get("snippet") or "").strip()
+                if not snippet or snippet in seen_passages:
+                    continue
+                seen_passages.add(snippet)
+                label = str(s.get("productLabel") or s.get("shortLabel") or s.get("title") or "").strip()
+                excerpts.append({"label": label, "text": snippet})
+            passages = [entry["text"] for entry in excerpts]
+            if len(passages) > 1:
+                linked.append({**group[0], "snippet": "\n\n".join(passages), "excerpts": excerpts})
+            else:
+                linked.append(group[0])
         listing = item.get("listing")
         if not (isinstance(listing, dict) and isinstance(listing.get("name"), str) and listing["name"].strip()
                 and isinstance(listing.get("activity"), str) and listing["activity"].strip()
@@ -201,11 +213,23 @@ class ChatViewController:
 
         self.context_bar: Optional[ui.row] = None
         self.stream_box: Optional[ui.column] = None
+        self._messages_box: Optional[Any] = None
+        self._loading_box: Optional[Any] = None
+        self._industry_suggestion_row: Optional[Any] = None
+        self._stream_mode: str = "empty"
+        self._rendered_msg_count: int = 0
         self.input_field: Optional[ui.input] = None
         self.bottom_input_bar: Optional[Any] = None
         self.bottom_attachment_bar: Optional[Any] = None
         self.landing_input_field: Optional[ui.input] = None
         self.file_uploader: Optional[Any] = None
+
+    def _invalidate_stream(self) -> None:
+        self._stream_mode = "empty"
+        self._rendered_msg_count = 0
+        self._messages_box = None
+        self._loading_box = None
+        self._industry_suggestion_row = None
 
     def reset_chat(self) -> None:
         self._conversation_generation += 1
@@ -217,6 +241,7 @@ class ChatViewController:
         self.attachment_notice = ""
         self.is_uploading = False
         self.is_loading = False
+        self._invalidate_stream()
         if self.input_field:
             self.input_field.value = ""
         if self.landing_input_field:
@@ -227,7 +252,7 @@ class ChatViewController:
             self.on_close_history()
         self.render_context_bar()
         self.render_bottom_attachment_bar()
-        self.render_stream()
+        self.render_stream(force_rebuild=True)
 
     def restore_conversation(self, conv_id: str) -> bool:
         if self.is_loading:
@@ -247,6 +272,7 @@ class ChatViewController:
         self.attachment_notice = ""
         self.is_uploading = False
         self.is_loading = False
+        self._invalidate_stream()
         if self.input_field:
             self.input_field.value = ""
         if self.landing_input_field:
@@ -257,7 +283,7 @@ class ChatViewController:
             self.on_close_history()
         self.render_context_bar()
         self.render_bottom_attachment_bar()
-        self.render_stream()
+        self.render_stream(force_rebuild=True)
         return True
 
     def add_uploaded_attachment(self, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
@@ -533,37 +559,65 @@ class ChatViewController:
                 "ml-auto text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200"
             )
 
-    def render_stream(self) -> None:
+    def _render_single_message(self, msg: Dict[str, Any]) -> None:
+        if msg.get("role") == "user":
+            with ui.row().classes("w-full justify-end my-2"):
+                with ui.card().classes(
+                    "max-w-xl bg-[#008e96] text-white px-4 py-3 rounded-2xl rounded-tr-sm shadow-sm gap-1.5"
+                ):
+                    ui.label(msg.get("content", "")).classes("text-sm font-medium leading-relaxed")
+                    for att in msg.get("attachments") or []:
+                        ui.label(f"첨부 문서: {att.get('filename', '문서')}").classes(
+                            "text-[11px] text-teal-100 font-normal"
+                        )
+        else:
+            self._render_assistant_card(msg)
+
+    def render_stream(self, *, force_rebuild: bool = False) -> None:
         self._capture_landing_draft()
         if not self.stream_box:
             return
-        self.stream_box.clear()
 
-        with self.stream_box:
-            if not self.messages:
+        if not self.messages:
+            self._invalidate_stream()
+            self.stream_box.clear()
+            with self.stream_box:
                 if self.bottom_input_bar is not None:
                     self.bottom_input_bar.set_visibility(False)
                 self._render_landing_hero()
-                return
+            return
 
-            if self.bottom_input_bar is not None:
-                self.bottom_input_bar.set_visibility(True)
+        if self.bottom_input_bar is not None:
+            self.bottom_input_bar.set_visibility(True)
 
-            for msg in self.messages:
-                if msg.get("role") == "user":
-                    with ui.row().classes("w-full justify-end my-2"):
-                        with ui.card().classes(
-                            "max-w-xl bg-[#008e96] text-white px-4 py-3 rounded-2xl rounded-tr-sm shadow-sm gap-1.5"
-                        ):
-                            ui.label(msg.get("content", "")).classes("text-sm font-medium leading-relaxed")
-                            for att in msg.get("attachments") or []:
-                                ui.label(f"첨부 문서: {att.get('filename', '문서')}").classes(
-                                    "text-[11px] text-teal-100 font-normal"
-                                )
-                else:
-                    self._render_assistant_card(msg)
+        needs_rebuild = (
+            force_rebuild
+            or self._stream_mode != "chat"
+            or self._messages_box is None
+            or self._loading_box is None
+            or len(self.messages) < self._rendered_msg_count
+        )
+        if needs_rebuild:
+            self.stream_box.clear()
+            self._industry_suggestion_row = None
+            with self.stream_box:
+                self._messages_box = ui.column().classes("w-full gap-0")
+                self._loading_box = ui.column().classes("w-full gap-0")
+            self._stream_mode = "chat"
+            self._rendered_msg_count = 0
 
-            if self.is_loading:
+        if self._rendered_msg_count < len(self.messages):
+            if self._industry_suggestion_row is not None:
+                self._industry_suggestion_row.set_visibility(False)
+                self._industry_suggestion_row = None
+            with self._messages_box:
+                for msg in self.messages[self._rendered_msg_count:]:
+                    self._render_single_message(msg)
+            self._rendered_msg_count = len(self.messages)
+
+        self._loading_box.clear()
+        if self.is_loading:
+            with self._loading_box:
                 with ui.row().classes("items-center gap-2.5 p-4 rounded-2xl bg-white border border-slate-200 my-2"):
                     ui.spinner(size="sm", color="teal")
                     ui.label("답변을 준비하고 있습니다…").classes(
@@ -948,7 +1002,9 @@ class ChatViewController:
 
             # Follow-up Suggestions (Multi-Turn Exploration Loop)
             if suggestions:
-                with ui.row().classes("w-full flex-wrap gap-1.5 pt-1"):
+                with ui.row().classes("w-full flex-wrap gap-1.5 pt-1") as suggestion_row:
+                    if response_mode == "industry_discovery":
+                        self._industry_suggestion_row = suggestion_row
                     for sug in suggestions:
                         if response_mode == "out_of_scope" and sug.get("url") == WEATHER_FORECAST_URL:
                             ui.link(sug["label"], WEATHER_FORECAST_URL, new_tab=True).classes(
@@ -971,46 +1027,56 @@ class ChatViewController:
         if overview:
             ui.label(overview).classes(body_classes)
         if items:
-            is_list = len(items) > 1
-            listing_cards = all(listing for _, _, _, listing in items)
-            container = (
-                ui.element("div").classes("grid w-full min-w-0 gap-2 grid-cols-1" + (" sm:grid-cols-2" if is_list else ""))
-                if listing_cards else
-                ui.element("ul").classes("w-full min-w-0 list-disc space-y-3 pl-5")
-                if is_list else ui.column().classes("w-full min-w-0 gap-2")
-            )
-            with container:
-                for company, explanation, sources, listing in items:
-                    entry = (ui.card().classes("w-full min-w-0 p-3 sm:p-4 border border-slate-200 bg-slate-50/60 rounded-xl shadow-none gap-2")
-                             if listing_cards else ui.element("li" if is_list else "div").classes("w-full min-w-0"))
-                    with entry:
-                        sentence = explanation
-                        if listing_cards:
-                            with ui.row().classes("items-baseline gap-2 flex-wrap"):
-                                ui.label(listing["name"]).classes("font-semibold text-slate-900")
-                                ui.label(listing["ticker"]).classes("text-xs text-slate-500")
-                                ui.label(listing["activity"]).classes("text-xs text-slate-700")
-                                ui.button("상세 분석", on_click=lambda _, code=listing["ticker"]:
-                                          self.send_prompt(f"{code} 현재 주가와 실적 분석해줘")).props("flat dense no-caps").classes(
-                                    "ml-auto text-xs text-teal-800"
-                                )
-                        elif company.casefold() not in explanation.casefold():
-                            sentence = f"{company} · {explanation}"
-                        ui.label(sentence).classes(body_classes)
-                        with ui.row().classes("w-full min-w-0 flex-wrap gap-1"):
-                            for source in sources:
-                                title = str(source.get("title") or "").strip()
-                                publisher = str(source.get("publisher") or "").strip()
-                                label = " · ".join(dict.fromkeys(value for value in (publisher, title) if value))
-                                button = ui.button(
-                                    label or "근거 자료", icon="link",
-                                    on_click=lambda _, value=source: self.on_open_source(value),
-                                )
-                                button.props("flat dense no-caps align=left").classes(
-                                    "max-w-full text-left text-xs font-medium text-teal-800 px-1"
-                                ).style("white-space: normal; overflow-wrap: anywhere")
+            has_listing = any(listing for _, _, _, listing in items)
+            if has_listing:
+                is_list = len(items) > 1
+                container = ui.element("div").classes(
+                    "grid w-full min-w-0 gap-2 grid-cols-1" + (" sm:grid-cols-2" if is_list else "")
+                )
+                with container:
+                    for company, explanation, sources, listing in items:
+                        with ui.card().classes(
+                            "w-full min-w-0 p-3 sm:p-4 border border-slate-200 bg-slate-50/60 rounded-xl shadow-none gap-2"
+                        ):
+                            with ui.row().classes("items-baseline gap-2 flex-wrap w-full"):
+                                if listing:
+                                    ui.label(listing["name"]).classes("font-semibold text-slate-900")
+                                    ui.label(listing["ticker"]).classes("text-xs text-slate-500")
+                                    ui.label(listing["activity"]).classes("text-xs text-slate-700")
+                                    ui.button(
+                                        "상세 분석",
+                                        on_click=lambda _, code=listing["ticker"]: self.send_prompt(
+                                            f"{code} 현재 주가와 실적 분석해줘"
+                                        ),
+                                    ).props("flat dense no-caps").classes("ml-auto text-xs text-teal-800")
+                                else:
+                                    ui.label(company).classes("font-semibold text-slate-900")
+                                    ui.label("확인 기업").classes("text-xs text-slate-500")
+                            ui.label(explanation).classes(body_classes)
+                            self._render_industry_item_sources(sources)
+            else:
+                with ui.element("ul").classes("w-full min-w-0 list-disc pl-5 space-y-2"):
+                    for company, explanation, sources, _ in items:
+                        with ui.element("li").classes("w-full min-w-0"):
+                            line = explanation if company in explanation else f"{company} · {explanation}"
+                            ui.label(line).classes(body_classes)
+                            self._render_industry_item_sources(sources)
         if limitation and limitation != overview:
             ui.label(limitation).classes(body_classes)
+
+    def _render_industry_item_sources(self, sources: list[dict]) -> None:
+        with ui.row().classes("w-full min-w-0 flex-wrap gap-1"):
+            for source in sources:
+                title = str(source.get("title") or "").strip()
+                publisher = str(source.get("publisher") or "").strip()
+                label = " · ".join(dict.fromkeys(value for value in (publisher, title) if value))
+                button = ui.button(
+                    label or "근거 자료", icon="link",
+                    on_click=lambda _, value=source: self.on_open_source(value),
+                )
+                button.props("flat dense no-caps align=left").classes(
+                    "max-w-full text-left text-xs font-medium text-teal-800 px-1"
+                ).style("white-space: normal; overflow-wrap: anywhere")
 
     def _render_company_news(self, items: list[tuple[str, dict]], headings: dict[str, str], layout: str, coverage_note: str) -> None:
         companies = {source.get("companyName") for _, source in items if source.get("companyName")}

@@ -58,6 +58,11 @@ _ACTION_CLAIM = {
     "development": re.compile(rf"^(?:개발|운영){_PERFORMED}"),
     "supply": re.compile(rf"^(?:공급|납품){_PERFORMED}"),
     "release": re.compile(rf"^출시{_PERFORMED}|^선보(?:였|였으며|인다|이고|이며)|^내놓(?:았|으며|는다)|^내놨"),
+    "business": re.compile(
+        rf"^(?:사업(?:을|를|으로)?\s*(?:영위|전개|운영|확대|수행)|주(?:요|력)\s*사업으로\s*(?:영위|전개|하)|"
+        rf"(?:수주|수출)(?:을|를)?\s*(?:확대|달성|이어가|기록)|수주{_PERFORMED}|수출{_PERFORMED}|"
+        rf"제조|생산|양산|개발|운영|공급|납품)(?:{_PERFORMED}|{_PRODUCTION_BUSINESS}|(?:하며|하고|했|한다|중|이다|입니다))?"
+    ),
 }
 _SERVICE_ACTIVITY_CLAIM = {
     "development": re.compile(rf"^개발{_PERFORMED}"),
@@ -125,10 +130,88 @@ def discovery_subject_pattern(request: dict) -> re.Pattern[str]:
     return industry_subject_pattern(topic)
 
 
+_TOPIC_COMPANY_ROLE = {
+    "manufacturing": r"(?:대표|전문|선도|주요|주력|핵심)?\s*(?:제조\s*(?:사|업체|기업|회사)|생산\s*(?:사|업체|기업|회사))",
+    "development": r"(?:대표|전문|선도|주요|주력|핵심)?\s*(?:개발사|운영사)",
+    "supply": r"(?:대표|전문|선도|주요|주력|핵심)?\s*(?:공급사|공급업체|납품사)",
+    "business": r"(?:대표|전문|선도|주요|주력|핵심)?\s*(?:기업|업체|회사|제조사|개발사|공급사|관련\s*(?:기업|업체|사))",
+}
+_TOPIC_COMPANY_SERVICE_ROLE = {
+    "development": r"(?:대표|전문|선도|주요|주력|핵심)?\s*개발사",
+    "operation": r"(?:대표|전문|선도|주요|주력|핵심)?\s*운영사",
+}
+_DIVISION_BRIDGE = re.compile(
+    r"^\s*(?:부문|사업부?|분야|제품군?|장비|체계|시스템|솔루션)\s*(?:에서|의|을|를)?\s*(?P<middle>[^,.!?;]{0,28}?)"
+)
+_DISALLOWED_BRIDGE_NOUN = re.compile(r"부품|점검|활용|사용해|이용해|도입|구매|위탁|외주|협력사")
+
+
+def _topic_before_company_clause(
+    name: str,
+    subject: re.Pattern[str],
+    role: str,
+    sentence: str,
+    *,
+    service_activity: str = "",
+) -> bool:
+    """Match natural Korean '[Topic] 전문 제조사 A사는 ...' attributions."""
+    title_expr = _TOPIC_COMPANY_SERVICE_ROLE.get(service_activity) if service_activity else _TOPIC_COMPANY_ROLE.get(role)
+    if not title_expr:
+        return False
+    pattern = re.compile(
+        rf"{subject.pattern}\s*(?:관련\s*)?{title_expr}\s*(?:인\s+)?{re.escape(name)}"
+        r"(?:\([^()]{1,20}\))?(?:은|는|이|가|도|의|\s|$)",
+        re.I,
+    )
+    match = pattern.search(sentence)
+    if not match:
+        return False
+    tail = _ACTION_END.split(sentence[match.end():], maxsplit=1)[0]
+    if _UNCONFIRMED_ACTIVITY.search(tail) or _THIRD_PARTY_ACTIVITY.search(tail):
+        return False
+    if re.search(r"주가|급등|급락|상한가|하한가|목표가|투자의견", tail):
+        return False
+    return True
+
+
+def _match_division_bridge_action(
+    after: str,
+    action_pattern: re.Pattern[str],
+    *,
+    role: str,
+) -> str:
+    """Allow '[Topic] 부문에서 [제품]을 생산하고 있다' when role and guards hold."""
+    if role not in {"manufacturing", "development", "release", "business"}:
+        return ""
+    bridge = _DIVISION_BRIDGE.match(after)
+    if not bridge:
+        return ""
+    middle = bridge["middle"]
+    if _OTHER_ACTOR.search(middle) or _DISALLOWED_BRIDGE_NOUN.search(middle):
+        return ""
+    tail = after[bridge.end():]
+    if action_pattern.match(tail):
+        return tail
+    # Scan inside middle + tail for the action start right after an object particle
+    combined = after[bridge.start():]
+    for obj in re.finditer(r"(?:을|를)\s+", combined):
+        prefix = combined[:obj.start()]
+        if _OTHER_ACTOR.search(prefix) or _DISALLOWED_BRIDGE_NOUN.search(prefix):
+            break
+        candidate = combined[obj.end():]
+        if action_pattern.match(candidate):
+            return candidate
+    return ""
+
+
 def _industry_action_clause(
     name: str, subject: re.Pattern[str], role: str, sentence: str, buyer: str, service_activity: str = "",
     own_production: bool = False,
 ) -> bool:
+    if not buyer and not own_production and _topic_before_company_clause(
+        name, subject, role, sentence, service_activity=service_activity,
+    ):
+        return True
     company = re.search(
         rf"(?<![가-힣A-Za-z0-9]){re.escape(name)}\s*(?:\([^()]{1,20}\)\s*)?"
         r"(?:(?:은|는|이|가|도|에서는)\s+|[,:：]\s*|\s*(?:관계자는|측은)\s+)",
@@ -158,11 +241,14 @@ def _industry_action_clause(
             continue
         if recipient and not re.search(recipient, statement[:target.end() + prefix.end()], re.I):
             continue
-        if not action_pattern.match(action):
+        matched_action = action if action_pattern.match(action) else ""
+        if not matched_action and not buyer and not own_production:
+            matched_action = _match_division_bridge_action(after, action_pattern, role=role)
+        if not matched_action:
             continue
         # Reject other roles and qualifiers attached to this action, while allowing
         # a separate future project later in the same article.
-        claim = _ACTION_END.split(action, maxsplit=1)[0]
+        claim = _ACTION_END.split(matched_action, maxsplit=1)[0]
         if own_production and re.search(r"위탁|외주|의뢰|맡기|맡겼|대행|협력사|자회사|종속회사", statement[:target.start()] + claim):
             continue
         if _UNCONFIRMED_ACTIVITY.search(claim) or _THIRD_PARTY_ACTIVITY.match(claim):
@@ -212,7 +298,7 @@ def allowed_discovery_roles(request: dict) -> tuple[str, ...]:
     if request.get("relation") == "event":
         return ("exposure",)
     roles = ("manufacturing", "development", "release")
-    return roles if request.get("explicitRole") else (*roles, "exposure")
+    return roles if request.get("explicitRole") else (*roles, "business", "exposure")
 
 
 def read_industry_companies(text: str, request: dict) -> tuple[list[dict], list[str]]:

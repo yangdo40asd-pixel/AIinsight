@@ -5,11 +5,17 @@ import re
 import unicodedata
 
 
+from backend.services.chat.scope_bridge import ScopeBridgePlan, WEATHER_FORECAST_URL, build_scope_bridge
+from backend.services.chat.scope_guard import (
+    classify_non_financial_category,
+    is_non_financial_place_query,
+)
+
+
 SCOPE_NOTICES = {
     "out_of_scope": "이 요청은 테마주 인사이트의 지원 범위 밖이에요.",
     "scope_clarification": "증시, 상장사, 산업 테마 중 어떤 관점으로 살펴볼까요? 궁금한 금융 용어나 지표를 말씀해 주셔도 돼요.",
 }
-WEATHER_FORECAST_URL = "https://www.weather.go.kr/w/index.do"
 
 # These cues describe the requested subject or work. They do not match a
 # reference to weather, food, or code inside an otherwise financial question.
@@ -161,8 +167,31 @@ def _strip_discovery_particle(subject: str, *, consonant: str, vowel: str) -> st
     return subject[:-1].rstrip()
 
 
+_SECTOR_SUFFIX_SPACED = re.compile(r"(?:\s+(?:사업|산업|업종|분야|부문|업계|테마))+$")
+_SECTOR_SUFFIX_ATTACHED = re.compile(r"(?P<root>.+?)(?P<suffix>사업|산업|업종|분야|부문|업계|테마)$")
+_PROTECTED_ATTACHED_INDUSTRY_ROOTS = frozenset({
+    "방위", "부동", "수", "축", "임", "광", "농", "어", "공", "상",
+    "제조", "서비스", "금융", "건설", "운송", "통신", "유통", "숙박", "음식",
+})
+_NON_BUSINESS_PLACE_SUBJECT = re.compile(
+    r"(?:가볼\s*만\s*한|놀러\s*갈|여행\s*(?:갈|하기\s*좋은)|구경\s*할|데이트\s*할|쉬기\s*좋은|살기\s*좋은|유명한|좋은|예쁜|멋진)$"
+)
+
+
 def business_topic(subject: str) -> str:
-    return re.sub(r"(?:\s+(?:사업|산업|업종|분야|부문|업계|테마))+$", "", subject)
+    cleaned = _SECTOR_SUFFIX_SPACED.sub("", subject).strip()
+    while True:
+        match = _SECTOR_SUFFIX_ATTACHED.fullmatch(cleaned)
+        if not match:
+            break
+        root = match["root"].strip()
+        suffix = match["suffix"]
+        if len(root) < 2:
+            break
+        if suffix == "산업" and root in _PROTECTED_ATTACHED_INDUSTRY_ROOTS:
+            break
+        cleaned = _SECTOR_SUFFIX_SPACED.sub("", root).strip()
+    return cleaned
 
 
 def _discovery_request(
@@ -202,10 +231,9 @@ def _discovery_request(
             request["unsupported"] = "buyer"
             subject = str(request["buyer"])
     subject = " ".join(subject.split())
-    if not role or role == "business":
-        # Standalone sector descriptors frame the request; qualifiers such as
-        # a product, material or specific business activity remain in the topic.
-        subject = business_topic(subject)
+    # Strip trailing generic sector labels ('사업/산업/업종/분야/부문/업계/테마')
+    # both for general lookups and explicit roles (e.g. '방산 사업 제조사' -> '방산').
+    subject = business_topic(subject)
     if (not _VALID_TOPIC.fullmatch(subject) or _DISCOVERY_REFERENT.fullmatch(subject)
             or re.match(r"^(?:그\s*중|그\s*가운데|이\s*중)(?:에서)?(?:\s|$)", subject)
             or _COMPOUND_TOPIC.search(subject)):
@@ -231,6 +259,8 @@ def company_discovery_request(message: str) -> dict[str, str | bool | int] | Non
     # Pasted chat text may carry a single opening quote or quotes around the
     # whole request. Leave punctuation inside product names untouched.
     message = unicodedata.normalize("NFKC", message).strip().strip("\"'“”‘’「」『』").strip()
+    if is_non_financial_place_query(message):
+        return None
     message = _DEFERRED_REQUEST.sub("", message)
     exclusion = _TRAILING_EXCLUSION.search(message)
     if exclusion:
@@ -286,6 +316,9 @@ def company_discovery_request(message: str) -> dict[str, str | bool | int] | Non
     role = role_from_title or role_from_subject
     if role == "distribution" and title in {"곳", "데"}:
         return None
+    if title in {"곳", "데"} and not (listed or private or role or related):
+        if not subject or _NON_BUSINESS_PLACE_SUBJECT.search(subject):
+            return None
     if not (listed or private or role or related or (regions and (match["count"] or "어디" in match[0]))):
         return None
     request = _discovery_request(" ".join((*regions, subject)), role, listed=listed, count=match["count"])
@@ -320,7 +353,8 @@ def _out_of_scope_topic(message: str) -> str:
         return ""
     if task := _GENERAL_TASK.search(message):
         return task.lastgroup or ""
-    if not has_financial_subject(message):
+    has_fin = has_financial_subject(message)
+    if not has_fin:
         if _WEATHER.search(message):
             return "weather"
         if _SHOPPING.search(message):
@@ -329,52 +363,33 @@ def _out_of_scope_topic(message: str) -> str:
             return "repair"
         if _GENERAL_DEFINITION_SUBJECT.search(message):
             return "general_topic"
+        if category := classify_non_financial_category(message, has_financial=False):
+            return category
     return ""
 
 
-def scope_guidance(mode: str, message: str, *, can_resume_analysis: bool) -> tuple[str, list[dict[str, str]]]:
-    text = SCOPE_NOTICES[mode]
+def scope_guidance_plan(
+    mode: str,
+    message: str,
+    *,
+    can_resume_analysis: bool,
+    mentioned_company: dict | None = None,
+) -> ScopeBridgePlan:
     if mode != "out_of_scope":
-        return text, []
-
+        return ScopeBridgePlan(text=SCOPE_NOTICES[mode], suggestions=[], pending_action=None, category=mode)
     topic = _out_of_scope_topic(message.lower())
-    guidance = {
-        "weather": "이 채팅에서는 날씨 예보를 바로 확인할 수 없어요. 기상청 날씨누리에서 지역을 검색하면 현재 날씨와 시간별 예보를 볼 수 있어요.",
-        "writing": "소설이나 가사 같은 창작 글은 이 서비스의 지원 범위 밖이에요.",
-        "coding": "코드 작성이나 디버깅은 이 서비스의 지원 범위 밖이에요.",
-        "cooking": "레시피와 조리법은 이 서비스의 지원 범위 밖이에요.",
-        "dining": "식사 메뉴나 맛집 추천은 이 서비스의 지원 범위 밖이에요.",
-        "shopping": "구매 방법이나 가까운 판매처는 이 서비스의 지원 범위 밖이에요.",
-        "repair": "제품을 수리하는 방법은 이 서비스의 지원 범위 밖이에요.",
-        "general_topic": "이 주제의 일반 개념 설명은 이 서비스의 지원 범위 밖이에요.",
-    }
-    text = guidance.get(topic, text)
-    suggestions = []
-    if topic == "weather":
-        suggestions.append({"id": "scope-weather-forecast", "label": "기상청 날씨누리에서 확인", "url": WEATHER_FORECAST_URL})
-    if can_resume_analysis:
-        text += "\n\n원하시면 앞서 살펴본 분석의 핵심을 한 줄로 정리해 드릴게요."
-        suggestions.append({
-            "id": "scope-resume", "label": "직전 분석 한 줄 요약",
-            "text": "방금 분석한 내용을 한 줄로 요약해줘.", "intent": "summary",
-        })
-    elif topic == "weather" and _HEAT.search(message):
-        text += "\n\n증시 쪽이 궁금하다면, 기온 변화가 전력 수요와 전력설비 기업에 어떻게 이어지는지 설명해 드릴까요?"
-        suggestions.append({
-            "id": "scope-weather-impact", "label": "기온과 전력설비주 관계 보기",
-            "text": "기온이 오르면 전력설비 업종에는 어떤 영향이 있어?", "intent": "concept",
-        })
-    elif topic == "weather":
-        text += "\n\n증시 동향이나 관심 있는 상장사의 실적이 궁금하다면 그 내용을 살펴볼 수 있어요."
-    elif topic == "coding" and has_financial_subject(message.lower()):
-        text += "\n\n상장사 자료를 다루려는 거라면 분석 결과를 엑셀로 내려받을 수 있어요. 어떤 기업의 자료가 필요한가요?"
-    elif topic == "general_topic":
-        text += "\n\n산업이나 상장사와 어떤 관련이 있는지 살펴볼 수 있어요. 관심 있는 산업이나 기업이 있나요?"
-    elif topic == "cooking":
-        text += " 관련 식품을 만드는 기업이나 식품업계가 궁금하시면 살펴볼 수 있어요."
-    else:
-        text += "\n\n국내 상장사의 실적이나 최근 소식은 함께 살펴볼 수 있어요. 관심 있는 기업이 있나요?"
-    return text, suggestions
+    return build_scope_bridge(
+        topic,
+        message,
+        can_resume_analysis=can_resume_analysis,
+        has_financial=has_financial_subject(message.lower()),
+        mentioned_company=mentioned_company,
+    )
+
+
+def scope_guidance(mode: str, message: str, *, can_resume_analysis: bool) -> tuple[str, list[dict[str, str]]]:
+    plan = scope_guidance_plan(mode, message, can_resume_analysis=can_resume_analysis)
+    return plan.text, plan.suggestions
 
 
 def scoped_request(message: str) -> tuple[str, str]:

@@ -42,7 +42,7 @@ from backend.services.chat.answer_requirements import extract_answer_requirement
 from backend.services.chat.response_scope import resolve_response_scope
 from backend.services.chat.concept_response import concept_fallback_text
 from backend.services.finance.company_roles import company_role_group, describe_company_role, summarize_company_roles
-from backend.services.chat.question_scope import SCOPE_NOTICES, scope_guidance
+from backend.services.chat.question_scope import SCOPE_NOTICES, scope_guidance_plan
 from backend.services.market.market_brief import (
     MARKET_INTENTS, WORLD_BRIEF_PROMPT, load_domestic_summary, load_market_brief, market_brief_text,
     compact_domestic_summary, market_refresh, market_sources,
@@ -1128,6 +1128,7 @@ async def process_chat_message(
         industry_request = None
         resumed_company_request = ""
         quote_scope = None
+        scope_mentioned_company = None
         if reattachment_needed or doc_summary_only:
             response_mode = ''
             intent = "general"
@@ -1185,6 +1186,7 @@ async def process_chat_message(
             short_ack = resolution.get("shortAck")
             concept_info = resolution.get("conceptInfo")
             unverified_company_names = resolution.get("unverifiedCompanyNames") or []
+            scope_mentioned_company = resolution.get("scopeMentionedCompany")
             if runtime_attachments:
                 resolution["nextContext"]["hasUsedAttachment"] = True
             conversation["context"].update(resolution["nextContext"])
@@ -1532,6 +1534,7 @@ async def process_chat_message(
             and response_mode not in _FOCUSED_RESPONSE_MODES | {'company_roles'}
             and not reattachment_needed
             and (intent != "explore" or bool(evidence.get("companies")))
+            and (intent != "general" or bool(runtime_attachments))
             and intent not in ("clarify", "broad_theme", "summary", *MARKET_INTENTS)
         )
         if generation_requested:
@@ -1567,13 +1570,17 @@ async def process_chat_message(
 
         if response_mode in SCOPE_NOTICES:
             previous_companies = {company.get("id") for company in previous_answer.get("companies") or []}
-            scope_text, scope_actions = scope_guidance(
+            scope_plan = scope_guidance_plan(
                 response_mode, message,
                 can_resume_analysis=bool(previous_answer.get("resultId") and previous_companies
                                          and previous_companies == set(conversation["context"].get("companyIds") or [])),
+                mentioned_company=scope_mentioned_company,
             )
-            raw_answer = scope_text
-            gen_meta = {"mode": "rule_based", "reason": response_mode}
+            raw_answer = scope_plan.text
+            scope_actions = scope_plan.suggestions
+            if scope_plan.pending_action:
+                conversation["context"]["pendingAction"] = scope_plan.pending_action
+            gen_meta = {"mode": "rule_based", "reason": response_mode, "scopeCategory": scope_plan.category}
         elif industry_request:
             raw_answer = evidence["industryAnswer"]
             gen_meta = evidence["industryGeneration"]

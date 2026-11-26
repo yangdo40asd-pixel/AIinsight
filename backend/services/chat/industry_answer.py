@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from backend.llm.generation import generate_response
 from backend.llm.industry_narrative import read_industry_narrative
@@ -13,6 +14,7 @@ _ACTIVITY = {
     "operation": "운영",
     "supply": "공급·납품",
     "release": "제품 출시",
+    "business": "관련 사업",
     "app_provider": "앱 제공",
     "contract": "공급계약",
     "exposure": "사업 영향 보도",
@@ -55,6 +57,12 @@ def build_industry_reply(
         reference_ids = [primary["sourceId"]] if primary.get("sourceId") in sources else []
         if detail and detail.get("sourceId") in sources:
             reference_ids.insert(0, detail["sourceId"])
+        # Preserve all verified secondary supporting sources rather than only the first displayText item.
+        extra_detail_ids = [
+            source["sourceId"]
+            for source in company.get("detailEvidence", [])
+            if source.get("sourceId") in sources
+        ]
         description = _fallback_detail(company, topic, detail)
         if company["role"] == "app_provider":
             operator = next((source for source in supporting if source.get("appActivity") == "운영"), None)
@@ -62,15 +70,18 @@ def build_industry_reply(
                 description += f" {operator['displayText']}"
                 reference_ids.append(operator["sourceId"])
         required_sources = [source_id for source_id in company.get("requiredSourceIds", []) if source_id in sources]
+        role_label = "직접 생산" if company.get("ownsProduction") else _ACTIVITY.get(
+            company.get("serviceActivity") or company["role"], "관련 사업"
+        )
         items.append({
             "company": display,
             "text": _display_text(description, company["name"], display),
-            "sourceIds": list(dict.fromkeys([*required_sources, *reference_ids])),
+            "sourceIds": list(dict.fromkeys([*required_sources, *reference_ids, *extra_detail_ids])),
+            "roleLabel": role_label,
         })
         if re.fullmatch(r"\d{6}", company.get("ticker") or ""):
-            activity = "직접 생산" if company.get("ownsProduction") else _ACTIVITY[company.get("serviceActivity") or company["role"]]
             items[-1]["listing"] = {"name": company["name"], "ticker": company["ticker"],
-                                    "activity": activity}
+                                    "activity": role_label}
         # A registry field is a quoted data point. A model cannot infer a
         # manufacturing role or financial outlook from that field alone.
         if company["role"] in {"listed_product", "listed_sector"}:
@@ -80,6 +91,7 @@ def build_industry_reply(
             "serviceActivity": company.get("serviceActivity") or request.get("serviceActivity"),
             "product": company.get("product") or "", "usage": company.get("usage") or "", "passages": passages,
             "primarySource": primary.get("sourceId"), "requiredSources": required_sources,
+            "detailSources": extra_detail_ids,
             **({"exposureQuote": company.get("quote", "")} if company["role"] == "exposure" else {}),
         })
 
@@ -109,8 +121,6 @@ def _overview(request: dict, items: list[dict], partial: str) -> str:
     names = ", ".join(re.sub(r" \(\d{6}\)$", "", item["company"]) for item in items)
     if partial:
         return partial
-    if len(items) == 1 and not items[0].get("listing"):
-        return ""
     if request.get("action") == "filter":
         return f"앞서 소개한 곳 중 요청한 조건에 맞는 기업은 {names}입니다."
     if request.get("action") == "more":
@@ -191,11 +201,15 @@ async def write_industry_answer(question: str, evidence: dict) -> None:
     request = evidence.pop("industryNarrativeRequest", None)
     if not request:
         return
+    t_start = time.monotonic()
     generated = await generate_response(
         question, "industry_narrative", False, {"industryNarrative": request},
     )
+    narrative_ms = int((time.monotonic() - t_start) * 1000)
     generated = generated or {}
     meta = evidence["industryGeneration"]
+    if isinstance(meta.get("diagnostics"), dict):
+        meta["diagnostics"]["narrativeMs"] = narrative_ms
     meta["candidateMode"] = meta["mode"]
     explanations, findings = read_industry_narrative(generated["text"], request) if generated.get("text") else ({}, [])
     if not explanations:
@@ -212,9 +226,14 @@ async def write_industry_answer(question: str, evidence: dict) -> None:
         item = evidence["industryPresentation"]["items"][int(candidate["id"]) - 1]
         explanation, source_id = explanations[candidate["id"]]
         item["text"] = _display_text(explanation, candidate["company"], item["company"])
-        # Keep the role source in the user-visible evidence even when the detail
-        # uses a secondary company or product document.
-        item["sourceIds"] = list(dict.fromkeys([*candidate.get("requiredSources", []), source_id, candidate["primarySource"]]))
+        # Keep the role source and verified secondary detail sources visible even
+        # when the narrative draws its phrasing from a single selected passage.
+        item["sourceIds"] = list(dict.fromkeys([
+            *candidate.get("requiredSources", []),
+            source_id,
+            candidate["primarySource"],
+            *candidate.get("detailSources", []),
+        ]))
     evidence["industryAnswer"] = _plain_text(evidence["industryPresentation"])
     evidence["industryGeneration"] = {
         **{key: value for key, value in meta.items() if key not in ("provider", "model", "fallbackFrom", "fallbackReason", "status")},

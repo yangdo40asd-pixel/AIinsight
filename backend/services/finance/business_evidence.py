@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from hashlib import sha256
 from collections.abc import Iterable
 
@@ -69,13 +70,19 @@ def _source(document: BusinessDocument, position: int, proof: str) -> dict:
     }
 
 
+_OUTPUT_NUMBER = re.compile(r"[1-9]\d*(?:,\d{3})*(?:\.\d+)?")
+_UTILIZATION_PERCENT = re.compile(r"[1-9]\d*(?:\.\d+)?%")
+
+
 def _issuer_production_record(document: BusinessDocument, topic: str) -> dict | None:
-    """Keep the row label with its own actual output and operating rate."""
+    """Keep the row label with its own actual output and operating rate (vertical or horizontal table)."""
     rows = document.paragraphs
+    topic_compact = topic.replace(" ", "")
+    # 1. Standard 3-row vertical layout: [제품명 | 생산능력 | ...] / [생산실적 | ...] / [가동률 | ...]
     for pos, row in enumerate(rows[:-2]):
         cells = [cell.strip() for cell in row.split(" | ")]
         if (len(cells) < 3 or cells[1] != "생산능력" or _SEPARATE_ENTITY.search(row)
-                or re.search(r"위탁|외주|협력사", row) or not cells[0].replace(" ", "").endswith(topic.replace(" ", ""))):
+                or re.search(r"위탁|외주|협력사", row) or not cells[0].replace(" ", "").endswith(topic_compact)):
             continue
         actual = [cell.strip() for cell in rows[pos + 1].split(" | ")]
         utilization = rows[pos + 2].replace(" ", "").split("|")
@@ -85,6 +92,37 @@ def _issuer_production_record(document: BusinessDocument, topic: str) -> dict | 
             continue
         return {**_source(document, pos, "\n".join(rows[pos:pos + 3])), "productLabel": cells[0],
                 "displayText": f"같은 공시의 생산실적표에도 ‘{cells[0]}’의 생산 실적과 가동률이 기재돼 있어요."}
+
+    # 2. Horizontal layout: header row with 생산능력/생산실적/가동률 followed by product data rows
+    header_cols: dict[str, int] | None = None
+    for pos, row in enumerate(rows):
+        cells = [cell.strip() for cell in row.split(" | ")]
+        compact_cells = [cell.replace(" ", "") for cell in cells]
+        if ("생산능력" in compact_cells and "생산실적" in compact_cells
+                and ("가동률" in compact_cells or "가동율" in compact_cells)):
+            util_idx = compact_cells.index("가동률") if "가동률" in compact_cells else compact_cells.index("가동율")
+            header_cols = {
+                "capacity": compact_cells.index("생산능력"),
+                "actual": compact_cells.index("생산실적"),
+                "utilization": util_idx,
+            }
+            continue
+        if not header_cols:
+            continue
+        if len(cells) <= max(header_cols.values()):
+            if len(cells) <= 1:
+                header_cols = None
+            continue
+        if _SEPARATE_ENTITY.search(row) or re.search(r"위탁|외주|협력사", row):
+            continue
+        label = cells[0]
+        if not label.replace(" ", "").endswith(topic_compact):
+            continue
+        actual_val = cells[header_cols["actual"]].replace(" ", "")
+        util_val = cells[header_cols["utilization"]].replace(" ", "")
+        if _OUTPUT_NUMBER.fullmatch(actual_val) and _UTILIZATION_PERCENT.fullmatch(util_val):
+            return {**_source(document, pos, row), "productLabel": label,
+                    "displayText": f"같은 공시의 생산실적표에도 ‘{label}’의 생산 실적과 가동률이 기재돼 있어요."}
     return None
 
 
@@ -217,18 +255,44 @@ def summarize_company_business(document: BusinessDocument, terms: Iterable[str])
     return None
 
 
+_DOC_CACHE_TTL_SECONDS = 4 * 3600
+_DOC_CACHE: dict[str, tuple[float, BusinessDocument | None]] = {}
+
+
+def clear_business_document_cache() -> None:
+    _DOC_CACHE.clear()
+
+
 async def load_business_documents(tickers: Iterable[str]) -> dict[str, BusinessDocument]:
-    unique = tuple(dict.fromkeys(tickers))[:4]
+    unique = tuple(dict.fromkeys(tickers))[:8]
     if not unique:
         return {}
-    futures = {asyncio.create_task(fetch_business_document(ticker)): ticker for ticker in unique}
+    now = time.monotonic()
+    documents: dict[str, BusinessDocument] = {}
+    to_fetch: list[str] = []
+    for ticker in unique:
+        cached = _DOC_CACHE.get(ticker)
+        if cached and cached[0] > now:
+            if cached[1] is not None:
+                documents[ticker] = cached[1]
+        else:
+            to_fetch.append(ticker)
+    if not to_fetch:
+        return documents
+    futures = {asyncio.create_task(fetch_business_document(ticker)): ticker for ticker in to_fetch}
     done, pending = await asyncio.wait(futures, timeout=6.0)
     for task in pending:
         task.cancel()
     await asyncio.gather(*pending, return_exceptions=True)
-    documents = {}
     for task in done:
-        document = task.result()
+        ticker = futures[task]
+        try:
+            document = task.result()
+        except Exception:
+            document = None
         if document:
-            documents[futures[task]] = document
+            documents[ticker] = document
+            _DOC_CACHE[ticker] = (now + _DOC_CACHE_TTL_SECONDS, document)
+        else:
+            _DOC_CACHE[ticker] = (now + 120.0, None)
     return documents

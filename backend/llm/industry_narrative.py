@@ -13,6 +13,7 @@ _ROLES = {
     "operation": r"운영|운영사",
     "supply": r"납품|공급",
     "release": r"출시|선보|내놓|내놨",
+    "business": r"사업|영위|전개|수주|수출",
 }
 _ROLE_CLAIMS = {
     role: re.compile(

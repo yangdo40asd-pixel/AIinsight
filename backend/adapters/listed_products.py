@@ -46,17 +46,67 @@ class _Directory(HTMLParser):
                 self.products.append((name, ticker, products, sector))
 
 
-_cache = None
+_cache: tuple[tuple[str, str, str, str], ...] | None = None
+_last_good_cache: tuple[tuple[str, str, str, str], ...] | None = None
 _expires = 0.0
+_last_status = "not_checked"
 _lock = asyncio.Lock()
 
+_CACHE_TTL_SECONDS = 6 * 3600
+_ERROR_RETRY_SECONDS = 30
+_FETCH_TIMEOUT_SECONDS = 8.0
 
-async def listed_product_candidates(subject: re.Pattern) -> list[dict] | None:
-    global _cache, _expires
+
+def last_directory_status() -> str:
+    return _last_status
+
+
+def match_listed_products(
+    rows: tuple[tuple[str, str, str, str], ...] | list[tuple[str, str, str, str]],
+    subject: re.Pattern,
+    expanded_patterns: tuple[re.Pattern, ...] = (),
+) -> list[dict]:
+    """Rank KRX directory hits: primary product > expanded product > primary sector > expanded sector."""
+    ranked: list[tuple[int, int, dict]] = []
+    seen_tickers: set[str] = set()
+    for index, (name, ticker, products, sector) in enumerate(rows):
+        if ticker in seen_tickers:
+            continue
+        priority: int | None = None
+        field = "product"
+        if subject.search(products):
+            priority, field = 0, "product"
+        elif any(pattern.search(products) for pattern in expanded_patterns):
+            priority, field = 1, "product"
+        elif subject.search(sector):
+            priority, field = 2, "sector"
+        elif any(pattern.search(sector) for pattern in expanded_patterns):
+            priority, field = 3, "sector"
+        if priority is None:
+            continue
+        seen_tickers.add(ticker)
+        ranked.append((priority, index, {
+            "name": name,
+            "ticker": ticker,
+            "products": products,
+            "sector": sector,
+            "field": field,
+            "matchPriority": priority,
+        }))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [row for _, _, row in ranked]
+
+
+async def listed_product_candidates(
+    subject: re.Pattern,
+    *,
+    expanded_patterns: tuple[re.Pattern, ...] = (),
+) -> list[dict] | None:
+    global _cache, _last_good_cache, _expires, _last_status
     async with _lock:
         if time.monotonic() >= _expires:
             try:
-                async with httpx.AsyncClient(timeout=4.0) as client:
+                async with httpx.AsyncClient(timeout=_FETCH_TIMEOUT_SECONDS) as client:
                     response = await client.get(DIRECTORY_URL)
                     response.raise_for_status()
                 parser = _Directory()
@@ -64,17 +114,15 @@ async def listed_product_candidates(subject: re.Pattern) -> list[dict] | None:
                 if not parser.products:
                     raise ValueError("missing product directory")
             except (httpx.HTTPError, ValueError):
-                _cache = None
-                _expires = time.monotonic() + 30
+                # Stale-while-revalidate: keep last known-good directory on transient failures.
+                _cache = _last_good_cache
+                _last_status = "stale_cache" if _cache is not None else "unavailable"
+                _expires = time.monotonic() + _ERROR_RETRY_SECONDS
             else:
                 _cache = tuple(parser.products)
-                _expires = time.monotonic() + 3600
+                _last_good_cache = _cache
+                _last_status = "available"
+                _expires = time.monotonic() + _CACHE_TTL_SECONDS
     if _cache is None:
         return None
-    matches = []
-    for name, ticker, products, sector in _cache:
-        product_match = subject.search(products)
-        if product_match or subject.search(sector):
-            matches.append({"name": name, "ticker": ticker, "products": products,
-                            "sector": sector, "field": "product" if product_match else "sector"})
-    return sorted(matches, key=lambda row: row["field"] != "product")
+    return match_listed_products(_cache, subject, expanded_patterns)

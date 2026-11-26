@@ -5,21 +5,24 @@ import asyncio
 from datetime import datetime, timedelta
 from hashlib import sha256
 import re
+import time
 from urllib.parse import urlsplit
 
 from backend.adapters.app_store import search_app_listings
 from backend.adapters.catalog import COMPANIES_LIST
 from backend.adapters.industry_web import BusinessPage, ManufacturingEvidence, search_business_pages
 from backend.adapters.market_client import search_krx_stock_sync
-from backend.adapters.listed_products import DIRECTORY_URL, listed_product_candidates
+from backend.adapters.listed_products import DIRECTORY_URL, last_directory_status, listed_product_candidates
 from backend.adapters.product_declarations import find_product_declaration
 from backend.adapters.world_market import fetch_market_news
 from backend.config import dart_api_key
 from backend.core.time import KST
 from backend.llm.generation import generate_response
 from backend.llm.turn_output import allowed_discovery_roles, discovery_subject_pattern, industry_activity_supported, industry_subject_pattern, read_industry_companies
+from backend.services.chat.discovery_diagnostics import DiscoveryDiagnostics, format_empty_discovery
 from backend.services.chat.industry_answer import build_industry_reply as _reply
 from backend.services.chat.question_scope import business_topic
+from backend.services.chat.topic_expander import expand_topic_terms
 from backend.services.finance.business_evidence import company_product_details, find_official_activity, load_business_documents
 
 
@@ -55,7 +58,8 @@ _APP_SEARCH_TASKS = {"검색": r"검색|찾(?:을|기|아)", "찾기": r"검색|
 _APP_FEATURE_HEADING = re.compile(r"^[가-힣A-Za-z0-9 -]{2,60}\s+(?:검색|관리|기록|저장|지원)(?:은|는)\s+")
 _APP_LEGAL_OPERATOR = re.compile(
     r"(?P<company>(?:주식회사|\(주\)|㈜)\s*[가-힣A-Za-z0-9·&]{2,30})"
-    r"\s*(?:\([^)]{2,60}\))?\s*(?:가|이|에서)\s*(?P<activity>운영|제공)하"
+    r"\s*(?:\([^)]{2,60}\))?\s*(?:가|이|에서)\s*(?:[^,.!?;]{0,24}?\s*)?(?P<activity>운영|제공)하"
+    r"|(?:운영\s*(?:사|주체|회사)|서비스\s*제공자)\s*[:：]\s*(?P<company_alt>(?:주식회사|\(주\)|㈜)?\s*[가-힣A-Za-z0-9·&]{2,30})"
 )
 _NAMED_PRODUCT_FEATURE = re.compile(r"결합한|적용한|장착한|탑재한|지원하는|구현한|설계한")
 _PURPOSE_PRODUCT = re.compile(
@@ -205,9 +209,26 @@ async def _select_candidates(candidates: list[dict], request: dict) -> list[dict
     return candidates[:min(request.get("limit") or 6, 6)]
 
 
-async def _directory_rows(topic: str, diagnostics: dict, exclude: set[str]) -> list[dict]:
-    matches = await listed_product_candidates(industry_subject_pattern(topic))
-    diagnostics["productDirectory"] = "unavailable" if matches is None else "available"
+async def _directory_rows(
+    topic: str,
+    diagnostics: dict,
+    exclude: set[str],
+    *,
+    expanded_terms: tuple[str, ...] = (),
+) -> list[dict]:
+    primary = industry_subject_pattern(topic)
+    if expanded_terms:
+        extra = tuple(industry_subject_pattern(term) for term in expanded_terms)
+        try:
+            matches = await listed_product_candidates(primary, expanded_patterns=extra)
+        except TypeError:
+            matches = await listed_product_candidates(primary)
+    else:
+        matches = await listed_product_candidates(primary)
+    status = "unavailable" if matches is None else (
+        last_directory_status() if last_directory_status() in {"available", "stale_cache"} else "available"
+    )
+    diagnostics["productDirectory"] = status
     return [row for row in matches or [] if _company_key(row["name"]) not in exclude][:8]
 
 
@@ -232,7 +253,10 @@ async def _official_candidates(
     subject = industry_subject_pattern(request["topic"])
     if directory is None:
         directory = await _directory_rows(request["topic"], diagnostics, exclude) if request["listedOnly"] else []
-    product_facts = [_registry_fact(row) for row in directory] if request["role"] == "direct" and not request.get("explicitRole") else []
+    product_facts = (
+        [_registry_fact(row) for row in directory if not row.get("searchOnly")]
+        if request["role"] == "direct" and not request.get("explicitRole") else []
+    )
     if not dart_api_key():
         diagnostics["filings"] = "not_configured"
         return product_facts, [], {}
@@ -381,16 +405,20 @@ def _app_site_operator(company: dict, pages: list[BusinessPage]) -> dict | None:
                 owner = _APP_LEGAL_OPERATOR.search(clause)
                 if not owner:
                     continue
-                service = re.sub(r"[^a-z가-힣0-9]", "", clause[owner.end():].casefold())
+                company_name = (owner["company"] or owner["company_alt"] or "").strip()
+                activity = owner["activity"] or "운영"
+                if not company_name:
+                    continue
+                service = re.sub(r"[^a-z가-힣0-9]", "", clause.casefold())
                 if not any(len(title) >= 5 and title in service for title in titles):
                     continue
                 source = _web_source(page, position, clause)
-                source["companyName"] = owner["company"]
-                source["appActivity"] = owner["activity"]
-                source["coversApp"] = bool(re.search(r"앱|어플|애플리케이션|모바일\s*서비스", clause[owner.end():]))
+                source["companyName"] = company_name
+                source["appActivity"] = activity
+                source["coversApp"] = bool(re.search(r"앱|어플|애플리케이션|모바일\s*서비스", clause))
                 scope = "이 앱을" if source["coversApp"] else "사이트에 소개된 서비스를"
-                source["displayText"] = (f"앱에 연결된 사이트는 ‘{owner['company']}’가 "
-                                         f"{scope} {owner['activity']}한다고 안내해요.")
+                source["displayText"] = (f"앱에 연결된 사이트는 ‘{company_name}’가 "
+                                         f"{scope} {activity}한다고 안내해요.")
                 return source
     return None
 
@@ -576,13 +604,31 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
             return _reply(request, meta, selected, _focus(request, selected, prior), empty=message)
     exclude = set(prior.get("seen", [])) if action == "more" else set()
     expected_count = min(request.get("limit") or 2, 6)
+    diag = DiscoveryDiagnostics()
+    t_collect_start = time.monotonic()
     directory = None
+    expanded_terms: tuple[str, ...] = ()
     if request["listedOnly"] and role == "direct" and not request.get("explicitRole") and request.get("relation") != "event":
         directory = await _directory_rows(topic, meta, exclude)
+        diag.krx_status = str(meta.get("productDirectory") or "not_checked")
+        diag.krx_matched = len(directory)
         if len(directory) >= expected_count:
             selected = [_registry_fact(row) for row in directory[:min(request.get("limit") or 6, 6)]]
+            diag.collection_ms = int((time.monotonic() - t_collect_start) * 1000)
+            meta["diagnostics"] = diag.to_meta()
             meta["reason"] = "verified_registry_matches"
             return _reply(request, meta, selected, _focus(request, selected, prior if action == "more" else {}))
+        # Direct KRX lookup had sparse results -> dynamically expand recall terms (cached, non-factual)
+        expanded_terms = await expand_topic_terms(topic)
+        if expanded_terms:
+            expanded_dir = await _directory_rows(topic, meta, exclude, expanded_terms=expanded_terms)
+            seen_keys = {_company_key(row["name"]) for row in directory}
+            # Expansion can suggest an adjacent product. Verify its relation to
+            # the requested topic through the same source checks as other leads.
+            leads = [{**row, "searchOnly": True} for row in expanded_dir if _company_key(row["name"]) not in seen_keys]
+            directory = [*directory, *leads][:8]
+            diag.krx_status = str(meta.get("productDirectory") or diag.krx_status)
+            diag.krx_matched = len(directory)
     search_topic = " ".join(term for term in topic.split() if term not in {"관련", "관련된"}) or topic
     region = request.get("region")
     qualifiers = " ".join(value for value in (region, request.get("buyer")) if value)
@@ -593,6 +639,8 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
     queries = tuple(f"{query_subject} {term}" for term in terms)
     if role == "direct":
         queries += (f"{query_subject} 관련주 사업",)
+        if expanded_terms:
+            queries += tuple(f"{term} 상장사 사업" if request["listedOnly"] else f"{term} 제조 사업" for term in expanded_terms[:2])
     if event:
         queries += tuple(f"{query_subject} {synonym} 기업 수요" for synonym in request.get("searchTerms", []))
     if not event and (request.get("ownProduction") or request["listedOnly"]):
@@ -607,20 +655,31 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         queries = (*queries, f"{wider} 출시", f"{wider} 제조사")
         if action == "more":
             queries = (*queries, f"{wider} 설계 제작", f"{purpose_request['product']} {purpose_request['purpose']} 생산")
+    elif action == "more" and not event:
+        queries = (*queries, f"{query_subject} 대표 기업", f"{query_subject} 사업부")
     app_term = _APP_PRODUCT.sub("", search_topic).strip()
     collect_news = fetch_market_news(now, queries, not_before=now - timedelta(days=365), per_query_limit=8)
     if role in {"direct", "development"} and app_term and app_term != search_topic:
         batch, app_candidates = await asyncio.gather(collect_news, _listed_app_providers(app_term, now))
     else:
         batch, app_candidates = await collect_news, []
+    diag.collection_ms = int((time.monotonic() - t_collect_start) * 1000)
+    diag.queries_total = len(queries)
+    diag.queries_failed = len(batch.failed_queries)
+    diag.articles_fetched = len(batch.articles)
+    t_verify_start = time.monotonic()
     subject = discovery_subject_pattern(request)
+    expanded_subject = (
+        re.compile("(?:" + "|".join(industry_subject_pattern(term).pattern for term in (topic, *expanded_terms)) + ")", re.I)
+        if expanded_terms and not event and role == "direct" else subject
+    )
     article_refs = {}
     articles = []
     seen = set()
     for article in batch.articles:
         if (article.url, article.excerpt) in seen:
             continue
-        if not subject.search(f"{article.title} {article.excerpt}") and not any(
+        if not expanded_subject.search(f"{article.title} {article.excerpt}") and not any(
             term in article.title or term in article.excerpt for term in _SEARCH_TERMS[role][:2]
         ) and not (purpose_request and whole_product.search(article.title) and purpose.search(article.excerpt)):
             continue
@@ -696,7 +755,10 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         company["name"] for company in roster if allow_roster
     ))}
     generated = None
-    open_list_has_evidence = bool(directory and role == "direct" and not request.get("limit") and action != "more")
+    open_list_has_evidence = (
+        role == "direct" and not request.get("limit") and action != "more"
+        and any(not row.get("searchOnly") for row in directory or [])
+    )
     if articles and not covered_stock_lookup and not open_list_has_evidence:
         try:
             generated = await asyncio.wait_for(generate_response(
@@ -816,35 +878,25 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         if findings or generated.get("validationErrors"):
             meta["validationErrors"] = findings or generated["validationErrors"]
 
+    diag.krx_status = str(meta.get("productDirectory") or diag.krx_status)
+    diag.filings_requested = int(meta.get("filingsRequested") or 0)
+    diag.filings_read = int(meta.get("filingsRead") or 0)
+    diag.extracted_count = len(pool)
+    if request.get("ownProduction") and pool and not scoped_pool:
+        diag.rejected_by_own_production = len(pool)
+    if request["listedOnly"] and scoped_pool and not selected:
+        diag.rejected_by_listing = len(scoped_pool)
+    if not pool and (articles or findings):
+        diag.rejected_by_role = len(findings) or len(articles)
+    diag.verify_ms = int((time.monotonic() - t_verify_start) * 1000)
+    meta["diagnostics"] = diag.to_meta()
+
     if not selected:
-        if request["listedOnly"] and (meta.get("productDirectory") == "unavailable"
-                or meta.get("filingsRequested", 0) > meta.get("filingsRead", 0)):
-            missing = "거래소 상장법인 목록을" if meta.get("productDirectory") == "unavailable" else "일부 기업의 사업 공시를"
-            answer = f"이번 조회에서 {missing} 확인하지 못했어요. 확보한 자료만으로는 ‘{topic}’ 조건에 맞는 상장사를 특정하기 어려워요."
-        elif action == "more" and len(batch.failed_queries) < len(queries):
-            answer = f"앞서 소개한 기업을 제외하고 이번 조회에서 ‘{topic}’의 조건에 맞는 기업을 추가로 확인하지 못했어요."
-        elif request.get("ownProduction") and pool and not scoped_pool:
-            answer = (f"‘{topic}’ 관련 기업은 찾았지만, 요청하신 완제품을 직접 생산한다는 근거까지 확인되지 않았어요."
-                      " 부품 생산이나 판매만 확인된 기업은 목록에서 제외했어요.")
-        elif request["listedOnly"] and scoped_pool:
-            answer = f"{topic} 사업이 확인된 기업은 있었지만, 이번 조회에서 국내 상장 종목으로 일치하는 기업은 확인하지 못했어요."
-        elif len(batch.failed_queries) == len(queries):
-            answer = f"{topic} 관련 기업을 확인할 자료를 지금 불러오지 못했어요."
-        elif event:
-            answer = f"이번에 조회한 보도에서는 ‘{topic}’ 변화가 어느 상장사의 매출·비용·수요에 어떻게 이어졌는지 확인하기 어려워요."
-        else:
-            operation = {
-                "manufacturing": "자체 생산이 확인된" if request.get("ownProduction") else "제조 활동이 확인된",
-                "development": "운영 주체가 확인된" if request.get("serviceActivity") == "operation" else "개발 활동이 확인된",
-                "supply": "실제 공급이 확인된",
-                "release": "제품 출시가 확인된",
-            }.get(role, "관련 사업이 확인된")
-            entity = "국내 상장사는" if request["listedOnly"] else (
-                f"{request['region']} 기업은" if request.get("region") else "기업은"
-            )
-            buyer = f"{request['buyer']}에 공급되는 " if request.get("buyer") else ""
-            answer = f"이번에 조회한 자료에서 ‘{buyer}{topic}’ {operation} {entity} 찾지 못했어요."
+        answer, empty_suggestions = format_empty_discovery(request, diag, action=action, event=event)
         focus = prior if action == "more" else _focus(request, [], {})
-        return _reply(request, meta, [], focus, empty=answer)
+        reply = _reply(request, meta, [], focus, empty=answer)
+        if empty_suggestions and not reply.get("industrySuggestions"):
+            reply["industrySuggestions"] = empty_suggestions
+        return reply
 
     return _reply(request, meta, selected, _focus(request, selected, prior if action == "more" else {}), partial=partial)

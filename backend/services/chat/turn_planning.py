@@ -50,7 +50,7 @@ async def plan_contextual_turn(message: str, context: dict, history: list[dict],
     if (focus.get("request") and not discovery and mode in {"", "scope_clarification"}
             and intent in {"general", "clarify"} and not baseline.get("targetCompanyIds")
             and not baseline.get("unverifiedCompanyNames") and not requested_periods(message)
-            and re.match(r"^(?:거기|그게|그건|그쪽|그럼|그러면|그중|그 중|이 중|방금)", message.strip())):
+            and re.match(r"^(?:거기|그게|그건|그쪽|그럼|그러면|그중|그 중|이 중|방금|다른|또|추가|어디|뭐가|뭐뭐)", message.strip())):
         request = {"options": {"keep": ["unchanged"], "repeat_companies": ["current"], "more_companies": ["current"]},
                    "topic": focus["request"]["topic"]}
         result = await generate_response(message, "turn_plan", False, {"turnPlanning": request}) or {}

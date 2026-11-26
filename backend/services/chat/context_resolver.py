@@ -27,6 +27,12 @@ from backend.services.finance.financial_periods import wants_annual_financials
 from backend.services.market.market_brief import market_follow_up_mode, resolve_market_intent
 from backend.services.chat.question_scope import company_discovery_request, has_financial_subject, has_industry_concept, scoped_request
 from backend.services.chat.industry_context import INDUSTRY_FOCUS, industry_followup, stock_reference_message
+from backend.services.chat.scope_guard import (
+    has_narrow_theme_subtopic,
+    is_everyday_theme_false_positive,
+    is_non_financial_company_mention,
+    is_word_boundary_greeting,
+)
 
 THEME_SYNONYMS: Dict[str, List[str]] = {
     "semiconductor": ["반도체", "ai 반도체", "ai반도체", "hbm", "칩", "파운드리", "메모리", "패키징", "웨이퍼"],
@@ -496,8 +502,20 @@ _PERIOD_FOLLOW_UP = re.compile(
 )
 
 
-def _scope_notice(current_context: Dict[str, Any], mode: str) -> Dict[str, Any]:
-    return {
+_BRIDGE_CURIOSITY_ACCEPT = re.compile(
+    r"^(?:(?:그럼|그러면|응|네|예|그래|좋아)\s*)?"
+    r"(?:(?:그게|그건|거기|관련\s*(?:기업|회사|종목|상장사|테마주)(?:들)?(?:은|는|이|가)?|어떤\s*(?:기업|회사|종목|곳)(?:들)?(?:이|가)?)\s*)?"
+    r"(?:뭐(?:뭐)?(?:가)?|어디(?:가)?)\s*(?:있는데|있나요|있어(?:요)?|있을까(?:요)?|야|예요)\s*[?？.!]*$"
+)
+
+
+def _scope_notice(
+    current_context: Dict[str, Any],
+    mode: str,
+    *,
+    mentioned_company: Dict[str, Any] | None = None,
+) -> Dict[str, Any]:
+    res: Dict[str, Any] = {
         "nextContext": {**current_context, "pendingAction": None},
         "intent": "general",
         "targetThemeId": None,
@@ -507,12 +525,17 @@ def _scope_notice(current_context: Dict[str, Any], mode: str) -> Dict[str, Any]:
         "isCanvasExplicit": False,
         "responseMode": mode,
     }
+    if mentioned_company:
+        res["scopeMentionedCompany"] = mentioned_company
+    return res
 
 
 def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, Any]:
-    effective, notice = scoped_request((message or "").strip())
+    raw_msg = (message or "").strip()
+    effective, notice = scoped_request(raw_msg)
     if notice:
-        return _scope_notice(current_context, notice)
+        mentioned = _match_companies_in_message(raw_msg)
+        return _scope_notice(current_context, notice, mentioned_company=mentioned[0] if mentioned else None)
     discovery = company_discovery_request(effective)
     if discovery and any(discovery.get(key) for key in ("explicitRole", "region", "limit")):
         return {**_scope_notice(current_context, "industry_discovery"),
@@ -597,6 +620,10 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
 
     # 1. Match Companies (preserving order of appearance in message, substring-safe)
     matched_companies: List[Dict[str, Any]] = _match_companies_in_message(msg)
+    if matched_companies and is_non_financial_company_mention(
+        msg, has_financial=(has_quote_request or has_financial_subject(msg_lower))
+    ):
+        return _scope_notice(current_context, "out_of_scope", mentioned_company=matched_companies[0])
     fixture_names = [company["name"] for company in matched_companies if company.get("isVirtual")]
     if fixture_names:
         next_context["intent"] = "clarify"
@@ -687,6 +714,34 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
             res["effectiveMessage"] = effective_msg
             return res
 
+        # Accept conversational bridge proposals (discover_industry / analyze_company / concept_followup)
+        if isinstance(pending_action, dict):
+            pending_type = pending_action.get("type")
+            is_accepted = msg_norm in _PENDING_ACCEPTANCE_PHRASES or bool(_BRIDGE_CURIOSITY_ACCEPT.fullmatch(msg_lower))
+            if pending_type == "discover_industry" and pending_action.get("topic") and (
+                is_accepted or _is_unscoped_related_stock_request(msg_lower)
+            ):
+                effective_msg = str(
+                    pending_action.get("effectiveMessage")
+                    or f"{pending_action['topic']} 관련 기업 알려줘"
+                )
+                return {
+                    **_scope_notice(next_context, "industry_discovery"),
+                    "industryDiscovery": {
+                        "topic": str(pending_action["topic"]),
+                        "listedOnly": bool(pending_action.get("listedOnly", True)),
+                        "role": str(pending_action.get("role") or "direct"),
+                    },
+                    "originalMessage": msg,
+                    "effectiveMessage": effective_msg,
+                }
+            if pending_type in {"analyze_company", "concept_followup"} and pending_action.get("effectiveMessage") and msg_norm in _PENDING_ACCEPTANCE_PHRASES:
+                effective_msg = str(pending_action["effectiveMessage"])
+                res = _resolve_context(effective_msg, {**next_context, "pendingAction": None})
+                res["originalMessage"] = msg
+                res["effectiveMessage"] = effective_msg
+                return res
+
         if msg_norm in _BARE_ACCEPTANCE_PHRASES and not pending_action:
             return {
                 "nextContext": next_context,
@@ -719,7 +774,8 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
     ).strip() or msg_lower
 
     discovery = company_discovery_request(msg)
-    # 2. Match Themes
+    has_fin_in_intent = has_quote_request or has_financial_subject(msg_intent_lower)
+    # 2. Match Themes (blocking everyday non-financial false positives like '감자칩', '휴대폰 배터리')
     matched_theme = None
     for t in THEMES:
         tid = t["id"]
@@ -729,6 +785,8 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
             or tid.lower() in msg_intent_lower
             or any(k in msg_intent_lower for k in synonyms)
         ):
+            if is_everyday_theme_false_positive(msg, tid, has_financial=has_fin_in_intent):
+                continue
             matched_theme = t
             break
 
@@ -741,8 +799,13 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
         names = [matched_theme["name"], *matched_theme["name"].split("·"), matched_theme["id"],
                  *_SECTOR_ALIASES.get(matched_theme["id"], ())]
         aliases = {re.sub(r"\s+", "", name.casefold()) for name in names}
-        catalog_scope = subject in aliases or subject in _EXPLORE_ROLE_KEYWORDS or any(
-            subject == alias + role for alias in aliases for role in _EXPLORE_ROLE_KEYWORDS
+        catalog_scope = (
+            not has_narrow_theme_subtopic(msg, matched_theme["id"])
+            and (
+                subject in aliases
+                or subject in _EXPLORE_ROLE_KEYWORDS
+                or any(subject == alias + role for alias in aliases for role in _EXPLORE_ROLE_KEYWORDS)
+            )
         )
     if not matched_companies and discovery and not catalog_scope:
         return {**_scope_notice(current_context, "industry_discovery"), "industryDiscovery": discovery}
@@ -764,15 +827,11 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
         and not matched_theme
     )
 
-    is_greeting_or_meta = any(
-        w in msg_intent_lower
-        for w in [
-            "안녕", "반가워", "반갑", "하이", "hello", "hi",
-            "넌 누구", "누구야", "무슨 기능", "도움말", "사용법",
-            "mock", "모크", "목데이터", "가짜 데이터", "실제 데이터", "무슨 데이터", "어디 데이터", "데이터 출처", "자료 출처", "출처가 뭐",
-            "고마워", "감사합니다", "오케이", "알겠어",
-        ]
-    ) and not matched_companies and not matched_theme
+    is_greeting_or_meta = (
+        is_word_boundary_greeting(msg_intent_lower)
+        and not matched_companies
+        and not matched_theme
+    )
 
     has_data_request = has_quote_request or has_fin_keyword or has_news_keyword
     refers_to_prior_answer = bool(re.search(r"방금|아까|앞서|이전|직전|다시", msg_intent_lower))

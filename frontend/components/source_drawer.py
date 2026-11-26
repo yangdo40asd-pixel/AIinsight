@@ -40,7 +40,16 @@ class SourceDrawerController:
                 if source.get("date") not in (None, "", "-"):
                     ui.label(f"기준일: {source['date']}")
 
-            if source.get("snippet"):
+            excerpts = source.get("excerpts")
+            if isinstance(excerpts, list) and len(excerpts) >= 2:
+                for idx, entry in enumerate(excerpts, 1):
+                    if not isinstance(entry, dict) or not entry.get("text"):
+                        continue
+                    heading = f"핵심 발췌 {idx}" + (f" · {entry['label']}" if entry.get("label") else "")
+                    with ui.card().classes("w-full bg-slate-50 border border-slate-200 p-3.5 rounded-xl shadow-none"):
+                        ui.label(heading).classes("text-xs font-bold text-slate-700 mb-1")
+                        ui.label(str(entry["text"])).classes("text-xs text-slate-600 leading-relaxed whitespace-pre-line")
+            elif source.get("snippet"):
                 with ui.card().classes("w-full bg-slate-50 border border-slate-200 p-3.5 rounded-xl shadow-none"):
                     ui.label("핵심 발췌 (요약본)").classes("text-xs font-bold text-slate-700 mb-1")
                     ui.label(source["snippet"]).classes("text-xs text-slate-600 leading-relaxed whitespace-pre-line")

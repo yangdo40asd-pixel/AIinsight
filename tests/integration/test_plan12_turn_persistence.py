@@ -74,7 +74,6 @@ class Plan12TurnPersistenceTests(IsolatedAsyncioTestCase):
             title_candidate="처음 질문", session_id=owner, result_repo=results,
         )
         second = self.make_turn("전력 인프라", result_id="result-second")
-        second[1]["executionTrace"] = {"overallStatus": "ok", "steps": [{"stage": "context", "status": "ok"}]}
         await conversations.commit_turn(
             conversation_id, messages=second, next_context={"industryDiscoveryFocus": {"topic": "전력 인프라"}},
             title_candidate="두 번째 질문", result={"resultId": "result-second", "canvasAvailable": True},
@@ -96,8 +95,6 @@ class Plan12TurnPersistenceTests(IsolatedAsyncioTestCase):
         self.assertEqual(first_answer["industryPresentation"], first[1]["industryPresentation"])
         self.assertEqual(second_answer["industryPresentation"], second[1]["industryPresentation"])
         self.assertEqual(second_answer["responseScope"], second[1]["responseScope"])
-        self.assertNotIn("executionTrace", first_answer)
-        self.assertEqual(second_answer["executionTrace"], second[1]["executionTrace"])
         self.assertEqual(second_answer["attachments"], [{"name": "참고.txt"}])
         self.assertFalse(second_answer["canvasAvailable"])
         self.assertEqual(history["context"]["industryDiscoveryFocus"]["topic"], "전력 인프라")

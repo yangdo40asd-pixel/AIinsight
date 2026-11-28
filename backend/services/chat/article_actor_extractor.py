@@ -13,7 +13,7 @@ _QUOTED_LEAD_HEADLINE = re.compile(
     r"^(?P<company>[A-Za-z가-힣][A-Za-z가-힣0-9 &]{1,22}?)\s*[‘'\"“](?P<product>[^’'\"”]{2,28})[’'\"”]"
 )
 _QUOTED_PRODUCT = re.compile(
-    r"[‘'\"“]([^’'\"”]{2,28})[’'\"”](?=\s*(?:등)?(?:을|를)?\s*(?:출시|선보|내놓|내놨))"
+    r"[‘'\"“]([^’'\"”]{2,28})[’'\"”](?=\s*(?:등)?(?:을|를|이|가|은|는)?\s*(?:출시|선보|내놓|내놨|리뉴얼|판매|누적|돌파|인기))"
 )
 _EXCERPT_SUBJECT = re.compile(
     r"^(?:(?:주식회사|\(주\)|㈜)\s*)?(?P<name>[A-Za-z가-힣][A-Za-z가-힣0-9&]{1,18})(?:은|는|이|가|도)\s+"
@@ -24,20 +24,9 @@ _FUTURE_RELEASE = re.compile(
 _OTHER_SUBJECT = re.compile(r"(?<![가-힣A-Za-z0-9])[가-힣A-Za-z0-9·&]{2,30}(?:는|은|이|가)\s+")
 _DISALLOWED_MENTION = re.compile(
     r"부품|필터|모듈|소재|점검|활용|사용해|이용해|도입|구매|위탁|외주|협력사|"
-    r"주가|급등|급락|상한가|하한가|목표가|투자의견|시총|경쟁사|타사|아니(?:다|며|라고|라)|아닌|무관"
+    r"주가|급등|급락|상한가|하한가|목표가|투자의견|시총|경쟁사|타사"
 )
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?。])\s+|[…]+")
-_OWN_PRODUCT_PREFIX = re.compile(r"^\s*(?:(?:대표|주력|인기|신규|기존|자사)\s*)?$")
-_PRODUCT_NAME = r"[‘'\"“](?P<product>[^’'\"”]{2,32})[’'\"”]"
-_PRODUCT_LABEL = r"(?:(?:제품|상품|브랜드|모델|시리즈)(?:인)?\s*)?"
-_NAMED_PRODUCT = re.compile(rf"^\s*{_PRODUCT_LABEL}(?:은|는|이|가|인)?\s*{_PRODUCT_NAME}")
-_PRODUCT_SUBJECT = re.compile(rf"^\s*{_PRODUCT_LABEL}(?:은|는|이|가)\s+")
-_PRODUCT_BELONGS_TO_COMPANY = re.compile(
-    rf"^\s*{_PRODUCT_LABEL}(?:{_PRODUCT_NAME}\s*{_PRODUCT_LABEL})?(?:을|를)\s*"
-    r"(?:판매(?:하고|한다|했다)|유통(?:하고|한다|했다)|보유(?:하고|한다|했다))"
-)
-_PRODUCT_REPORT_ACTIVITY = re.compile(r"출시|판매|선보|내놓|생산|제조|제품|브랜드")
-_STOCK_HEADLINE = re.compile(r"급등|급락|상한가|하한가|특징주|테마주|관련주")
 
 _NON_COMPANY_ACTORS = frozenset({
     "이번", "최근", "올해", "지난해", "작년", "내년", "당시", "현재", "지금", "오늘", "어제",
@@ -145,34 +134,6 @@ def extract_article_actors(
     return ordered
 
 
-def rank_directory_by_article_mentions(rows: list[dict], articles: list[dict], subject: re.Pattern[str]) -> list[dict]:
-    """Prioritize companies in relevant business reporting before applying a lookup limit."""
-    by_url = {}
-    for article in articles:
-        title, excerpt = article["title"], article["excerpt"]
-        text = f"{title} {excerpt}"
-        if subject.search(text) and not _FUTURE_RELEASE.search(title) and not _STOCK_HEADLINE.search(title):
-            by_url.setdefault(article.get("url") or title, []).append(text)
-    mentions = tuple(by_url.values())
-    return sorted(rows, key=lambda row: -sum(
-        any(_mentions_company(text, row["name"]) for text in passages) for passages in mentions
-    ))
-
-
-def _title_product_name(title: str, company: str, subject: re.Pattern[str]) -> str:
-    # The headline must name a single actor and a quoted product of the requested kind.
-    cleaned = strip_headline_prefix(title)
-    lead = _COMMA_HEADLINE.match(cleaned)
-    if not lead or _company_key(lead["company"]) != _company_key(company):
-        return ""
-    activity = lead["activity"]
-    for target in subject.finditer(activity):
-        if label := _NAMED_PRODUCT.match(activity[target.end():]):
-            if _PRODUCT_REPORT_ACTIVITY.search(activity[label.end() + target.end():]):
-                return label["product"]
-    return ""
-
-
 def extract_corroborated_launches(
     articles: list[dict],
     subject: re.Pattern[str],
@@ -188,8 +149,10 @@ def extract_corroborated_launches(
         product = _QUOTED_PRODUCT.search(cleaned_title)
         if not product or not subject.search(cleaned_title) or _FUTURE_RELEASE.search(cleaned_title):
             continue
-        title_actors = [name for name in extract_article_actors(article, known_companies=known_companies)
-                        if _mentions_company(cleaned_title, name)]
+        title_actors = extract_headline_companies(cleaned_title)
+        for known in known_companies:
+            if known and _mentions_company(cleaned_title, known) and _company_key(known) not in {_company_key(a) for a in title_actors}:
+                title_actors.append(known)
         if not title_actors:
             continue
         exact_product = re.sub(r"\s+", "", product[1]).casefold()
@@ -231,46 +194,102 @@ def extract_corroborated_launches(
     return companies
 
 
+_DISALLOWED_TITLE_NOISE = re.compile(
+    r"부품|필터|모듈|소재|점검|위탁|외주|협력사|경쟁사|타사"
+)
+_PURE_STOCK_SENTENCE = re.compile(
+    r"(?:주가|시총|시가총액|목표주가|목표가|투자의견)(?:가|는|은|를|을)?\s*"
+    r"(?:급등|급락|상승|하락|상한가|하한가|강세|약세|상향|하향|유지|반등)"
+)
+
+
+_STOCK_SURGE_TITLE = re.compile(r"급등|급락|상한가|하한가|특징주|테마주|관련주")
+
+
+def rank_directory_by_article_mentions(
+    directory_rows: list[dict],
+    articles: list[dict],
+) -> tuple[list[dict], list[dict]]:
+    """Prioritize KRX directory candidates that actually appear in non-speculative topic articles."""
+    if not directory_rows or not articles:
+        return [], list(directory_rows)
+    clean_texts = [
+        f"{article.get('title') or ''} {article.get('excerpt') or ''}"
+        for article in articles
+        if not _DISALLOWED_TITLE_NOISE.search(article.get("title") or "")
+        and not _STOCK_SURGE_TITLE.search(article.get("title") or "")
+        and not _PURE_STOCK_SENTENCE.search(article.get("excerpt") or "")
+    ]
+    all_texts = [f"{article.get('title') or ''} {article.get('excerpt') or ''}" for article in articles]
+    mentioned: list[tuple[int, int, int, int, dict]] = []
+    unmentioned: list[dict] = []
+    for idx, row in enumerate(directory_rows):
+        name = row.get("name") or ""
+        total_hits = sum(1 for text in all_texts if _mentions_company(text, name)) if name else 0
+        if total_hits > 0:
+            clean_hits = sum(1 for text in clean_texts if _mentions_company(text, name))
+            mentioned.append((-clean_hits, -total_hits, int(row.get("matchPriority", 50)), idx, row))
+        else:
+            unmentioned.append(row)
+    mentioned.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    return [row for _, _, _, _, row in mentioned], unmentioned
+
+
 def find_company_topic_news_evidence(
     articles: list[dict],
     company_name: str,
     subject: re.Pattern[str],
 ) -> tuple[dict, str, str] | None:
-    """Find a clean, non-speculative news sentence tying a known listed manufacturer to a specific sub-product."""
+    """Find a clean, non-speculative news sentence (or title+excerpt pair) tying a listed manufacturer to a sub-product."""
     name_pat = re.compile(
         rf"(?<![가-힣A-Za-z0-9]){re.escape(company_name)}"
-        r"(?:\([A-Z0-9]{6}\))?(?P<particle>은|는|이|가|의|도)\s+",
+        r"(?:\([A-Z0-9]{6}\))?(?=$|[^가-힣A-Za-z0-9]|(?:은|는|이|가|의|도|에서|와|과|측|관계자)(?=$|[^가-힣A-Za-z0-9]))",
         re.I,
     )
+    quoted_product = re.compile(r"[‘'\"“]([^’'\"”]{2,32})[’'\"”]")
+    fallback_hit: tuple[dict, str, str] | None = None
     for article in articles:
         title = article.get("title") or ""
         excerpt = article.get("excerpt") or ""
-        if _FUTURE_RELEASE.search(title) or _DISALLOWED_MENTION.search(title):
+        if _FUTURE_RELEASE.search(title) or _DISALLOWED_TITLE_NOISE.search(title) or _STOCK_SURGE_TITLE.search(title):
             continue
-        title_product = _title_product_name(title, company_name, subject)
-        for sentence in _SENTENCE_SPLIT.split(excerpt):
-            sentence = sentence.strip()
-            if not 12 <= len(sentence) <= 240:
+        sentences = [s.strip() for s in _SENTENCE_SPLIT.split(excerpt) if s.strip()]
+        # 1. Strongest: same sentence in excerpt names both company and requested product
+        for sentence in sentences:
+            if not 12 <= len(sentence) <= 260:
                 continue
-            if _FUTURE_RELEASE.search(sentence) or _DISALLOWED_MENTION.search(sentence):
+            if _FUTURE_RELEASE.search(sentence) or _DISALLOWED_MENTION.search(sentence) or _PURE_STOCK_SENTENCE.search(sentence):
                 continue
-            for actor in name_pat.finditer(sentence):
-                target = subject.search(sentence, actor.end())
-                if not target or not _OWN_PRODUCT_PREFIX.fullmatch(sentence[actor.end():target.start()]):
-                    continue
-                tail = sentence[target.end():]
-                if actor["particle"] == "의":
-                    if label := _NAMED_PRODUCT.match(tail):
-                        return article, sentence, label["product"]
-                    if _PRODUCT_SUBJECT.match(tail):
-                        return article, sentence, ""
-                if actor["particle"] != "의" and (activity := _PRODUCT_BELONGS_TO_COMPANY.match(tail)):
-                    return article, sentence, activity["product"] or ""
-            if title_product and _mentions_company(sentence, title_product) and _PRODUCT_REPORT_ACTIVITY.search(sentence):
-                lead = _EXCERPT_SUBJECT.match(sentence)
-                named_actor = _valid_actor_name(lead["name"]) if lead else ""
-                if named_actor and _company_key(named_actor) not in {_company_key(company_name), _company_key(title_product)}:
-                    continue
-                # Preserve the corroborating sentence. The linked source also includes the headline.
-                return article, sentence, title_product
-    return None
+            actor = name_pat.search(sentence)
+            target = subject.search(sentence)
+            if not actor or not target:
+                continue
+            between = sentence[actor.end():target.start()] if actor.end() <= target.start() else sentence[target.end():actor.start()]
+            if len(between) > 56 or _OTHER_SUBJECT.search(between):
+                continue
+            product_match = quoted_product.search(sentence[min(actor.start(), target.start()):]) or quoted_product.search(title)
+            product = product_match.group(1) if product_match else ""
+            return article, sentence, product
+
+        # 2. Corroborated title+excerpt: securities news headlines often put company+product in title and details in excerpt
+        if fallback_hit is not None:
+            continue
+        title_has_company = bool(name_pat.search(title))
+        title_has_topic = bool(subject.search(title))
+        if not (title_has_company or title_has_topic):
+            continue
+        for sentence in sentences:
+            if not 12 <= len(sentence) <= 260:
+                continue
+            if _FUTURE_RELEASE.search(sentence) or _DISALLOWED_MENTION.search(sentence) or _PURE_STOCK_SENTENCE.search(sentence):
+                continue
+            sent_has_company = bool(name_pat.search(sentence))
+            sent_has_topic = bool(subject.search(sentence))
+            if (title_has_company and title_has_topic and (sent_has_company or sent_has_topic)) or (
+                title_has_company and sent_has_topic
+            ) or (title_has_topic and sent_has_company):
+                product_match = quoted_product.search(title) or quoted_product.search(sentence)
+                product = product_match.group(1) if product_match else ""
+                fallback_hit = (article, sentence, product)
+                break
+    return fallback_hit

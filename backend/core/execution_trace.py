@@ -3,42 +3,32 @@ from __future__ import annotations
 
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
-import re
 import time
 from typing import Any
 
 
-_SECRET_KEYS = ("apikey", "secret", "password", "authorization", "accesstoken", "refreshtoken", "crtfckey")
-_SECRET_VALUE = re.compile(
-    r"(?i)\bBearer\s+[^\s,;]+|\b(?:AIza[\w-]{20,}|gsk_[\w-]{12,}|ghp_[\w-]{12,})\b"
-    r"|\b(?:api[_-]?key|crtfc_key|password|secret|token)[\"']?\s*[:=]\s*[^\s,;&]+"
-)
-
-
-def _safe_text(text: str, limit: int = 400) -> str:
-    return _SECRET_VALUE.sub("[REDACTED]", text)[:limit]
+_SECRET_KEY_SUBSTRINGS = ("api_key", "apikey", "secret", "password", "authorization", "token", "crtfc_key")
 
 
 def _sanitize_value(value: Any, *, depth: int = 0) -> Any:
     if depth > 4:
-        return "[TRUNCATED]"
+        return str(value)[:160]
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
-        return _safe_text(value)
+        return value[:400]
     if isinstance(value, (list, tuple)):
         return [_sanitize_value(item, depth=depth + 1) for item in value[:20]]
     if isinstance(value, dict):
         cleaned: dict[str, Any] = {}
         for k, v in list(value.items())[:25]:
-            key = _safe_text(str(k), 100)
-            normalized_key = re.sub(r"[^a-z]", "", key.lower())
-            if normalized_key == "token" or any(bad in normalized_key for bad in _SECRET_KEYS):
+            key = str(k)
+            if any(bad in key.lower() for bad in _SECRET_KEY_SUBSTRINGS):
                 cleaned[key] = "[REDACTED]"
             else:
                 cleaned[key] = _sanitize_value(v, depth=depth + 1)
         return cleaned
-    return "[OMITTED]"
+    return str(value)[:200]
 
 
 @dataclass
@@ -50,7 +40,7 @@ class TraceStep:
     summary: str = ""
     detail: dict[str, Any] = field(default_factory=dict)
     error: str = ""
-    duration_ms: int | None = None
+    duration_ms: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -58,12 +48,11 @@ class TraceStep:
             "module": self.module,
             "title": self.title,
             "status": self.status,
-            "summary": _safe_text(self.summary),
+            "summary": self.summary,
+            "durationMs": self.duration_ms,
         }
-        if self.duration_ms is not None:
-            payload["durationMs"] = self.duration_ms
         if self.error:
-            payload["error"] = _safe_text(self.error)
+            payload["error"] = self.error
         if self.detail:
             payload["detail"] = _sanitize_value(self.detail)
         return payload
@@ -71,6 +60,7 @@ class TraceStep:
 
 @dataclass
 class TurnTrace:
+    question: str
     started_at: float = field(default_factory=time.monotonic)
     steps: list[TraceStep] = field(default_factory=list)
 
@@ -81,8 +71,10 @@ class TurnTrace:
     def finalize(
         self,
         *,
+        effective_question: str = "",
         intent: str = "",
         response_mode: str = "",
+        answer_preview: str = "",
     ) -> dict[str, Any]:
         total_ms = max(0, int((time.monotonic() - self.started_at) * 1000))
         statuses = [step.status for step in self.steps]
@@ -93,13 +85,16 @@ class TurnTrace:
         else:
             overall = "ok"
         issues = [
-            _safe_text(f"[{step.title}] {step.error or step.summary}")
+            f"[{step.title}] {step.error or step.summary}"
             for step in self.steps
             if step.status in {"error", "warning"} and (step.error or step.summary)
         ]
         return {
+            "question": self.question[:240],
+            "effectiveQuestion": (effective_question or self.question)[:240],
             "intent": intent,
             "responseMode": response_mode,
+            "answerPreview": answer_preview[:180],
             "overallStatus": overall,
             "totalMs": total_ms,
             "issues": issues,
@@ -110,12 +105,16 @@ class TurnTrace:
 _CURRENT_TRACE: ContextVar[TurnTrace | None] = ContextVar("turn_execution_trace", default=None)
 
 
-def start_turn_trace() -> Token[TurnTrace | None]:
-    return _CURRENT_TRACE.set(TurnTrace())
+def start_turn_trace(question: str) -> Token[TurnTrace | None]:
+    return _CURRENT_TRACE.set(TurnTrace(question=(question or "").strip()))
 
 
 def reset_turn_trace(token: Token[TurnTrace | None]) -> None:
     _CURRENT_TRACE.reset(token)
+
+
+def current_trace_active() -> bool:
+    return _CURRENT_TRACE.get() is not None
 
 
 def record_trace_step(
@@ -127,7 +126,7 @@ def record_trace_step(
     summary: str = "",
     detail: dict[str, Any] | None = None,
     error: str = "",
-    duration_ms: int | None = None,
+    duration_ms: int = 0,
 ) -> None:
     trace = _CURRENT_TRACE.get()
     if trace is None:
@@ -141,17 +140,24 @@ def record_trace_step(
             summary=summary,
             detail=dict(detail or {}),
             error=error,
-            duration_ms=max(0, int(duration_ms)) if duration_ms is not None else None,
+            duration_ms=max(0, int(duration_ms)),
         )
     )
 
 
 def finish_turn_trace(
     *,
+    effective_question: str = "",
     intent: str = "",
     response_mode: str = "",
+    answer_preview: str = "",
 ) -> dict[str, Any] | None:
     trace = _CURRENT_TRACE.get()
     if trace is None:
         return None
-    return trace.finalize(intent=intent, response_mode=response_mode)
+    return trace.finalize(
+        effective_question=effective_question,
+        intent=intent,
+        response_mode=response_mode,
+        answer_preview=answer_preview,
+    )

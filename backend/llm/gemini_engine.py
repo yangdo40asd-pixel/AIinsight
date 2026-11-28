@@ -10,7 +10,7 @@ import httpx
 from backend.config import gemini_settings
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.response_prompt import build_chat_messages
-from backend.llm.turn_output import read_industry_companies_detailed, read_news_sections, split_decisions
+from backend.llm.turn_output import read_news_sections, split_decisions
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +46,7 @@ async def generate_gemini_response(
         body["generationConfig"]["responseMimeType"] = "application/json"
     elif evidence.get("intentRouting"):
         body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=768)
-        if model in {"gemini-3.5-flash", "gemini-3.5-flash-lite"}:
-            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "LOW"}
-    elif any(evidence.get(key) for key in ("topicExpand", "casualBridge")):
+    elif evidence.get("topicExpand") or evidence.get("casualBridge"):
         body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=512)
     elif evidence.get("turnPlanning") or evidence.get("topicPlanning"):
         body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=256)
@@ -89,10 +87,6 @@ async def generate_gemini_response(
         return {**failure, "mode": "empty_response"}
     findings = validate_generated_answer(text, evidence, decisions=decisions)
     if findings:
-        rejected = []
-        if request := evidence.get("industryDiscovery"):
-            _, _, rejected = read_industry_companies_detailed(text, request)
-        return {**failure, "mode": "validation_rejected", "validationErrors": findings,
-                **({"industryRejections": [{**item, "provider": "gemini"} for item in rejected]} if rejected else {})}
+        return {**failure, "mode": "validation_rejected", "validationErrors": findings}
     return {"text": text, "model": model, "provider": "gemini", "mode": "gemini",
             **({"decisions": decisions} if decisions else {})}

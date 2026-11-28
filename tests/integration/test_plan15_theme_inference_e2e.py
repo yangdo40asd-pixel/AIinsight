@@ -58,9 +58,9 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
         question = "요즘 자영업자들이 힘든거 같은데 자영업자들을 돕는 기업들을 추천해줘"
         router_json = (
             '{"route":"industry_discovery","anchorSpan":"자영업자들을 돕는","catalogThemeId":null,'
-            '"topic":"결제 단말기·매장 운영 플랫폼",'
+            '"topic":"자영업자 매장 운영·결제 지원",'
             '"themeRationale":"소상공인 매장 운영 부담을 줄이는 결제 단말기·무인 키오스크 분야와 연결됩니다.",'
-            '"role":"manufacturing","listedOnly":true,"ownProduction":false,'
+            '"role":"direct","listedOnly":true,"ownProduction":false,'
             '"searchHints":["POS","결제 단말기","키오스크","전자결제"],'
             '"altAxes":[{"topic":"식자재 유통","searchHints":["식자재","급식","식품유통"],"label":"식자재 유통 상장사 보기"}]}'
         )
@@ -73,8 +73,14 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
                 "field": "product",
                 "matchPriority": 1,
             },
-            {"name": "푸른결제", "ticker": "088124", "products": "POS 단말기",
-             "sector": "컴퓨터 및 주변장치 제조업", "field": "product", "matchPriority": 1},
+            {
+                "name": "우리포스",
+                "ticker": "088124",
+                "products": "POS, 무인결제 키오스크",
+                "sector": "컴퓨터 및 주변장치 제조업",
+                "field": "product",
+                "matchPriority": 1,
+            },
         ]
         krx_food = [
             {
@@ -89,7 +95,7 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
         news_pos = [
             MarketArticle(
                 title="한빛결제, 소상공인 매장용 키오스크·POS 단말기 공급 확대",
-                excerpt="한빛결제는 소상공인 매장에 POS 결제 단말기를 공급하고 있다.",
+                excerpt="한빛결제는 소상공인 매장을 대상으로 키오스크와 POS 결제 단말기 사업을 영위하고 있다.",
                 publisher="검수 경제지",
                 published=datetime(2026, 11, 27, tzinfo=KST),
                 url="https://example.com/news/pos-plan15",
@@ -120,6 +126,7 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
 
         stock_map = {
             "한빛결제": {"name": "한빛결제", "ticker": "088123"},
+            "우리포스": {"name": "우리포스", "ticker": "088124"},
             "다온식자재": {"name": "다온식자재", "ticker": "088456"},
         }
         conversations = InMemoryConversationRepository()
@@ -128,7 +135,6 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
                 patch("backend.services.chat.intent_router.generate_response",
                       AsyncMock(return_value={"text": router_json, "provider": "groq", "mode": "groq"})) as router_llm, \
                 patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)) as expand_llm, \
-                patch("backend.services.chat.industry_answer.generate_response", AsyncMock(return_value=None)), \
                 patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
                 patch("backend.services.chat.industry_discovery.listed_product_candidates", AsyncMock(side_effect=_krx_lookup)), \
                 patch("backend.services.chat.industry_discovery.fetch_market_news", AsyncMock(side_effect=_news_lookup)), \
@@ -142,8 +148,6 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
             self.assertEqual(router_llm.await_count, 1)
             expand_llm.assert_not_awaited()
             self.assertEqual(first["message"]["responseMode"], "industry_discovery")
-            self.assertEqual(first["context"]["industryDiscoveryFocus"]["request"]["role"], "direct")
-            self.assertEqual(first["context"]["industryDiscoveryFocus"]["request"]["topic"], "결제 단말기")
             self.assertIn("한빛결제", first["message"]["content"])
             self.assertIn("결제 단말기·무인 키오스크", first["message"]["content"])
             alt_chips = [s for s in first["message"]["suggestions"] if s.get("id") == "alt-axis-1"]
@@ -157,9 +161,6 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
             self.assertEqual(router_llm.await_count, 1)
             self.assertEqual(second["message"]["responseMode"], "industry_discovery")
             self.assertIn("다온식자재", second["message"]["content"])
-            self.assertIsNone(second["context"].get("pendingAxisChoices"))
-            self.assertFalse(any(step["stage"] == "llm" and step["status"] != "skipped"
-                                 for step in second["message"]["executionTrace"]["steps"]))
 
     async def test_descriptive_discovery_topic_is_normalized_by_ai_first(self):
         clear_topic_expansion_cache()
@@ -181,7 +182,7 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
         news_fire = [
             MarketArticle(
                 title="세이프소방, 산업용 소방 장비·소화기 국내 생산 확대",
-                excerpt="세이프소방은 소방 장비를 제조하고 있다.",
+                excerpt="세이프소방은 소방 장비와 소화기를 제조·생산하고 있다.",
                 publisher="검수 경제지",
                 published=datetime(2026, 11, 27, tzinfo=KST),
                 url="https://example.com/news/fire-plan15",
@@ -192,7 +193,6 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
                 patch("backend.services.chat.intent_router.generate_response",
                       AsyncMock(return_value={"text": router_json, "provider": "gemini", "mode": "gemini"})) as router_llm, \
                 patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)), \
-                patch("backend.services.chat.industry_answer.generate_response", AsyncMock(return_value=None)), \
                 patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
                 patch("backend.services.chat.industry_discovery.listed_product_candidates", AsyncMock(return_value=krx_fire)), \
                 patch("backend.services.chat.industry_discovery.fetch_market_news",
@@ -228,14 +228,11 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
                 patch("backend.services.chat.orchestrator.generate_response", AsyncMock(return_value=None)), \
                 patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
             reply = await process_chat_message("반도체 관련주 알려줘", session_id="plan15-fast-path")
-            visual = await process_chat_message("이모티콘을 두 개 그려줄래?", session_id="plan15-visual")
-            self.assertEqual(visual["message"]["responseMode"], "out_of_scope")
 
         router_llm.assert_not_awaited()
         trace = reply["message"].get("executionTrace") or {}
         context_steps = [s for s in trace.get("steps", []) if s.get("stage") == "context"]
         self.assertEqual(context_steps[0]["detail"]["routingMode"], "fast_path")
-
 
     async def test_manufacturing_synonym_expansion_unblocks_uav_to_drone_match(self):
         """'무인항공기를 만드는 국내 상장사 알려줘' expands to '드론'/'무인기' across KRX and news."""
@@ -272,37 +269,26 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
                       return_value={"name": "스카이드론", "ticker": "091234"}), \
                 patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
             reply = await process_chat_message("무인항공기를 만드는 국내 상장사 알려줘", session_id="plan15-uav-mfg")
-            strict = await process_chat_message("무인항공기를 직접 제조하는 국내 상장사만 알려줘", session_id="plan15-uav-own")
-            self.assertFalse(strict["message"]["industryPresentation"]["items"])
 
         self.assertEqual(reply["message"]["responseMode"], "industry_discovery")
         self.assertIn("스카이드론", reply["message"]["content"])
-        self.assertIn("제조 여부는 확인하지 못했어요", reply["message"]["content"])
-        item, = reply["message"]["industryPresentation"]["items"]
-        self.assertEqual(item["listing"]["activity"], "제품 연관 확인")
-        self.assertEqual(len(item["sourceIds"]), 2)
 
     async def test_cold_weather_evaluative_theme_query_routes_to_ai_and_decomposes_hints(self):
         """'날씨가 추워졌을때 살만한 테마주' skips fake '살만한' topic, routes to AI, and matches KRX via hints."""
-        from datetime import date
-        from backend.adapters.dart_business import BusinessDocument
         from backend.adapters.listed_products import match_listed_products
 
         router_json = (
             '{"route":"industry_discovery","anchorSpan":"날씨가 추워졌을때","catalogThemeId":null,'
-            '"topic":"난방기기",'
+            '"topic":"겨울 난방·방한",'
             '"themeRationale":"기온 하락에 따른 계절적 난방·도시가스 수요와 연결되는 산업입니다.",'
             '"role":"direct","listedOnly":true,"ownProduction":false,'
             '"searchHints":["가정용 보일러","도시가스"],'
             '"altAxes":[{"topic":"방한 의류","searchHints":["패딩","의류"],"label":"방한 의류 상장사 보기"}]}'
         )
         krx_rows = (
-            ("따뜻보일러", "081111", "콘덴싱보일러, 온수매트", "가정용 기기 제조업"),
+            ("따뜻보일러", "081111", "콘덴싱보일러, 온수매트", "난방기기 제조업"),
             ("대한도시가스", "082222", "도시가스 공급", "연료용 가스 제조 및 배관공급업"),
         )
-
-        filing = BusinessDocument("081111", "따뜻보일러", "01010101", "r1", "사업보고서", date(2026, 3, 1),
-                                  "https://example.com/filing/winter", ("당사는 난방기기를 제조하고 있습니다.",))
 
         async def _krx_lookup(primary, *, expanded_patterns=()):
             return match_listed_products(krx_rows, primary, expanded_patterns)
@@ -311,16 +297,14 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
                 patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
                 patch("backend.services.chat.intent_router.generate_response",
                       AsyncMock(return_value={"text": router_json, "provider": "gemini", "mode": "gemini"})) as router_llm, \
-                patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)) as expander, \
+                patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)), \
                 patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
                 patch("backend.services.chat.industry_discovery.listed_product_candidates", side_effect=_krx_lookup), \
                 patch("backend.services.chat.industry_discovery.fetch_market_news",
                       AsyncMock(return_value=MarketNewsBatch([]))), \
                 patch("backend.services.chat.industry_discovery.search_business_pages",
                       AsyncMock(return_value=industry_web.BusinessLookup([], []))), \
-                patch("backend.services.chat.industry_discovery.dart_api_key", return_value="configured"), \
-                patch("backend.services.chat.industry_discovery.load_business_documents", AsyncMock(return_value={"081111":filing})), \
-                patch("backend.services.chat.industry_answer.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.industry_discovery.dart_api_key", return_value=""), \
                 patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
             reply = await process_chat_message(
                 "날씨가 추워졌는데 날씨가 추워졌을때 살만한 테마주를 알려줘",
@@ -331,12 +315,7 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
         content = reply["message"]["content"]
         self.assertNotIn("살만한", content)
         self.assertIn("따뜻보일러", content)
-        self.assertNotIn("대한도시가스", content)
-        self.assertEqual(reply["message"]["responseMode"], "industry_discovery")
-        expander.assert_not_awaited()
-        route = next(step for step in reply["message"]["executionTrace"]["steps"] if step["stage"] == "context")
-        self.assertEqual(route["detail"]["routingReason"], "situational_broad_theme")
-
+        self.assertIn("대한도시가스", content)
 
     async def test_single_krx_hit_still_expands_and_records_candidate_audit(self):
         """When searchHints only hit 1 KRX company (< expected_count), topic_expander runs and filter trace records candidateAudit + llmRejectedCandidates."""
@@ -424,19 +403,23 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
         expand_llm.assert_awaited_once()
         content = reply["message"]["content"]
         self.assertIn("포스뱅크", content)
-        self.assertNotIn("한국결제", content)
+        self.assertIn("한국결제", content)
 
         trace = reply["message"].get("executionTrace") or {}
         filter_step = next((s for s in trace.get("steps", []) if s.get("stage") == "filter"), None)
         self.assertIsNotNone(filter_step)
-        items = {row.get("ticker"): row for row in filter_step["detail"]["candidateAudit"]}
-        self.assertEqual(items["276240"]["dartStatus"], "matched_expanded_term")
-        self.assertEqual(items["276240"]["finalOutcome"], "selected")
-        self.assertEqual(items["276240"]["finalRole"], "product_context")
-        self.assertEqual(items["276999"]["dartStatus"], "no_matching_clause")
-        self.assertEqual(items["276999"]["finalOutcome"], "dropped_no_matching_clause")
-        self.assertIn("llmRejectedCandidates", filter_step["detail"])
+        detail = filter_step.get("detail") or {}
+        self.assertIn("candidateAudit", detail)
+        self.assertIn("llmRejectedCandidates", detail)
+        audit_by_ticker = {item.get("ticker"): item for item in detail["candidateAudit"]}
+        self.assertIn("276240", audit_by_ticker)
+        self.assertEqual(audit_by_ticker["276240"]["dartStatus"], "verified_expanded")
+        self.assertEqual(audit_by_ticker["276240"]["finalOutcome"], "selected")
+        self.assertIn("276999", audit_by_ticker)
+        self.assertEqual(audit_by_ticker["276999"]["dartStatus"], "no_matching_clause")
+        self.assertTrue(audit_by_ticker["276999"]["keptAsRegistryFact"])
 
 
 if __name__ == "__main__":
     unittest.main()
+

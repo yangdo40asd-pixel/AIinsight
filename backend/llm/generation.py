@@ -1,15 +1,13 @@
 """Select the chat generation provider and retain fallback diagnostics."""
 from __future__ import annotations
 
-import asyncio
 import time
-from collections.abc import Awaitable
 from typing import Any
 
 from backend.core.execution_trace import record_trace_step
 from backend.llm.gemini_engine import generate_gemini_response
 from backend.llm.groq_engine import generate_groq_response
-from backend.core.provider_guard import provider_retry_after, record_rate_limit
+from backend.llm.provider_guard import provider_cooldown_remaining, record_rate_limit
 
 
 def _call_label(intent: str, evidence: dict[str, Any]) -> str:
@@ -30,21 +28,6 @@ def _call_label(intent: str, evidence: dict[str, Any]) -> str:
     return f"응답 생성 ({intent})"
 
 
-_INTENT_ROUTE_TIMEOUTS = {"gemini": 8.0, "groq": 4.0}
-_INDUSTRY_EXTRACTION_TIMEOUTS = {"gemini": 8.0, "groq": 4.0}
-
-
-async def _await_provider(
-    call: Awaitable[dict[str, Any] | None], provider: str, *, timeouts: dict[str, float] | None,
-) -> dict[str, Any] | None:
-    if timeouts is None:
-        return await call
-    try:
-        return await asyncio.wait_for(call, timeout=timeouts[provider])
-    except TimeoutError:
-        return {"text": "", "provider": provider, "mode": "timeout"}
-
-
 async def generate_response(
     user_message: str,
     intent: str,
@@ -53,13 +36,8 @@ async def generate_response(
     history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any] | None:
     label = _call_label(intent, evidence)
-    timeouts = None
-    if evidence.get("intentRouting"):
-        timeouts = _INTENT_ROUTE_TIMEOUTS
-    elif evidence.get("industryDiscovery"):
-        timeouts = _INDUSTRY_EXTRACTION_TIMEOUTS
     t_gemini = time.monotonic()
-    gemini_cd = provider_retry_after("gemini")
+    gemini_cd = provider_cooldown_remaining("gemini")
     if gemini_cd > 0:
         gemini: dict[str, Any] | None = {
             "text": "",
@@ -69,10 +47,7 @@ async def generate_response(
             "retryAfter": str(gemini_cd),
         }
     else:
-        gemini = await _await_provider(
-            generate_gemini_response(user_message, intent, topic_switched, evidence, history),
-            "gemini", timeouts=timeouts,
-        )
+        gemini = await generate_gemini_response(user_message, intent, topic_switched, evidence, history)
         if gemini and gemini.get("mode") == "rate_limited":
             record_rate_limit("gemini", gemini.get("retryAfter"))
     gemini_ms = int((time.monotonic() - t_gemini) * 1000)
@@ -96,9 +71,9 @@ async def generate_response(
         )
         return gemini
 
-    gemini_reason = (gemini.get("mode") or "empty_response") if gemini else "missing_api_key"
+    gemini_reason = gemini["mode"] if gemini else "missing_api_key"
     t_groq = time.monotonic()
-    groq_cd = provider_retry_after("groq")
+    groq_cd = provider_cooldown_remaining("groq")
     if groq_cd > 0:
         groq: dict[str, Any] | None = {
             "text": "",
@@ -108,10 +83,7 @@ async def generate_response(
             "retryAfter": str(groq_cd),
         }
     else:
-        groq = await _await_provider(
-            generate_groq_response(user_message, intent, topic_switched, evidence, history),
-            "groq", timeouts=timeouts,
-        )
+        groq = await generate_groq_response(user_message, intent, topic_switched, evidence, history)
         if groq and groq.get("mode") == "rate_limited":
             record_rate_limit("groq", groq.get("retryAfter"))
     groq_ms = int((time.monotonic() - t_groq) * 1000)
@@ -127,7 +99,6 @@ async def generate_response(
                 "intent": intent,
                 "geminiReason": gemini_reason,
                 "geminiStatus": (gemini or {}).get("status"),
-                "geminiMs": gemini_ms,
                 "groqReason": "missing_api_key",
             },
             error=f"gemini:{gemini_reason}, groq:missing_api_key",
@@ -142,11 +113,9 @@ async def generate_response(
         "fallbackReason": gemini_reason,
         **({"fallbackStatus": gemini["status"]} if gemini and "status" in gemini else {}),
     }
-    if upstream_rejections := (gemini or {}).get("industryRejections"):
-        merged["industryRejections"] = [*upstream_rejections, *merged.get("industryRejections", ())]
     groq_ok = bool(merged.get("text"))
     groq_mode = str(merged.get("mode") or "")
-    status = "warning" if groq_ok else ("skipped" if merged.get("cooldown") else "error")
+    status = "warning" if groq_ok else "error"
     if groq_ok:
         summary = f"Gemini 실패({gemini_reason}) → Groq 대체 성공 ({merged.get('model', '')})"
         err_msg = ""
@@ -172,11 +141,8 @@ async def generate_response(
             "mode": groq_mode,
             "retryAfter": merged.get("retryAfter"),
             "cooldown": bool(merged.get("cooldown")),
-            "providerStatus": merged.get("status"),
-            "geminiMs": gemini_ms,
-            "groqMs": groq_ms,
-            "validationErrorCount": len(merged.get("validationErrors") or []),
-            **({"validationErrors": merged["validationErrors"]} if evidence.get("intentRouting") and merged.get("validationErrors") else {}),
+            "providerErrors": merged.get("providerErrors") or [],
+            "validationErrors": merged.get("validationErrors") or [],
         },
         error=err_msg,
         duration_ms=gemini_ms + groq_ms,

@@ -217,7 +217,6 @@ class ChatViewController:
         self.stream_box: Optional[ui.column] = None
         self._messages_box: Optional[Any] = None
         self._loading_box: Optional[Any] = None
-        self._industry_suggestion_row: Optional[Any] = None
         self._stream_mode: str = "empty"
         self._rendered_msg_count: int = 0
         self.input_field: Optional[ui.input] = None
@@ -231,7 +230,6 @@ class ChatViewController:
         self._rendered_msg_count = 0
         self._messages_box = None
         self._loading_box = None
-        self._industry_suggestion_row = None
 
     def reset_chat(self) -> None:
         self._conversation_generation += 1
@@ -477,7 +475,6 @@ class ChatViewController:
                     "role": "assistant",
                     "content": str(resp["error"]),
                     "intent": "general",
-                    "executionTrace": resp.get("executionTrace"),
                 })
                 return
             self.conversation_id = resp["conversationId"]
@@ -608,7 +605,6 @@ class ChatViewController:
         )
         if needs_rebuild:
             self.stream_box.clear()
-            self._industry_suggestion_row = None
             with self.stream_box:
                 self._messages_box = ui.column().classes("w-full gap-0")
                 self._loading_box = ui.column().classes("w-full gap-0")
@@ -616,9 +612,6 @@ class ChatViewController:
             self._rendered_msg_count = 0
 
         if self._rendered_msg_count < len(self.messages):
-            if self._industry_suggestion_row is not None:
-                self._industry_suggestion_row.set_visibility(False)
-                self._industry_suggestion_row = None
             with self._messages_box:
                 for msg in self.messages[self._rendered_msg_count:]:
                     self._render_single_message(msg)
@@ -1011,9 +1004,7 @@ class ChatViewController:
 
             # Follow-up Suggestions (Multi-Turn Exploration Loop)
             if suggestions:
-                with ui.row().classes("w-full flex-wrap gap-1.5 pt-1") as suggestion_row:
-                    if response_mode == "industry_discovery":
-                        self._industry_suggestion_row = suggestion_row
+                with ui.row().classes("w-full flex-wrap gap-1.5 pt-1"):
                     for sug in suggestions:
                         if response_mode == "out_of_scope" and sug.get("url") == WEATHER_FORECAST_URL:
                             ui.link(sug["label"], WEATHER_FORECAST_URL, new_tab=True).classes(

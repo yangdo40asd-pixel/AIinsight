@@ -27,7 +27,6 @@ from backend.services.finance.financial_periods import wants_annual_financials
 from backend.services.market.market_brief import market_follow_up_mode, resolve_market_intent
 from backend.services.chat.question_scope import company_discovery_request, has_financial_subject, has_industry_concept, scoped_request
 from backend.services.chat.industry_context import INDUSTRY_FOCUS, industry_followup, stock_reference_message
-from backend.services.chat.routing_policy import PENDING_AXIS_CHOICES
 from backend.services.chat.scope_guard import (
     has_narrow_theme_subtopic,
     is_everyday_theme_false_positive,
@@ -344,16 +343,33 @@ def _resolve_theme_explore_batch(
 
 
 def resolve_catalog_theme_explore(
-    theme_id: str, message: str, current_context: Dict[str, Any],
+    theme_id: str,
+    message: str,
+    current_context: Dict[str, Any],
+    *,
+    theme_rationale: str = "",
 ) -> Dict[str, Any]:
-    context = {**current_context, "pendingAction": None, INDUSTRY_FOCUS: None, PENDING_AXIS_CHOICES: None}
+    """Public entry point for AI-matched core catalog theme exploration."""
+    next_context = dict(current_context)
+    next_context["pendingAction"] = None
+    next_context["pendingAxisChoices"] = None
+    next_context[INDUSTRY_FOCUS] = None
+    topic_switched = bool(current_context.get("themeId") and current_context.get("themeId") != theme_id)
     result = _resolve_theme_explore_batch(
-        theme_id=theme_id, msg_lower=message.lower(), current_context=current_context, next_context=context,
+        theme_id=theme_id,
+        msg_lower=(message or "").strip().lower(),
+        current_context=current_context,
+        next_context=next_context,
         is_follow_up=False,
-        topic_switched=bool(current_context.get("themeId") and current_context["themeId"] != theme_id),
-        preferred_canvas_tab="overview", is_canvas_explicit=False,
+        topic_switched=topic_switched,
+        preferred_canvas_tab="overview",
+        is_canvas_explicit=False,
     )
-    return {**result, "effectiveMessage": message}
+    result["responseMode"] = ""
+    result["effectiveMessage"] = (message or "").strip()
+    if theme_rationale:
+        result["themeRationale"] = theme_rationale
+    return result
 
 
 def _ensure_dynamic_company(cid: str, name: str, ticker: str, market: str = "KOSPI") -> Dict[str, Any]:
@@ -545,40 +561,71 @@ def _scope_notice(
     return res
 
 
-def _accept_industry_offer(message: str, context: Dict[str, Any], pending: Dict[str, Any]) -> Dict[str, Any]:
-    discovery = {
-        "topic": str(pending["topic"]),
-        "listedOnly": bool(pending.get("listedOnly", True)),
-        "role": str(pending.get("role") or "direct"),
+def _pending_discovery_payload(pending_action: Dict[str, Any]) -> Dict[str, Any]:
+    discovery_req: Dict[str, Any] = {
+        "topic": str(pending_action["topic"]),
+        "listedOnly": bool(pending_action.get("listedOnly", True)),
+        "role": str(pending_action.get("role") or "direct"),
     }
-    if pending.get("explicitRole"):
-        discovery["explicitRole"] = True
-    if isinstance(pending.get("searchHints"), list):
-        discovery["searchHints"] = list(pending["searchHints"])
-    return {
-        **_scope_notice(context, "industry_discovery"),
-        "industryDiscovery": discovery,
-        "originalMessage": message,
-        "effectiveMessage": str(pending.get("effectiveMessage") or f"{pending['topic']} 관련 기업 알려줘"),
-    }
+    if pending_action.get("explicitRole"):
+        discovery_req["explicitRole"] = True
+    if pending_action.get("searchHints"):
+        discovery_req["searchHints"] = list(pending_action["searchHints"])
+    return discovery_req
 
 
 def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, Any]:
     raw_msg = (message or "").strip()
+    pending_action = current_context.get("pendingAction")
+    if (
+        isinstance(pending_action, dict)
+        and pending_action.get("type") == "discover_industry"
+        and pending_action.get("topic")
+        and pending_action.get("effectiveMessage")
+        and " ".join(raw_msg.split()) == " ".join(str(pending_action["effectiveMessage"]).split())
+    ):
+        effective_msg = str(pending_action["effectiveMessage"])
+        return {
+            **_scope_notice(current_context, "industry_discovery"),
+            "industryDiscovery": _pending_discovery_payload(pending_action),
+            "originalMessage": raw_msg,
+            "effectiveMessage": effective_msg,
+        }
+    axis_choices = current_context.get("pendingAxisChoices") or []
+    if isinstance(axis_choices, list) and raw_msg:
+        raw_norm = " ".join(raw_msg.split()).casefold()
+        for axis in axis_choices:
+            if not isinstance(axis, dict) or not axis.get("topic"):
+                continue
+            candidates = {
+                " ".join(str(axis.get(key) or "").split()).casefold()
+                for key in ("effectiveMessage", "label", "topic")
+                if axis.get(key)
+            }
+            if raw_norm in candidates:
+                discovery_req: Dict[str, Any] = {
+                    "topic": str(axis["topic"]).strip(),
+                    "role": str(axis.get("role") or "direct"),
+                    "listedOnly": bool(axis.get("listedOnly", True)),
+                    "inferredByLlm": True,
+                }
+                if axis.get("searchHints"):
+                    discovery_req["searchHints"] = list(axis["searchHints"])
+                if axis.get("themeRationale"):
+                    discovery_req["themeRationale"] = str(axis["themeRationale"])
+                effective_msg = str(axis.get("effectiveMessage") or raw_msg)
+                resolved = _scope_notice(current_context, "industry_discovery")
+                resolved["nextContext"]["pendingAxisChoices"] = None
+                return {
+                    **resolved,
+                    "industryDiscovery": discovery_req,
+                    "originalMessage": raw_msg,
+                    "effectiveMessage": effective_msg,
+                }
     effective, notice = scoped_request(raw_msg)
     if notice:
         mentioned = _match_companies_in_message(raw_msg)
         return _scope_notice(current_context, notice, mentioned_company=mentioned[0] if mentioned else None)
-    for axis in current_context.get(PENDING_AXIS_CHOICES) or ():
-        if isinstance(axis, dict) and axis.get("topic") and effective in (axis.get("effectiveMessage"), axis.get("label")):
-            request = {key: axis[key] for key in ("topic", "role", "listedOnly", "searchHints")}
-            return {**_scope_notice(current_context, "industry_discovery"),
-                    "industryDiscovery": {**request, "acceptedAxis": True},
-                    "effectiveMessage": axis["effectiveMessage"]}
-    pending = current_context.get("pendingAction")
-    if (isinstance(pending, dict) and pending.get("type") == "discover_industry" and pending.get("topic")
-            and effective == pending.get("effectiveMessage")):
-        return _accept_industry_offer(raw_msg, current_context, pending)
     discovery = company_discovery_request(effective)
     if discovery and any(discovery.get(key) for key in ("explicitRole", "region", "limit")):
         return {**_scope_notice(current_context, "industry_discovery"),
@@ -619,8 +666,9 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
 
     pending_action = current_context.get("pendingAction")
     next_context = dict(current_context)
-    # Always consume/clear pendingAction on the next turn so stale proposals never resurrect
+    # Always consume/clear pendingAction and pendingAxisChoices on the next turn so stale proposals never resurrect
     next_context["pendingAction"] = None
+    next_context["pendingAxisChoices"] = None
 
     if wants_company_roles(msg) and current_context.get('companyIds') and not re.search(r"어떻게\s*달라|차이|비교", msg):
         # Reorganize the companies the user already saw; do not select a peer
@@ -764,7 +812,16 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
             if pending_type == "discover_industry" and pending_action.get("topic") and (
                 is_accepted or _is_unscoped_related_stock_request(msg_lower)
             ):
-                return _accept_industry_offer(msg, next_context, pending_action)
+                effective_msg = str(
+                    pending_action.get("effectiveMessage")
+                    or f"{pending_action['topic']} 관련 기업 알려줘"
+                )
+                return {
+                    **_scope_notice(next_context, "industry_discovery"),
+                    "industryDiscovery": _pending_discovery_payload(pending_action),
+                    "originalMessage": msg,
+                    "effectiveMessage": effective_msg,
+                }
             if pending_type in {"analyze_company", "concept_followup"} and pending_action.get("effectiveMessage") and msg_norm in _PENDING_ACCEPTANCE_PHRASES:
                 effective_msg = str(pending_action["effectiveMessage"])
                 res = _resolve_context(effective_msg, {**next_context, "pendingAction": None})
@@ -838,7 +895,14 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
             )
         )
     if not matched_companies and discovery and not catalog_scope:
-        return {**_scope_notice(current_context, "industry_discovery"), "industryDiscovery": discovery}
+        if discovery.get("bareStockQuery"):
+            external = _try_resolve_external_krx_stock(msg, msg_intent_lower)
+            if external:
+                matched_companies = external
+            else:
+                return {**_scope_notice(current_context, "industry_discovery"), "industryDiscovery": discovery}
+        else:
+            return {**_scope_notice(current_context, "industry_discovery"), "industryDiscovery": discovery}
 
     # Check if user asked a broad theme discovery question BEFORE external stock regex
     is_broad_theme_query = (
@@ -940,33 +1004,35 @@ def _resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str,
         re.search(r"(?:미치|주|미칠)\s*(?:는|는지|을)?\s*영향|영향(?:을|이|은|은요)?\s*(?:줘|줄|있|뭐|어때)|어떤\s*영향", msg_intent_lower)
     )
     general_financial_question = (
-        financial_subject and not real_context_ids and not contextual_question and not matched_theme and not discovery
-        and bool(re.search(r"왜|원리|의미|무엇|뭐|뭘|어떻게|차이|영향|요건|기준|뜻|개념|설명", msg_intent_lower))
+        financial_subject
+        and not real_context_ids
+        and not contextual_question
+        and not matched_theme
+        and not discovery
+        and bool(re.search(r"왜|원리|의미|무엇|뭐|뭘|어떻게|어디|차이|비교|영향|요건|기준|뜻|개념|알려|설명", msg_intent_lower))
         and not re.search(r"관련주|대표주|테마주|수혜주|대장주|상장사|상장기업|종목\s*(?:추천|알려|찾아)", msg_intent_lower)
-        and not has_quote_request
-        and (not has_stock_target_keyword or has_financial_subject(
-            re.sub(r"주식|종목|증권", "", msg_intent_lower)
-        ))
     )
     is_concept_query = (
         not matched_companies
         and not is_broad_theme_query
         and not is_greeting_or_meta
         and not is_summary_keyword
-        and (general_financial_question or not has_stock_target_keyword)
         and not is_broad_theme_selection
         and "테마" not in msg_intent_lower
         and (
             general_financial_question
-            or is_concept_deep_dive
-            or concept_follow_up
-            or concept_example_request
-            or (len(matched_glossary) >= 2 and (has_concept_comparison_cue or has_definition_cue))
-            or (len(matched_glossary) == 1 and (has_definition_cue or msg.endswith("?")))
-            or (has_general_term_pattern and (financial_subject or industry_subject or matched_theme)
-                and not _is_follow_up_explore_query(msg_intent_lower, current_context))
-            or (financial_subject and not real_context_ids and not contextual_question
-                and not matched_theme and bool(re.search(r"왜|원리|의미|무엇|뭐", msg_intent_lower)))
+            or (
+                not has_stock_target_keyword
+                and (
+                    is_concept_deep_dive
+                    or concept_follow_up
+                    or concept_example_request
+                    or (len(matched_glossary) >= 2 and (has_concept_comparison_cue or has_definition_cue))
+                    or (len(matched_glossary) == 1 and (has_definition_cue or msg.endswith("?")))
+                    or (has_general_term_pattern and (financial_subject or industry_subject or matched_theme)
+                        and not _is_follow_up_explore_query(msg_intent_lower, current_context))
+                )
+            )
         )
     ) or industry_impact
 

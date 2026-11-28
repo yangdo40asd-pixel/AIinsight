@@ -16,7 +16,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.response_prompt import build_chat_messages, build_evidence_prompt
-from backend.llm.turn_output import read_industry_companies_detailed, read_news_sections, split_decisions
+from backend.llm.turn_output import read_news_sections, split_decisions
 
 try:
     import httpx
@@ -57,27 +57,23 @@ async def generate_groq_response(
     )
     chat_messages = build_chat_messages(user_message, intent, topic_switched, evidence, history)
 
-    if evidence.get("intentRouting"):
-        max_tokens = 480
-    elif any(evidence.get(key) for key in ("turnPlanning", "topicPlanning", "topicExpand")):
-        max_tokens = 320
-    else:
-        max_tokens = 2048
-
     provider_errors = []
     for model in candidate_models:
+        is_intent_routing = bool(evidence.get("intentRouting"))
+        is_compact_json = bool(
+            evidence.get("turnPlanning") or evidence.get("topicPlanning") or evidence.get("topicExpand")
+        )
         payload = {
             "model": model,
             "messages": chat_messages,
             "temperature": 0.15,
-            "max_tokens": max_tokens,
+            "max_tokens": 480 if is_intent_routing else (320 if is_compact_json else 2048),
         }
-        if evidence.get("intentRouting"):
-            payload['response_format'] = {'type': 'json_object'}
-        if intent in {'concept', 'turn_plan', 'intent_route', 'topic_expand', 'industry_discovery', 'industry_narrative'} and model in {'openai/gpt-oss-20b', 'openai/gpt-oss-120b'}:
-            # Definitions do not need a long reasoning budget. Keep the same
-            # output limit and validation; do not send unsupported options to
-            # unrelated fallback models.
+        if intent in {
+            'concept', 'turn_plan', 'intent_route', 'casual_bridge', 'topic_expand',
+            'industry_discovery', 'industry_narrative',
+        } and model in {'openai/gpt-oss-20b', 'openai/gpt-oss-120b'}:
+            # Structured routing/expansion and definitions do not need a long reasoning budget.
             payload['reasoning_effort'] = 'low'
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -137,12 +133,8 @@ async def generate_groq_response(
                     findings = validate_generated_answer(text, evidence, decisions=decisions)
                 if findings:
                     logger.warning('Groq answer rejected: intent=%s findings=%s', intent, findings)
-                    rejected = []
-                    if request := evidence.get("industryDiscovery"):
-                        _, _, rejected = read_industry_companies_detailed(text, request)
                     return {"text": "", "model": model, "mode": "validation_rejected",
-                            "validationErrors": findings,
-                            **({"industryRejections": [{**item, "provider": "groq"} for item in rejected]} if rejected else {})}
+                            "validationErrors": findings}
                 return {"text": text, "model": model, "mode": "groq",
                         **({"decisions": decisions} if decisions else {})}
         except urllib.error.HTTPError as exc:

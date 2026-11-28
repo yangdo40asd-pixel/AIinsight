@@ -46,7 +46,6 @@ def format_empty_discovery(
     *,
     action: str | None = None,
     event: bool = False,
-    queried_terms: tuple[str, ...] = (),
 ) -> tuple[str, list[dict[str, str]]]:
     """Distinguish provider failures, strict filter rejections, and zero-evidence results."""
     topic = request["topic"]
@@ -58,7 +57,7 @@ def format_empty_discovery(
         diag.krx_status == "unavailable"
         or (diag.filings_requested > 0 and diag.filings_read == 0)
     ):
-        missing = "거래소 상장법인 목록을" if diag.krx_status == "unavailable" else "일부 기업의 사업 공시를"
+        missing = "거래소 상장법인 목록을" if diag.krx_status == "unavailable" else "사업 공시를"
         answer = (
             f"이번 조회에서 {missing} 확인하지 못했어요. "
             f"확보한 자료만으로는 ‘{topic}’ 조건에 맞는 상장사를 특정하기 어려워요."
@@ -126,15 +125,26 @@ def format_empty_discovery(
         f"{request['region']} 기업은" if request.get("region") else "기업은"
     )
     buyer = f"{request['buyer']}에 공급되는 " if request.get("buyer") else ""
-    answer = f"이번에 조회한 자료에서 ‘{buyer}{topic}’ {operation} {entity} 찾지 못했어요."
-    if rationale := request.get("themeRationale"):
-        answer = f"{rationale}\n\n{answer}"
-    if queried_terms:
-        search_labels = ", ".join(queried_terms[:3])
-        answer += f" ‘{search_labels}’ 표현도 검색에 사용했어요."
-    if axes := request.get("altAxes"):
-        topics = ", ".join(axis["topic"] for axis in axes[:2])
-        answer += f" 이어서 {topics} 분야도 확인할 수 있어요."
+    parts = [f"이번에 조회한 자료에서 ‘{buyer}{topic}’ {operation} {entity} 찾지 못했어요."]
+    rationale = str(request.get("themeRationale") or "").strip()
+    hints = [str(h).strip() for h in (request.get("searchHints") or ()) if str(h).strip()]
+    alt_axes = [
+        str(axis.get("topic") or "").strip()
+        for axis in (request.get("altAxes") or ())
+        if isinstance(axis, dict) and str(axis.get("topic") or "").strip()
+    ]
+    if rationale:
+        parts.append(rationale)
+    if hints:
+        parts.append(
+            f"거래소 주요제품·공시·뉴스에서 {', '.join(hints[:5])} 중심으로 교차 확인했으나 "
+            "요청 조건에 직접 부합하는 사업 근거가 충분한 상장사를 확정하지 못했습니다."
+        )
+    if alt_axes:
+        parts.append(
+            f"대신 관련성이 높은 {', '.join(alt_axes[:2])} 분야로 범위를 옮겨 바로 이어서 살펴보실 수 있어요."
+        )
+    answer = " ".join(parts)
     if role != "direct" and not request.get("ownProduction"):
         suggestions.append({
             "id": "broaden-topic-role",

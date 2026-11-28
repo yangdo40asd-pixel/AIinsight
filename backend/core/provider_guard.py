@@ -1,51 +1,52 @@
-"""Turn-scoped per-provider rate-limit guard to prevent repeated 429 bursts within a single turn."""
+"""Turn-scoped rate-limit cooldown guard for external LLM/search providers (`backend/core/provider_guard.py`).
+
+Placed in `backend/core/` so both `backend/llm` and `backend/adapters` can share the
+exact same per-turn cooldown without violating layer dependency rules.
+Uses `ContextVar` so cooldowns never leak across different user turns or unit tests.
+"""
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
+import time
+from typing import Dict, Optional
 
 
-_DEFAULT_COOLDOWN_SECONDS = 15.0
-_MIN_COOLDOWN_SECONDS = 5.0
-_MAX_COOLDOWN_SECONDS = 45.0
+_DEFAULT_COOLDOWN_SECONDS = 25.0
+_MAX_COOLDOWN_SECONDS = 60.0
 
-_TURN_COOLDOWNS: ContextVar[dict[str, float] | None] = ContextVar("llm_turn_cooldowns", default=None)
-
-
-def reset_turn_cooldowns() -> Token[dict[str, float] | None]:
-    return _TURN_COOLDOWNS.set({})
+_turn_cooldowns: ContextVar[Optional[Dict[str, float]]] = ContextVar(
+    "aiinsight_provider_cooldowns",
+    default=None,
+)
 
 
-def restore_turn_cooldowns(token: Token[dict[str, float] | None]) -> None:
-    _TURN_COOLDOWNS.reset(token)
+def reset_turn_cooldowns() -> Token[Optional[Dict[str, float]]]:
+    """Start a fresh per-turn rate-limit cooldown table."""
+    return _turn_cooldowns.set({})
 
 
-def _parse_retry_after(raw: str | int | float | None) -> float:
-    if raw is None:
-        return _DEFAULT_COOLDOWN_SECONDS
-    try:
-        seconds = float(str(raw).strip())
-    except (TypeError, ValueError):
-        return _DEFAULT_COOLDOWN_SECONDS
-    if seconds <= 0:
-        return _DEFAULT_COOLDOWN_SECONDS
-    return max(_MIN_COOLDOWN_SECONDS, min(_MAX_COOLDOWN_SECONDS, seconds))
+def restore_turn_cooldowns(token: Token[Optional[Dict[str, float]]]) -> None:
+    """Restore previous turn cooldown context."""
+    _turn_cooldowns.reset(token)
 
 
-def record_rate_limit(provider: str, retry_after: str | int | float | None = None) -> float:
-    """Record a 429 cooldown for the current turn if a turn scope is active."""
-    store = _TURN_COOLDOWNS.get()
-    key = (provider or "").strip().lower()
-    if store is None or not key:
+def record_rate_limit(provider: str, retry_after: Optional[float] = None) -> float:
+    """Record a 429 rate-limit for `provider` within the active turn."""
+    table = _turn_cooldowns.get()
+    if table is None:
         return 0.0
-    seconds = _parse_retry_after(retry_after)
-    store[key] = seconds
-    return seconds
+    wait_seconds = _DEFAULT_COOLDOWN_SECONDS
+    if retry_after is not None and retry_after > 0:
+        wait_seconds = min(float(retry_after), _MAX_COOLDOWN_SECONDS)
+    table[provider.casefold()] = time.monotonic() + wait_seconds
+    return wait_seconds
 
 
-def provider_retry_after(provider: str) -> float:
-    """Return the retry hint for a provider already limited in this turn."""
-    store = _TURN_COOLDOWNS.get()
-    key = (provider or "").strip().lower()
-    if store is None or not key:
+def provider_cooldown_remaining(provider: str) -> float:
+    """Return remaining cooldown seconds for `provider` in the active turn, or 0.0."""
+    table = _turn_cooldowns.get()
+    if not table:
         return 0.0
-    return store.get(key, 0.0)
+    until = table.get(provider.casefold(), 0.0)
+    remaining = until - time.monotonic()
+    return round(remaining, 2) if remaining > 0 else 0.0

@@ -1,0 +1,8 @@
+{
+  "name": "테마주 인사이트",
+  "description": "국내 증시 이슈부터 테마 탐색, 기업 실적 비교와 금융 용어까지 질문에 맞춰 근거와 차트로 설명하는 한국어 금융 리서치 앱",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

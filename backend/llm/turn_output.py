@@ -3,76 +3,11 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 
 
 DECISIONS_MARKER = "\n[선택 결과]"
 _TRAILING_DECISIONS = re.compile(r'\s*(?:[\[*`]*선택\s*결과[\]*`:：]*\s*)?(\{\s*"actions"\s*:[^{}]*\})\s*$', re.S)
-
-
-INTENT_ROUTES = (
-    "catalog_theme", "industry_discovery", "financial_concept", "market_summary", "market_brief",
-    "casual_chat", "scope_clarification",
-)
-INTENT_ROLES = ("direct", "manufacturing", "development", "supply", "release")
-CATALOG_INTENT_IDS = ("semiconductor", "robotics", "secondary-battery", "power-infra")
-_INTENT_TOPIC = re.compile(r"[가-힣A-Za-z0-9][가-힣A-Za-z0-9 ·&+()/.-]{0,39}")
-_INTENT_FORBIDDEN = re.compile(r"(?<!\d)\d{6}(?!\d)|추천|매수|매도|수혜주|대장주|테마주|관련주|목표가|급등")
-_RATIONALE_FORBIDDEN = re.compile(
-    r"(?<!\d)\d{6}(?!\d)|\d\s*(?:%|원|배|달러)|매수|매도|목표\s*(?:주가|가)|대장주|수혜주|관련주|https?://"
-)
-_GENERIC_ANCHORS = {"회사", "기업", "업체", "사업", "종목", "주식", "관련", "상장사", "추천", "알려줘", "요즘", "최근"}
-
-
-def intent_anchor_in_question(question: str, anchor: str) -> bool:
-    words = re.findall(r"[가-힣A-Za-z0-9]{2,}", anchor)
-    return bool(anchor and len(anchor) <= 32 and anchor.casefold() in " ".join(question.split()).casefold()
-                and any(word not in _GENERIC_ANCHORS for word in words))
-
-
-def clean_intent_topic(topic: str) -> str:
-    return " ".join(topic.strip().strip("\"'“”‘’").split())
-
-
-def _valid_intent_topic(topic: object) -> bool:
-    return (isinstance(topic, str) and bool(_INTENT_TOPIC.fullmatch(clean_intent_topic(topic)))
-            and not _INTENT_FORBIDDEN.search(topic))
-
-
-def _valid_intent_hints(hints: object) -> bool:
-    return isinstance(hints, list) and len(hints) <= 5 and all(isinstance(hint, str) and len(hint) <= 40 for hint in hints)
-
-
-def validate_intent_route(text: str, *, question: str = "") -> list[str]:
-    decision = read_json(text)
-    route = decision.get("route")
-    if route not in INTENT_ROUTES:
-        return ["invalid_intent_route"]
-    rationale = decision.get("themeRationale", "")
-    if (not isinstance(rationale, str) or len(rationale) > 240 or _RATIONALE_FORBIDDEN.search(rationale)
-            or any(char in rationale for char in "<>\r\n")):
-        return ["invalid_intent_rationale"]
-    anchor = decision.get("anchorSpan", "")
-    if not isinstance(anchor, str) or len(anchor) > 32:
-        return ["invalid_intent_anchor"]
-    if anchor and question and not intent_anchor_in_question(question, " ".join(anchor.split())):
-        return ["ungrounded_intent_anchor"]
-    if route == "catalog_theme":
-        if decision.get("catalogThemeId") not in CATALOG_INTENT_IDS or not anchor.strip():
-            return ["invalid_intent_catalog_theme"]
-    if route == "industry_discovery":
-        if not _valid_intent_topic(decision.get("topic")):
-            return ["invalid_intent_topic"]
-        if decision.get("role") not in INTENT_ROLES:
-            return ["invalid_intent_role"]
-        if not _valid_intent_hints(decision.get("searchHints", [])):
-            return ["invalid_intent_hints"]
-        axes = decision.get("altAxes", [])
-        if not isinstance(axes, list) or len(axes) > 2 or any(
-            not isinstance(axis, dict) or not _valid_intent_topic(axis.get("topic"))
-            or not _valid_intent_hints(axis.get("searchHints", [])) for axis in axes
-        ):
-            return ["invalid_intent_axes"]
-    return []
 
 
 def read_json(text: str) -> dict:
@@ -116,10 +51,9 @@ _PERFORMED = (
     r"\s*중(?:이(?:다|며|고|라)|입니다|(?=\W|$))|(?:을|를)?\s*(?:시작|개시)했)"
 )
 _PRODUCTION_BUSINESS = r"\s*(?:(?:을|를)\s*주(?:요|된)\s*사업으로|사업(?:을|으로))\s*(?:영위|하고)"
-_MAKING_SERIES = r"(?:제조|생산|양산)(?:\s*(?:·|/|및)\s*(?:제조|생산|양산))?"
 _ACTION_CLAIM = {
     "manufacturing": re.compile(
-        rf"^{_MAKING_SERIES}(?:\s*(?:[·및]\s*)?(?:판매|공급|유통))?(?:{_PERFORMED}|{_PRODUCTION_BUSINESS}|(?:해|하여)\s*(?:판매|공급){_PERFORMED}|입니다|이다)"
+        rf"^(?:제조|생산|양산)(?:\s*(?:[·및]\s*)?(?:판매|공급|유통))?(?:{_PERFORMED}|{_PRODUCTION_BUSINESS}|(?:해|하여)\s*(?:판매|공급){_PERFORMED}|입니다|이다)"
         r"|^만들(?:고|며|어|었|었다|어\s*(?:판매|공급|내|오|왔))|^만든다|^만듭니다"
     ),
     "development": re.compile(rf"^(?:개발|운영){_PERFORMED}"),
@@ -130,7 +64,9 @@ _ACTION_CLAIM = {
     "business": re.compile(
         rf"^(?:사업(?:을|를|으로)?\s*(?:영위|전개|운영|확대|수행)|주(?:요|력)\s*사업으로\s*(?:영위|전개|하)|"
         rf"(?:수주|수출)(?:을|를)?\s*(?:확대|달성|이어가|기록)|수주{_PERFORMED}|수출{_PERFORMED}|"
-        rf"제조|생산|양산|개발|운영|공급|납품)(?:{_PERFORMED}|{_PRODUCTION_BUSINESS}|(?:하며|하고|했|한다|중|이다|입니다))?"
+        rf"(?:서비스|솔루션|시스템|플랫폼)(?:을|를)?\s*(?:제공|운영|구축|공급|개발){_PERFORMED}|"
+        rf"(?:제공|구축|보급|유통)(?:{_PERFORMED}|{_PRODUCTION_BUSINESS}|(?:하며|하고|했|한다|중|이다|입니다))|"
+        rf"(?:제조|생산|양산|개발|운영|공급|납품)(?:{_PERFORMED}|{_PRODUCTION_BUSINESS}|(?:하며|하고|했|한다|중|이다|입니다))?)"
     ),
 }
 _SERVICE_ACTIVITY_CLAIM = {
@@ -143,20 +79,23 @@ _UNCONFIRMED_ACTIVITY = re.compile(
     r"하고\s*싶|(?:사실이|사실은)\s*아니|(?:적이|적은)\s*없|(?:를|을)?\s*(?:중단|보류)했|상용화\s*이전"
 )
 _THIRD_PARTY_ACTIVITY = re.compile(
-    rf"^(?:{_MAKING_SERIES}|개발|운영|공급|납품|출시)(?:\s*[·및]\s*판매)?하(?:는|던|고\s*있는)\s*"
-    r"(?:[가-힣]{0,6})?(?:기업|업체|회사|공장|사업부|법인|조직|곳)(?!\s*(?:입니다\b|이다\b))"
+    r"^(?:제조|생산|양산|개발|운영|공급|납품|출시|제공|구축|보급|유통)(?:\s*[·및]\s*판매)?하(?:는|던|고\s*있는)\s*"
+    r"(?:[가-힣]{0,6})?(?:기업|업체|회사|공장|사업부|법인|조직|곳)(?!\s*(?:입니다|이다|으로서|로서))"
 )
 _ACTION_END = re.compile(r"[,;]|\s(?:이어|한편|이후|또한|다만)\s|(?:있으며|했으며)(?=\s)")
 _ACTIVITY_PREFIX = r"(?:(?:직접|자체|자체적으로|공동으로|대량으로|독자적으로|꾸준히|지속적으로|이미|현재|주로|주력으로)\s+)*"
 _PRODUCT_APPOSITIVE = (
     r"(?:(?:대표|주력|인기|프리미엄|신규)\s*)?"
-    r"(?:완제품|신제품|제품군?|시리즈|브랜드|라인업|모델)"
+    r"(?:완제품|신제품|제품군?|시리즈|브랜드|라인업|모델|서비스|솔루션|시스템|플랫폼|단말기)"
 )
+_DISALLOWED_PRODUCT_OBJECT = r"부품|필터|소재|모듈|원료|배터리|장비|설비|위탁|외주|협력사|자회사|종속회사"
 _DIRECT_PRODUCT = (
+    rf"(?:\((?!(?:{_DISALLOWED_PRODUCT_OBJECT}))[^()]{{1,24}}\))?"
     rf"(?:(?:을|를|도)|의(?=\s*(?:{_PRODUCT_APPOSITIVE}|제조|생산|양산|개발|운영|출시|공급|납품)))?\s*"
-    rf"(?:{_PRODUCT_APPOSITIVE}(?:인|으로|을|를)?\s+(?:(?!(?:부품|필터|소재|모듈|원료|배터리|장비|설비))[가-힣A-Za-z0-9·-]{{2,18}}(?:을|를)\s+)?)?"
+    rf"(?:{_PRODUCT_APPOSITIVE}(?:인|으로|을|를)?\s+(?:(?!(?:{_DISALLOWED_PRODUCT_OBJECT}))[가-힣A-Za-z0-9·-]{{2,18}}(?:을|를)\s+)?)?"
     r"(?:[‘'\"“][^’'\"”]{1,32}[’'\"”](?:\s*등)?(?:을|를)?\s*)?"
-    r"(?:(?:등|및\s+(?!(?:부품|필터|소재|모듈|원료))[가-힣A-Za-z0-9]{2,14})(?:을|를)?\s+)?"
+    rf"(?:(?:등(?:의)?(?:\s+(?:(?:다양한|각종|주요|여러|관련|전반의?)\s+)?(?!(?:{_DISALLOWED_PRODUCT_OBJECT}))[가-힣A-Za-z0-9·]{{2,14}})?|"
+    rf"및\s+(?!(?:{_DISALLOWED_PRODUCT_OBJECT}))[가-힣A-Za-z0-9·]{{2,14}})(?:을|를)?\s+)?"
 )
 _OTHER_ACTOR = re.compile(r"(?<![가-힣A-Za-z0-9])[가-힣A-Za-z0-9·&]{2,30}(?:(?<!하|되|있|없|받|보|쓰)는|은|이|가)\s+")
 _CLAUSE_BREAK = re.compile(r"[!?。…\n]|\.(?=\s|\.|$)")
@@ -186,14 +125,30 @@ def _reported_exposure(article: dict, name: str, topic: re.Pattern[str], quote: 
 def industry_subject_pattern(topic: str) -> re.Pattern[str]:
     """Keep the product qualifiers together and exclude Korean verb endings."""
     terms = [term for term in topic.split() if term not in {"관련", "관련된"}] or topic.split()
-    if len(terms) == 1 and re.fullmatch(r"(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,12}", terms[0]):
-        # KRX writes acronyms against Hangul, but a substring of a Latin word is a different product.
-        return re.compile(rf"(?<![A-Za-z0-9]){re.escape(terms[0])}(?![A-Za-z0-9])", re.I)
     separator = r"[\s·/-]*"
     if len(terms) != len(topic.split()):
         separator += r"(?:(?:관련(?:된)?|전용|기반|공유|관리)\s+)?"
     parts = [re.sub(r"(?<=[가-힣])(?=[가-힣])", lambda _: r"\s*", re.escape(term)) for term in terms]
     return re.compile(r"(?<![가-힣A-Za-z0-9])" + separator.join(parts), re.I)
+
+
+def industry_compound_subject_pattern(topic: str) -> re.Pattern[str]:
+    """Match exact product nouns, Hangul modifier-prefixed compounds, and ASCII tech acronyms next to Hangul."""
+    base = industry_subject_pattern(topic)
+    cleaned = " ".join(term for term in topic.split() if term not in {"관련", "관련된"}).strip()
+    if not cleaned or " " in cleaned or len(cleaned) < 2:
+        return base
+    # ASCII tech/product acronyms (e.g. POS, VAN, PG, PCB, SSD, ERP, KIOSK) often appear
+    # attached to Korean nouns in KRX registries (e.g. '스마트POS', '신용카드VAN', '다층PCB').
+    # Guard only against surrounding ASCII letters/digits so 'POS' never matches 'DEPOSIT'.
+    if re.fullmatch(r"[A-Za-z0-9]{2,12}", cleaned):
+        return re.compile(rf"(?<![A-Za-z0-9]){re.escape(cleaned)}(?![A-Za-z0-9])", re.I)
+    if not re.fullmatch(r"[가-힣]+", cleaned):
+        return base
+    body = base.pattern.removeprefix(r"(?<![가-힣A-Za-z0-9])")
+    # Allow 1-4 Hangul noun modifier characters before the product noun (excluding copula '이' before '라면').
+    copula_guard = r"(?<!이)" if cleaned.startswith("라") else ""
+    return re.compile(rf"(?<![가-힣A-Za-z0-9])(?:[가-힣]{{1,4}})?{copula_guard}{body}", re.I)
 
 
 def discovery_subject_pattern(request: dict) -> re.Pattern[str]:
@@ -283,20 +238,19 @@ def _match_division_bridge_action(
 
 
 _ADNOMINAL_VERB = {
-    "manufacturing": r"(?:제조|생산|양산)(?:\s*[·및]\s*(?:판매|공급))?(?:하는|한)|만드는|만든",
-    "development": r"(?:개발|운영)(?:하는|한)",
-    "supply": r"(?:공급|납품)(?:하는|한)",
-    "release": r"출시(?:하는|한)|선보(?:이는|인)|내놓(?:는|은)",
-    "business": r"(?:제조|생산|양산|개발|운영|공급|납품)(?:하는|한)|만드는|만든",
+    "manufacturing": r"(?:제조|생산|양산)(?:\s*[·및]\s*(?:판매|공급))?(?:하(?:는|던)|한)|만드(?:는|던)|만든",
+    "development": r"(?:개발|운영)(?:하(?:는|던)|한)",
+    "supply": r"(?:공급|납품)(?:하(?:는|던)|한)",
+    "release": r"출시(?:하(?:는|던)|한)|선보(?:이(?:는|던)|인)|내놓(?:는|은)",
+    "business": r"(?:제조|생산|양산|개발|운영|공급|납품|제공|구축|보급|유통)(?:하(?:는|던)|한)|만드(?:는|던)|만든",
 }
 _ADNOMINAL_SERVICE_VERB = {
-    "development": r"개발(?:하는|한)",
-    "operation": r"운영(?:하는|한)",
+    "development": r"개발(?:하(?:는|던)|한)",
+    "operation": r"운영(?:하(?:는|던)|한)",
 }
 _ADNOMINAL_AFTER_DISALLOWED = re.compile(
     r"^\s*(?:의\s*)?(?:부품|필터|모듈|소재|원료|설비|장비|기업|업체|회사|공장|법인|사업부|곳)"
 )
-_ADNOMINAL_OBJECT_BOUNDARY = re.compile(r"[·/]|(?:와|과|및|그리고|또는)\s+")
 
 
 def _adnominal_action_clause(
@@ -323,16 +277,13 @@ def _adnominal_action_clause(
         if own_production and not re.search(r"(?:^|\s)(?:직접|자체(?:적으로)?)\s+", match.group("prefix")):
             continue
         after_verb = _ACTION_END.split(sentence[match.end():], maxsplit=1)[0]
-        if _THIRD_PARTY_ACTIVITY.search(after_verb) or (
-            own_production and re.search(r"위탁|외주|의뢰|맡기|맡겼|대행|협력사|자회사|종속회사", after_verb)
-        ):
+        if own_production and re.search(r"위탁|외주|의뢰|맡기|맡겼|대행|협력사|자회사|종속회사", match.group(0) + after_verb):
             continue
         if _UNCONFIRMED_ACTIVITY.search(after_verb):
             continue
         for target in subject.finditer(after_verb):
             lead = after_verb[:target.start()]
-            if (len(lead) > 22 or _ADNOMINAL_OBJECT_BOUNDARY.search(lead)
-                    or _OTHER_ACTOR.search(lead) or _DISALLOWED_BRIDGE_NOUN.search(lead)):
+            if len(lead) > 22 or _OTHER_ACTOR.search(lead) or _DISALLOWED_BRIDGE_NOUN.search(lead):
                 continue
             tail = after_verb[target.end():]
             if _ADNOMINAL_AFTER_DISALLOWED.match(tail):
@@ -341,7 +292,6 @@ def _adnominal_action_clause(
     return False
 
 
-_DISALLOWED_PRODUCT_OBJECT = r"부품|필터|소재|모듈|원료|배터리|장비|설비|위탁|외주|협력사|자회사|종속회사"
 _BUSINESS_CLAUSE_END = re.compile(r";|\s(?:이어|한편|이후|또한|다만)\s")
 _DISALLOWED_OBJECT_AFTER = re.compile(
     rf"^\s*(?:의\s*)?(?:{_DISALLOWED_PRODUCT_OBJECT})(?:[을를이가은는도의에]|\s|$)"
@@ -355,8 +305,7 @@ _NON_PROVIDER_CLAUSE = re.compile(
     r"관련주|수혜주|테마주|주가|급등|급락|상한가|하한가|목표가|투자의견|강세|약세|상승세|하락세"
 )
 _BUSINESS_PREDICATE = re.compile(
-    r"(?:(?:수주|수출|판매)\s*(?:증가|확대)에\s*(?:힘입어|따라)|"
-    r"사업(?:을|를|으로)?\s*(?:영위|전개|운영|확대|수행|진행|하)|"
+    r"(?:사업(?:을|를|으로)?\s*(?:영위|전개|운영|확대|수행|진행|하)|"
     r"주(?:요|력)\s*(?:사업|제품|품목|분야)(?:으로|로|은|는|이|가)|"
     r"(?:영위|전개|운영|제조|생산|양산|개발|공급|납품|판매|제공|구축|보급|유통|수주|수출|출시|제작|설계|취급|서비스)"
     rf"(?:{_PERFORMED}|{_PRODUCTION_BUSINESS}|(?:하며|하고|했|한다|중|이다|입니다|하는\s*(?:기업|업체|회사|법인|사업자)(?:입니다|이다|으로|로서)))|"
@@ -368,7 +317,7 @@ def _business_predicate_clause(statement: str, subject: re.Pattern[str]) -> bool
     """Structural Korean SOV clause check for general business role (supports comma lists & modifiers)."""
     for target in subject.finditer(statement):
         before = statement[:target.start()]
-        if _OTHER_ACTOR.search(before) or _NON_PROVIDER_CLAUSE.search(before) or _BUSINESS_CLAUSE_END.search(before):
+        if _OTHER_ACTOR.search(before):
             continue
         after = statement[target.end():]
         if _DISALLOWED_OBJECT_AFTER.match(after):
@@ -377,15 +326,13 @@ def _business_predicate_clause(statement: str, subject: re.Pattern[str]) -> bool
         if not clause.strip():
             continue
         if (
-            _NON_PROVIDER_CLAUSE.search(clause)
+            _OTHER_ACTOR.search(clause)
+            or _NON_PROVIDER_CLAUSE.search(clause)
             or _UNCONFIRMED_ACTIVITY.search(clause)
             or _THIRD_PARTY_ACTIVITY.search(clause)
-            or re.search(r"(?:타사|외부\s*업체|협력사|자회사|종속회사)(?:의|에서)", before + clause)
         ):
             continue
-        predicate = _BUSINESS_PREDICATE.search(clause)
-        if (predicate and not _OTHER_ACTOR.search(clause[:predicate.start()])
-                and not _THIRD_PARTY_ACTIVITY.match(clause[predicate.start():])):
+        if _BUSINESS_PREDICATE.search(clause):
             return True
     return False
 
@@ -410,8 +357,6 @@ def _industry_action_clause(
     if not company:
         return False
     statement = sentence[company.end():]
-    if role == "business" and not (buyer or service_activity or own_production):
-        return _business_predicate_clause(statement, subject)
     recipient = (
         rf"(?<![가-힣A-Za-z0-9]){re.escape(buyer)}\s*(?:측\s*)?(?:에게|에)(?=\s|$)(?!\s*(?:따르|의하))\s*"
         if buyer else ""
@@ -446,6 +391,8 @@ def _industry_action_clause(
         if _UNCONFIRMED_ACTIVITY.search(claim) or _THIRD_PARTY_ACTIVITY.match(claim):
             continue
         return True
+    if role == "business" and not buyer and not own_production and not service_activity:
+        return _business_predicate_clause(statement, subject)
     return False
 
 
@@ -493,18 +440,21 @@ def allowed_discovery_roles(request: dict) -> tuple[str, ...]:
     return roles if request.get("explicitRole") else (*roles, "business", "exposure")
 
 
-def _discovery_matching_subjects(request: dict) -> list[tuple[str, re.Pattern[str]]]:
-    topic = request["topic"]
-    subjects = [(topic, discovery_subject_pattern(request))]
-    if (request.get("ownProduction") or request.get("onlyMatching") or request.get("buyer")
-            or request.get("relation") == "event" or request.get("role") not in {"direct", "manufacturing"}
-            or (request.get("role") == "direct" and request.get("explicitRole"))):
-        return subjects
-    terms = request.get("expandedTerms") or ()
-    for term in tuple(dict.fromkeys(term for term in terms if isinstance(term, str) and 1 < len(term.strip()) <= 30))[:6]:
-        if term.casefold() != topic.casefold():
-            subjects.append((term, industry_subject_pattern(term)))
-    return subjects
+def _discovery_matching_subject(request: dict) -> re.Pattern[str]:
+    subject = discovery_subject_pattern(request)
+    expanded_terms = tuple(
+        str(term).strip()
+        for term in (request.get("expandedTerms") or ())
+        if isinstance(term, str) and str(term).strip()
+    )
+    if (
+        not expanded_terms
+        or request.get("ownProduction")
+        or request.get("relation") == "event"
+    ):
+        return subject
+    patterns = [subject.pattern, *(industry_compound_subject_pattern(term).pattern for term in expanded_terms)]
+    return re.compile("(?:" + "|".join(dict.fromkeys(patterns)) + ")", re.I)
 
 
 def read_industry_companies_detailed(text: str, request: dict) -> tuple[list[dict], list[str], list[dict]]:
@@ -515,7 +465,7 @@ def read_industry_companies_detailed(text: str, request: dict) -> tuple[list[dic
 
     articles = {article["id"]: article for article in request["articles"]}
     roles = allowed_discovery_roles(request)
-    subjects = _discovery_matching_subjects(request)
+    subject = _discovery_matching_subject(request)
     buyer = request.get("buyer") or ""
     service_activity = request.get("serviceActivity") or ""
     manufacturer_names = request.get("manufacturerNames", ())
@@ -527,6 +477,7 @@ def read_industry_companies_detailed(text: str, request: dict) -> tuple[list[dic
                                                        for key in ("name", "source", "quote", "role")):
             findings.append("invalid_industry_company")
             rejected.append({
+                "name": str(candidate.get("name") if isinstance(candidate, dict) else "")[:40],
                 "reason": "invalid_industry_company",
             })
             continue
@@ -552,35 +503,31 @@ def read_industry_companies_detailed(text: str, request: dict) -> tuple[list[dic
             if not article:
                 sub_reasons.append("unknown_source")
             if role not in roles:
-                sub_reasons.append("disallowed_role")
+                sub_reasons.append(f"disallowed_role:{role}")
             if not (8 <= len(quote) <= 180):
                 sub_reasons.append("quote_length")
             rejected.append({
-                "name": name if _COMPANY_NAME.fullmatch(name) else "",
-                "role": role if role in _ACTION_CLAIM or role == "exposure" else "",
-                "source": source_id if article else "",
-                "quote": quote[:100] if article and (quote in (article.get("title") or "") or quote in (article.get("excerpt") or "")) else "",
+                "name": name,
+                "role": role,
+                "source": source_id,
+                "quote": quote[:100],
                 "reason": ",".join(sub_reasons) or "unsupported_industry_company",
             })
             continue
-        matched = next(((term, subject) for term, subject in subjects if industry_activity_supported(
+        if not industry_activity_supported(
             article, name, subject, role, quote, buyer=buyer, product=product,
             roster_verified=name in manufacturer_names, service_activity=service_activity,
-        )), None)
-        if not matched:
+        ):
             findings.append("unbound_industry_activity")
             rejected.append({
-                "name": name if _COMPANY_NAME.fullmatch(name) else "",
-                "role": role if role in _ACTION_CLAIM or role == "exposure" else "",
-                "source": source_id if article else "",
-                "quote": quote[:100] if article and (quote in (article.get("title") or "") or quote in (article.get("excerpt") or "")) else "",
+                "name": name,
+                "role": role,
+                "source": source_id,
+                "quote": quote[:100],
                 "reason": "unbound_industry_activity",
             })
             continue
-        matched_term, subject = matched
         company = {"name": name, "source": source_id, "product": product, "role": role, "quote": quote}
-        if matched_term != request["topic"]:
-            company["matchedTerm"] = matched_term
         if role == "development":
             actual_activity = service_activity or next((
                 activity for activity in _SERVICE_ACTIVITY_CLAIM
@@ -704,3 +651,166 @@ def read_news_sections(text: str, evidence: dict) -> tuple[str, dict, list[str]]
         "newsCards": [{"sourceId": source, "summary": summary, "heading": heading} for source, _, summary, heading in paragraphs],
         "newsCoverageNote": " ".join(notes),
     }, []
+
+
+_ALLOWED_INTENT_ROUTES = frozenset({
+    "catalog_theme",
+    "industry_discovery",
+    "financial_concept",
+    "market_summary",
+    "market_brief",
+    "casual_chat",
+    "scope_clarification",
+})
+_ALLOWED_CATALOG_THEMES = frozenset({
+    "semiconductor",
+    "robotics",
+    "secondary-battery",
+    "power-infra",
+})
+_CATALOG_THEME_LABELS = {
+    "semiconductor": "반도체",
+    "robotics": "로봇 자동화",
+    "secondary-battery": "2차전지 배터리",
+    "power-infra": "전력설비 전력망 변압기",
+}
+_ALLOWED_INFERRED_ROLES = frozenset({"direct", "manufacturing", "development", "supply", "release"})
+_INTENT_ROUTE_FORBIDDEN = re.compile(
+    r"(?:(?<!\d)\d{6}(?!\d)|추천|매수|매도|수혜주|대장주|테마주|관련주|상한가|목표가|급등)"
+)
+_RATIONALE_FORBIDDEN = re.compile(
+    r"(?:(?<!\d)\d{6}(?!\d)|매수\s*(?:추천|권장)|매도\s*(?:추천|권장)|목표\s*(?:주가|가)|상한가|급등주|대장주|수혜주)"
+)
+_GENERIC_GROUNDING_STOPWORDS = frozenset({
+    "기업", "회사", "업체", "주식", "종목", "상장사", "상장기업", "관련", "관련된",
+    "지원", "솔루션", "서비스", "산업", "사업", "분야", "업종", "테마", "제품", "기술",
+    "장비", "시스템", "플랫폼", "제조", "생산", "개발", "공급", "운영", "출시", "판매",
+    "국내", "한국", "해외", "미국", "요즘", "최근", "추천", "알려줘", "찾아줘",
+})
+
+
+def _content_tokens(text: str) -> list[str]:
+    raw_tokens = re.findall(r"[가-힣]{2,}|[A-Za-z0-9]{2,}", text or "")
+    tokens: list[str] = []
+    for token in raw_tokens:
+        low = token.casefold()
+        if low in _GENERIC_GROUNDING_STOPWORDS:
+            continue
+        tokens.append(low)
+        # Also keep Korean noun stem when plural/particle suffix is attached (e.g. 자영업자들을 -> 자영업자)
+        stem = re.sub(r"(?:들)?(?:을|를|이|가|은|는|의|에|에서|으로|로|과|와|도|만)$", "", low)
+        if len(stem) >= 2 and stem != low and stem not in _GENERIC_GROUNDING_STOPWORDS:
+            tokens.append(stem)
+    return list(dict.fromkeys(tokens))
+
+
+def is_intent_topic_grounded(question: str, topic: str, anchor_span: str = "") -> bool:
+    """Verify semantic grounding without demanding exact verbatim topic substring.
+
+    Passes when either:
+    1) `anchor_span` quotes a meaningful phrase from `question` (verbatim or >=50% content tokens), OR
+    2) any 2+ char meaningful content token/stem from `topic` appears in `question`.
+    """
+    q_clean = (question or "").strip()
+    if not q_clean:
+        return True
+    q_compact = re.sub(r"\s+", "", q_clean).casefold()
+    q_tokens = set(_content_tokens(q_clean))
+
+    # 1. Explicit anchorSpan quoted from the user's question (enables pure paraphrases like '불 끄는 장비' -> '소방 장비')
+    anchor = (anchor_span or "").strip()
+    if anchor and len(anchor) <= 32:
+        anchor_tokens = _content_tokens(anchor)
+        anchor_compact = re.sub(r"\s+", "", anchor).casefold()
+        if anchor_tokens and anchor_compact in q_compact:
+            return True
+        if anchor_tokens:
+            overlap = sum(1 for tok in anchor_tokens if tok in q_compact or tok in q_tokens)
+            if overlap >= max(1, (len(anchor_tokens) + 1) // 2):
+                return True
+
+    # 2. Content-stem overlap between normalized topic and user's question (e.g. '자영업자 지원' <-> '자영업자들을 돕는')
+    topic_tokens = _content_tokens(topic)
+    if any(tok in q_compact or tok in q_tokens for tok in topic_tokens):
+        return True
+    return False
+
+
+def _validate_rationale(value: Any) -> list[str]:
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str) or len(value.strip()) > 240:
+        return ["invalid_intent_route_rationale"]
+    if _RATIONALE_FORBIDDEN.search(value):
+        return ["forbidden_intent_route_rationale"]
+    return []
+
+
+def _validate_alt_axes(value: Any) -> list[str]:
+    if value is None or value == []:
+        return []
+    if not isinstance(value, list) or len(value) > 2:
+        return ["invalid_intent_route_alt_axes"]
+    for item in value:
+        if not isinstance(item, dict):
+            return ["invalid_intent_route_alt_axes"]
+        axis_topic = item.get("topic")
+        if not isinstance(axis_topic, str) or not 2 <= len(axis_topic.strip()) <= 30:
+            return ["invalid_intent_route_alt_axes"]
+        if _INTENT_ROUTE_FORBIDDEN.search(axis_topic):
+            return ["forbidden_intent_route_alt_axis"]
+        hints = item.get("searchHints", [])
+        if not isinstance(hints, list) or len(hints) > 4 or not all(isinstance(h, str) for h in hints):
+            return ["invalid_intent_route_alt_axes"]
+        label = item.get("label", "")
+        if label is not None and (not isinstance(label, str) or len(label.strip()) > 36):
+            return ["invalid_intent_route_alt_axes"]
+    return []
+
+
+def validate_intent_route(text: str, *, question: str = "") -> list[str]:
+    """Validate structured JSON output from the LLM semantic intent router."""
+    output = read_json(text)
+    if not output:
+        return ["invalid_intent_route_json"]
+    route = output.get("route")
+    if not isinstance(route, str) or route not in _ALLOWED_INTENT_ROUTES:
+        return ["invalid_intent_route"]
+    rationale_err = _validate_rationale(output.get("themeRationale"))
+    if rationale_err:
+        return rationale_err
+    anchor_span = output.get("anchorSpan", "")
+    if anchor_span is not None and not isinstance(anchor_span, str):
+        return ["invalid_intent_route_anchor"]
+
+    if route == "catalog_theme":
+        theme_id = output.get("catalogThemeId")
+        if not isinstance(theme_id, str) or theme_id not in _ALLOWED_CATALOG_THEMES:
+            return ["invalid_intent_route_catalog_theme"]
+        if question and not is_intent_topic_grounded(
+            question, _CATALOG_THEME_LABELS[theme_id], anchor_span or "",
+        ):
+            return ["ungrounded_intent_route_topic"]
+        return []
+
+    if route == "industry_discovery":
+        topic = output.get("topic")
+        if not isinstance(topic, str) or not 1 <= len(topic.strip()) <= 40:
+            return ["invalid_intent_route_topic"]
+        if _INTENT_ROUTE_FORBIDDEN.search(topic):
+            return ["forbidden_intent_route_topic"]
+        role = output.get("role", "direct")
+        if not isinstance(role, str) or role not in _ALLOWED_INFERRED_ROLES:
+            return ["invalid_intent_route_role"]
+        hints = output.get("searchHints", [])
+        if not isinstance(hints, list) or len(hints) > 5 or not all(isinstance(h, str) for h in hints):
+            return ["invalid_intent_route_hints"]
+        alt_err = _validate_alt_axes(output.get("altAxes"))
+        if alt_err:
+            return alt_err
+        if question and not is_intent_topic_grounded(question, topic.strip(), anchor_span or ""):
+            return ["ungrounded_intent_route_topic"]
+    return []
+
+
+

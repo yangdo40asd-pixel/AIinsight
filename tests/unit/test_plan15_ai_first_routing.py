@@ -100,21 +100,21 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
             '{"route":"catalog_theme","anchorSpan":"전기가 부족","catalogThemeId":"bio-healthcare",'
             '"themeRationale":"헬스케어 테마입니다."}'
         )
-        self.assertEqual(validate_intent_route(bad_theme, question=q_power), ["invalid_intent_catalog_theme"])
+        self.assertEqual(validate_intent_route(bad_theme, question=q_power), ["invalid_intent_route_catalog_theme"])
 
         # Ungrounded off-topic catalog match rejected
         off_topic = (
             '{"route":"catalog_theme","anchorSpan":"","catalogThemeId":"semiconductor",'
             '"themeRationale":"반도체 테마입니다."}'
         )
-        self.assertEqual(validate_intent_route(off_topic, question="이모티콘을 두 개 그려줄래?"), ["invalid_intent_catalog_theme"])
+        self.assertEqual(validate_intent_route(off_topic, question="이모티콘을 두 개 그려줄래?"), ["ungrounded_intent_route_topic"])
 
         # Ticker / buy-recommendation inside themeRationale rejected
         bad_rationale = (
             '{"route":"catalog_theme","anchorSpan":"전기가 부족","catalogThemeId":"power-infra",'
             '"themeRationale":"267260 매수 추천합니다."}'
         )
-        self.assertEqual(validate_intent_route(bad_rationale, question=q_power), ["invalid_intent_rationale"])
+        self.assertEqual(validate_intent_route(bad_rationale, question=q_power), ["forbidden_intent_route_rationale"])
 
     def test_industry_discovery_with_rationale_and_alt_axes_validation(self):
         q = "요즘 자영업자들이 힘든거 같은데 자영업자들을 돕는 기업들을 추천해줘"
@@ -137,7 +137,7 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
             '"role":"direct","listedOnly":true,"ownProduction":false,"searchHints":["POS"],'
             '"altAxes":[{"topic":"식자재 수혜주","searchHints":["식자재"],"label":"보기"}]}'
         )
-        self.assertEqual(validate_intent_route(bad_axis, question=q), ["invalid_intent_axes"])
+        self.assertEqual(validate_intent_route(bad_axis, question=q), ["forbidden_intent_route_alt_axis"])
 
         # More than 2 altAxes rejected
         too_many_axes = (
@@ -149,38 +149,47 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
             '{"topic":"창업 지원","searchHints":["프랜차이즈"]}'
             ']}'
         )
-        self.assertEqual(validate_intent_route(too_many_axes, question=q), ["invalid_intent_axes"])
+        self.assertEqual(validate_intent_route(too_many_axes, question=q), ["invalid_intent_route_alt_axes"])
 
-
-    def test_compound_acronyms_evaluative_modifiers_and_partial_dart_coverage(self):
-        from backend.llm.turn_output import industry_subject_pattern
+    def test_ascii_acronym_compound_matching_and_generic_modifier_guard(self):
+        from backend.llm.turn_output import industry_compound_subject_pattern
         from backend.services.chat.discovery_diagnostics import DiscoveryDiagnostics, format_empty_discovery
         from backend.services.chat.question_scope import company_discovery_request
-        from backend.services.chat.topic_expander import decompose_hint_terms
 
-        for term, positive, negative in (
-            ("POS", "스마트POS단말기", "DEPOSIT"),
-            ("VAN", "신용카드VAN", "ADVANCE"),
-            ("PCB", "다층PCB기판", "XPCB1"),
-        ):
-            with self.subTest(term=term):
-                self.assertIsNotNone(industry_subject_pattern(term).search(positive))
-                self.assertIsNone(industry_subject_pattern(term).search(negative))
-        self.assertEqual(decompose_hint_terms(("가정용 보일러", "결제 시스템"), "난방"), ("가정용", "보일러", "결제"))
+        # 1. Evaluative modifier phrases like '살만한 테마주' must NOT become a fake topic
+        self.assertIsNone(
+            company_discovery_request("날씨가 추워졌는데 날씨가 추워졌을때 살만한 테마주를 알려줘")
+        )
+        self.assertIsNone(
+            company_discovery_request("요즘 눈여겨볼 만한 관련주 알려줘")
+        )
+        # Real sector after background stays intact
+        real_bg = company_discovery_request("유가가 올랐는데 항공 관련 상장사 알려줘")
+        self.assertIsNotNone(real_bg)
+        self.assertEqual(real_bg["topic"], "항공")
 
-        for text in ("살만한 테마주", "기온이 내려갈 때 살 만한 테마주 알려줘", "괜찮은 테마주 알려줘"):
-            with self.subTest(text=text):
-                self.assertIsNone(company_discovery_request(text))
+        # 2. ASCII acronyms match Korean-attached KRX registry strings without English false positives
+        pos_pat = industry_compound_subject_pattern("POS")
+        self.assertTrue(pos_pat.search("스마트POS단말기"))
+        self.assertTrue(pos_pat.search("POS 시스템"))
+        self.assertIsNone(pos_pat.search("DEPOSIT"))
 
-        request = {"topic": "산업용 보일러", "role": "direct", "listedOnly": True}
-        diag = DiscoveryDiagnostics(krx_status="available", filings_requested=2, filings_read=1, queries_total=2)
-        answer, suggestions = format_empty_discovery(request, diag)
-        self.assertNotIn("사업 공시를 확인하지 못했어요", answer)
-        self.assertTrue(suggestions)
-        diag.filings_read = 0
-        answer, _ = format_empty_discovery(request, diag)
-        self.assertIn("사업 공시를 확인하지 못했어요", answer)
+        van_pat = industry_compound_subject_pattern("VAN")
+        self.assertTrue(van_pat.search("신용카드VAN서비스"))
+        self.assertIsNone(van_pat.search("ADVANCE"))
 
+        pcb_pat = industry_compound_subject_pattern("PCB")
+        self.assertTrue(pcb_pat.search("다층PCB 제조"))
+        self.assertIsNone(pcb_pat.search("APCBX"))
+
+        # 3. Partial DART misses (7/8 read) should NOT falsely blame DART unavailability
+        req = {"topic": "무인항공기", "role": "manufacturing", "listedOnly": True, "ownProduction": False}
+        partial_diag = DiscoveryDiagnostics(
+            articles_fetched=4, queries_total=2, filings_requested=8, filings_read=7, rejected_by_role=2,
+        )
+        msg, chips = format_empty_discovery(req, partial_diag)
+        self.assertNotIn("공시를 확인하지 못했어요", msg)
+        self.assertTrue(any(c["id"] == "relax-role-filter" for c in chips))
 
     def test_expanded_terms_llm_extraction_and_service_business_verbs(self):
         from backend.llm.turn_output import read_industry_companies_detailed
@@ -264,7 +273,7 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
         from unittest.mock import patch
         from backend.config import gemini_settings
         from backend.llm.industry_narrative import read_industry_narrative
-        from backend.llm.turn_output import industry_activity_supported, industry_subject_pattern
+        from backend.llm.turn_output import industry_activity_supported, industry_compound_subject_pattern
         from backend.services.chat.discovery_diagnostics import DiscoveryDiagnostics, format_empty_discovery
         from backend.services.finance.business_evidence import BusinessDocument, find_official_activity
 
@@ -291,7 +300,7 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
         # Copula / identity predicate also passes structurally
         copula_art = {"title": "", "excerpt": "한국결제는 소상공인 매장 대상 전자결제 및 VAN 대행 서비스를 주력으로 하는 기업입니다."}
         self.assertTrue(industry_activity_supported(
-            copula_art, "한국결제", industry_subject_pattern("VAN"), "business", copula_art["excerpt"],
+            copula_art, "한국결제", industry_compound_subject_pattern("VAN"), "business", copula_art["excerpt"],
         ))
 
         # Safety counterexamples MUST remain blocked (consumer/buyer, parts, partnership, stock-price noise, future)
@@ -305,7 +314,7 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
         for excerpt, name, term in blocked_cases:
             self.assertFalse(
                 industry_activity_supported(
-                    {"title": "", "excerpt": excerpt}, name, industry_subject_pattern(term), "business", excerpt,
+                    {"title": "", "excerpt": excerpt}, name, industry_compound_subject_pattern(term), "business", excerpt,
                 ),
                 msg=f"Must block non-provider claim: {excerpt}",
             )
@@ -358,7 +367,6 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
                 "altAxes": [{"topic": "상업용 식자재 유통"}],
             },
             DiscoveryDiagnostics(queries_total=3, articles_fetched=10),
-            queried_terms=("POS", "키오스크"),
         )
         self.assertIn("인건비와 운영 부담", empty_msg)
         self.assertIn("POS, 키오스크", empty_msg)
@@ -367,3 +375,5 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+

@@ -1,4 +1,3 @@
-import json
 import os
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
@@ -9,36 +8,6 @@ from backend.llm import generation
 
 
 class GenerationProvidersTests(IsolatedAsyncioTestCase):
-    async def test_intent_routing_requests_json_from_both_providers(self):
-        valid_intent = '{"route":"market_brief"}'
-        sent = {}
-
-        def respond(request):
-            body = json.loads(request.content)
-            sent[request.url.host] = body
-            if request.url.host == "generativelanguage.googleapis.com":
-                return httpx.Response(200, json={"candidates": [{"finishReason": "MALFORMED_RESPONSE"}]})
-            return httpx.Response(200, json={"choices": [{
-                "finish_reason": "stop", "message": {"content": valid_intent}
-            }]})
-
-        clients = [httpx.AsyncClient(transport=httpx.MockTransport(respond)) for _ in range(2)]
-        with (
-            patch.dict(os.environ, {
-                "GEMINI_MODEL": "gemini-3.5-flash", "GEMINI_API_KEY": "placeholder",
-                "GROQ_MODEL": "openai/gpt-oss-20b", "GROQ_API_KEY": "placeholder",
-            }),
-            patch("backend.llm.gemini_engine.httpx.AsyncClient", side_effect=clients),
-        ):
-            result = await generation.generate_response("여러 나라의 주요 증시는 어때?", "intent_route", False, {
-                "intentRouting": True,
-            })
-        config = sent["generativelanguage.googleapis.com"]["generationConfig"]
-        self.assertEqual(config["responseMimeType"], "application/json")
-        self.assertEqual(config["thinkingConfig"], {"thinkingLevel": "LOW"})
-        self.assertEqual(sent["api.groq.com"]["response_format"], {"type": "json_object"})
-        self.assertEqual((result["provider"], result["text"]), ("groq", valid_intent))
-
     async def test_gemini_selects_visible_answer_and_does_not_invoke_groq(self):
         def respond(request):
             self.assertEqual(request.url.host, "generativelanguage.googleapis.com")

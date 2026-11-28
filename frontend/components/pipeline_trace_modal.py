@@ -12,7 +12,6 @@ only when the user explicitly clicks the `(i)` button.
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any, Callable, Dict, List, Optional
 
 try:
@@ -84,7 +83,7 @@ def extract_traced_turns(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         turns.append({
             "turnNumber": turn_number,
             "messageId": str(msg.get("id") or f"turn-{turn_number}"),
-            "question": str(msg.get("originalQuestion") or msg.get("question") or ""),
+            "question": str(trace.get("question") or msg.get("originalQuestion") or msg.get("question") or ""),
             "trace": trace,
         })
     return turns
@@ -100,8 +99,7 @@ def latest_trace_status(messages: List[Dict[str, Any]]) -> str:
 
 def build_trace_export_json(trace: Dict[str, Any]) -> str:
     """Serialize a sanitized turn trace to indented UTF-8 JSON for clipboard copy."""
-    fields = ("intent", "responseMode", "overallStatus", "totalMs", "issues", "steps")
-    return json.dumps({key: trace[key] for key in fields if key in trace}, ensure_ascii=False, indent=2)
+    return json.dumps(trace, ensure_ascii=False, indent=2)
 
 
 class PipelineTraceModalController:
@@ -117,20 +115,19 @@ class PipelineTraceModalController:
         if ui is not None:
             self.dialog = ui.dialog()
             with self.dialog, ui.card().classes(
-                "w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] p-0 gap-0 flex flex-col flex-nowrap no-wrap "
-                "bg-slate-50 rounded-2xl overflow-hidden"
+                "w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] p-0 gap-0 flex flex-col flex-nowrap no-wrap bg-slate-50 rounded-2xl overflow-hidden"
             ):
                 with ui.row().classes(
                     "w-full px-5 py-3.5 bg-slate-900 text-white items-center justify-between border-b border-slate-800 shrink-0 no-wrap"
                 ):
-                    with ui.row().classes("items-center gap-2.5"):
+                    with ui.row().classes("items-center gap-2.5 no-wrap"):
                         ui.icon("account_tree", size="20px").classes("text-teal-400")
                         ui.label("실행 흐름 · 오류 진단").classes("text-sm sm:text-base font-bold")
                     ui.button("닫기", icon="close", on_click=self.dialog.close).props(
                         "flat dense no-caps color=white"
                     )
                 self.body_box = ui.column().classes(
-                    "w-full flex-1 min-h-0 flex-nowrap overflow-y-auto overflow-x-hidden p-4 sm:p-5 gap-3"
+                    "w-full flex-1 min-h-0 flex-nowrap overflow-y-auto overflow-x-hidden p-4 sm:p-5 gap-3 bg-slate-50"
                 )
 
     def render_floating_trigger(self) -> None:
@@ -152,7 +149,7 @@ class PipelineTraceModalController:
                 btn = ui.button(
                     icon="info_outline",
                     on_click=self.open_modal,
-                ).props('flat round aria-label="실행 흐름과 오류 진단"').classes(
+                ).props("flat round").classes(
                     "w-10 h-10 rounded-full bg-white/95 border border-slate-300 shadow-md "
                     "text-slate-600 hover:text-[#008e96] hover:border-[#008e96] hover:bg-teal-50/70 transition-all"
                 )
@@ -178,37 +175,33 @@ class PipelineTraceModalController:
             self.selected_index = index
         self._render_body(turns)
 
-    async def _copy_trace_json(self, trace: Dict[str, Any]) -> None:
+    def _copy_trace_json(self, trace: Dict[str, Any]) -> None:
         if ui is None:
             return
         payload = json.dumps(build_trace_export_json(trace))
-        try:
-            copied = await ui.run_javascript(
-                f"navigator.clipboard ? navigator.clipboard.writeText({payload}).then(() => true, () => false) : false",
-                timeout=3,
-            )
-        except TimeoutError:
-            copied = False
-        if copied:
-            ui.notify("실행 흐름 진단 JSON을 복사했어요.", type="positive")
-        else:
-            ui.notify("브라우저에서 클립보드 복사가 허용되지 않았어요.", type="warning")
+        ui.run_javascript(f"navigator.clipboard && navigator.clipboard.writeText({payload})")
+        ui.notify("실행 흐름 진단 JSON을 복사했어요.", type="positive")
 
     def _render_body(self, turns: List[Dict[str, Any]]) -> None:
         if ui is None or self.body_box is None:
             return
         self.body_box.clear()
         try:
-            self._render_body_content(turns)
-        except (AttributeError, KeyError, TypeError, ValueError) as exc:
-            logging.getLogger(__name__).warning("Unable to render execution trace: %s", type(exc).__name__)
+            self._render_body_inner(turns)
+        except Exception as exc:  # pragma: no cover - defensive UI guard
             self.body_box.clear()
             with self.body_box:
-                ui.label("실행 흐름을 표시하지 못했어요. 다른 질문의 진단을 다시 열어 보세요.").classes(
-                    "w-full p-4 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800"
-                )
+                with ui.column().classes(
+                    "w-full p-4 rounded-xl bg-rose-50 border border-rose-200 gap-1"
+                ):
+                    ui.label("실행 흐름 진단 화면을 표시하는 중 오류가 발생했어요.").classes(
+                        "text-xs font-bold text-rose-800"
+                    )
+                    ui.label(f"{type(exc).__name__}: {exc}").classes(
+                        "text-[11px] font-mono text-rose-700 break-all"
+                    )
 
-    def _render_body_content(self, turns: List[Dict[str, Any]]) -> None:
+    def _render_body_inner(self, turns: List[Dict[str, Any]]) -> None:
         with self.body_box:
             if not turns:
                 with ui.column().classes(
@@ -274,8 +267,10 @@ class PipelineTraceModalController:
                         "text-xs font-semibold text-slate-700 border-slate-300 hover:bg-slate-100 px-2.5 py-1 rounded-lg"
                     )
 
-                if active_turn["question"]:
-                    ui.label(f"입력 질문: {active_turn['question']}").classes("text-xs font-bold text-slate-800")
+                ui.label(f"입력 질문: {trace.get('question', '')}").classes("text-xs font-bold text-slate-800")
+                effective_q = str(trace.get("effectiveQuestion") or "")
+                if effective_q and effective_q != str(trace.get("question") or ""):
+                    ui.label(f"해석된 질문: {effective_q}").classes("text-xs text-[#008e96] font-medium")
 
             # Highlighted issue list
             issues = trace.get("issues") or []
@@ -334,9 +329,11 @@ class PipelineTraceModalController:
                             with ui.expansion("상세 데이터 보기").props("dense").classes(
                                 "w-full text-[11px] text-slate-600 bg-slate-50/80 rounded-lg border border-slate-200/80"
                             ):
-                                ui.label(json.dumps(detail, ensure_ascii=False, indent=2)).classes(
-                                    "w-full whitespace-pre-wrap break-all rounded-lg bg-slate-900 p-3 "
-                                    "font-mono text-[11px] text-slate-100"
+                                ui.label(
+                                    json.dumps(detail, ensure_ascii=False, indent=2)
+                                ).classes(
+                                    "w-full font-mono text-[11px] whitespace-pre-wrap break-all "
+                                    "bg-slate-900 text-slate-100 p-3 rounded-lg"
                                 )
 
                     if idx < len(steps) - 1:

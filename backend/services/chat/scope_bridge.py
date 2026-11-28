@@ -215,9 +215,13 @@ def build_scope_bridge(
             category,
         )
 
+    if category == "casual_chat":
+        return ScopeBridgePlan(text="그런 날도 있죠.", category=category)
+
     # Classic structured task categories (preserved for backward compatibility)
     guidance = {
         "writing": "소설이나 가사 같은 창작 글은 이 서비스의 지원 범위 밖이에요.",
+        "visual": "그림이나 이미지 제작은 이 서비스에서 할 수 없어요.",
         "coding": "코드 작성이나 디버깅은 이 서비스의 지원 범위 밖이에요.",
         "cooking": "레시피와 조리법은 이 서비스의 지원 범위 밖이에요.",
         "dining": "식사 메뉴나 맛집 추천은 이 서비스의 지원 범위 밖이에요.",

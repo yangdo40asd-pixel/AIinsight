@@ -14,6 +14,7 @@ from backend.services.chat.scope_guard import (
 
 SCOPE_NOTICES = {
     "out_of_scope": "이 요청은 테마주 인사이트의 지원 범위 밖이에요.",
+    "intent_unavailable": "지금은 질문을 해석하지 못했어요. 잠시 후 같은 질문을 다시 보내주세요.",
     "scope_clarification": "증시, 상장사, 산업 테마 중 어떤 관점으로 살펴볼까요? 궁금한 금융 용어나 지표를 말씀해 주셔도 돼요.",
 }
 
@@ -22,6 +23,8 @@ SCOPE_NOTICES = {
 _GENERAL_TASK = re.compile(
     r"(?P<writing>(?:소설|시조|동화|가사|(?<!\w)시)\s*(?:을|를|도|하나)?\s*(?:써|지어|만들|작성))"
     r"|(?P<coding>(?:코드|프로그램|스크립트|함수)\s*(?:을|를|도)?\s*(?:써|짜|작성|구현|디버깅|고쳐|만들어))"
+    r"|(?P<visual>(?:그림|이모티콘|캐릭터|아이콘|일러스트(?:레이션)?|이미지)(?:를|을|도)?"
+    r"\s*(?:(?:\d+|한|두|세|네)\s*(?:개|장)(?:를|을)?\s*)?(?:그려|만들어|생성해))"
     r"|(?P<dining>(?:(?:저녁|점심|아침)\s*메뉴|맛집)(?:을|를|도|이|가)?\s*(?:알려|추천|적어|가르쳐|뭐))"
     r"|(?P<cooking>(?:레시피|조리법|요리법)(?:을|를|도|이|가|은|는)?\s*(?:알려|추천|적어|가르쳐|뭐|무엇|어떤\s*게|어떻게|궁금|[?？.!]?$)"
     r"|(?:어떻게\s*)?(?:끓여|끓이(?:는|려면)|삶아|삶는|볶아|볶는|굽는|구워))"
@@ -42,6 +45,7 @@ _GENERAL_DEFINITION_SUBJECT = re.compile(
 )
 _FINANCIAL_CUES = re.compile(
     r"증시|증권|주식|주가|채권|금리|환율|배당|종목|상장사|수혜주|관련주|테마주|공시|"
+    r"공매도|상장폐지|[유무]상\s*증자|액면\s*분할|자사주|공모주|가치주|성장주|코스피|코스닥|"
     r"장\s*(?:마감|개장|중\s*시황)|시장\s*(?:요약|흐름|시황|분위기)|"
     r"실적|재무|매출|영업\s*이익|순\s*이익|수익성|손익|이익률|수익률|운전\s*자본|"
     r"투자\s*(?:매력|위험|리스크|판단|의견|가치)|투자할\s*(?:만|가치)|"
@@ -55,15 +59,19 @@ _REQUEST_SEPARATOR = re.compile(
     re.I,
 )
 _DISCOVERY_ORGANIZATION = r"기업|회사|업체|곳|데"
-_RELATED_STOCKS = r"관련(?:된)?\s*(?:주식|종목|주)"
-_DISCOVERY_LISTED = rf"{_RELATED_STOCKS}|테마주|수혜주|(?<!비)상장(?:된|한)?\s*(?:기업|회사|업체|종목|제조\s*업체|제조사|사)"
+_RELATED_STOCKS = r"관련(?:된|해서)?\s*(?:(?:어떤|어느)\s+)?(?:주식|종목|주)"
+_QUALIFIED_TOPIC_STOCK = r"(?:테마|쪽|분야|업종|회사)\s*(?:주식|종목)"
+_DISCOVERY_LISTED = rf"{_RELATED_STOCKS}|{_QUALIFIED_TOPIC_STOCK}|테마주|수혜주|(?<!비)상장(?:된|한)?\s*(?:기업|회사|업체|종목|제조\s*업체|제조사|사)"
 _DISCOVERY_PRIVATE = r"비\s*상장\s*(?:기업|회사|업체|제조\s*업체|제조사|사)"
 _DISCOVERY_TITLES = r"제조\s*(?:사|업체|기업|회사)|생산\s*(?:사|업체|기업|회사)|개발사|운영사|공급사|공급업체|납품사|유통사|판매사"
 _DISCOVERY_COUNT = r"(?:최대\s*)?(?P<count>[1-9]\d?|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:곳|개|사|종목)"
 _DISCOVERY_COUNT_WORDS = {word: value for value, word in enumerate(
     ("한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"), start=1
 )}
-_DISCOVERY_VERB = r"(?:알려|보여|찾아|소개해|정리해|추천해)(?:\s*(?:줘|줄래|주세요|주실래요|주실\s*수\s*있나요))?"
+_DISCOVERY_VERB = (
+    r"(?:알려|보여|찾아(?:봐)?|소개해|정리해|추천해|조사해|살펴봐)"
+    r"(?:\s*(?:줘|줄래(?:요)?|주세요|주실래요|(?:줄|주실)\s*수\s*있(?:어(?:요)?|나요)))?"
+)
 _DISCOVERY_ASK = (
     r"있(?:어(?:요)?|나(?:요)?|을까(?:요)?)|"
     r"(?:어디|누구)(?:야|예요|인가요|인지|가?\s*있(?:어(?:요)?|나(?:요)?|을까(?:요)?))?|"
@@ -84,7 +92,7 @@ _DISCOVERY_PREFIX = re.compile(
     r"^(?:(?:안녕(?:하세요)?|아니(?:요)?|아뇨|그럼|그러면|그런데|근데|이번엔|이번에는|이번에|다음은|"
     r"혹시|다른\s*질문인데|다른\s*질문으로)\s*[,，]?\s+)+"
 )
-_BACKGROUND_END = re.compile(r"(?<=[가-힣])(?:는데|은데|운데|한데|던데|지만|다면|이라면|더라면|지면|을\s*때|는\s*상황에서)(?:[,，]\s*|\s+)")
+_BACKGROUND_END = re.compile(r"(?<=[가-힣])(?:는데|은데|운데|한데|던데|지만|다면|이라면|더라면|지면|을\s*때|\s+때|는\s*상황에서)(?:[,，]\s*|\s+)")
 _DISCOVERY_REFERENT = re.compile(
     r"(?:(?:이|그|해당)\s*(?:제품|산업|업종|업계|테마)?|이거|그거|저거|그건|이건|어떤|어느|요즘|최근|관련|더|다른|"
     r"추가(?:로)?|그\s*중(?:에서)?|이\s*중(?:에서)?|그\s*가운데)"
@@ -284,10 +292,16 @@ def company_discovery_request(message: str) -> dict[str, str | bool | int] | Non
         background = subject[:boundaries[-1].end()].strip(" ,，")
         subject = target
     title = re.sub(r"\s+", "", match["organization"])
-    if title.startswith("관련된"):
+    if re.fullmatch(_QUALIFIED_TOPIC_STOCK, title) and not subject:
+        return None
+    if title.startswith(("관련된", "관련해서")):
+        subject = re.sub(r"(?:이랑|랑)$", "", subject).rstrip()
         subject = _strip_discovery_particle(subject, consonant="과", vowel="와")
     if title == "테마주" and (not subject or re.fullmatch(
-            r"(?:(?:요즘|지금|최근|오늘|어떤|전체|유망한|주목받는|뜨는|인기|관심\s*가질\s*만한)\s*)+", subject)):
+        r"(?:(?:요즘|지금|최근|오늘|어떤|어느|전체|좋은|괜찮은|유망한|주목받는|뜨는|인기|"
+        r"(?:살|볼|뜰|오를|투자할|추천할|주목할|눈여겨볼|관심\s*가질|관심\s*갈)\s*만한)\s*)+",
+        subject,
+    )):
         return None
     listed = bool(re.fullmatch(_DISCOVERY_LISTED, title))
     private = bool(re.fullmatch(_DISCOVERY_PRIVATE, title))
@@ -338,6 +352,47 @@ def company_discovery_request(message: str) -> dict[str, str | bool | int] | Non
         elif title == "수혜주":
             request["unsupported"] = "beneficiary"
     return request
+
+
+def inferred_discovery_request(message: str, topic: str, role: str, *, anchored: bool = False) -> dict | None:
+    """Reapply the request's restrictions to a model-extracted search topic."""
+    compact_topic = re.sub(r"\s+", "", topic).casefold()
+    if not compact_topic or (not anchored and compact_topic not in re.sub(r"\s+", "", message).casefold()):
+        return None
+    if known := company_discovery_request(message):
+        if known.get("unsupported") or not anchored:
+            return known
+        request = _discovery_request(topic, "", listed=known["listedOnly"])
+        if not request:
+            return None
+        return {**known, "topic": request["topic"], "role": known["role"] if known.get("explicitRole") else role}
+    # A search hint cannot stand in for a requested buyer, exclusion, count, or ranking.
+    if (_DISCOVERY_RESTRICTION.search(message)
+            or re.search(rf"비\s*상장|수혜주|(?:에게|에)\s+.+(?:공급|납품)|{_DISCOVERY_COUNT}", message)):
+        return None
+    modifiers = " ".join(re.findall(r"직접|자체(?:적으로)?", message))
+    if modifiers:
+        explicitly_making = (
+            re.search(r"(?:직접|자체(?:적으로)?)\s*(?:제조|생산|양산)", message)
+            or (not _DIGITAL_PRODUCT.search(topic)
+                and re.search(r"(?:직접|자체(?:적으로)?)\s*(?:만들|만든|만드)", message))
+        )
+        if role == "direct" or (explicitly_making and role != "manufacturing"):
+            return None
+    if anchored and role != "direct":
+        mentioned_roles = {match.lastgroup for match in _DISCOVERY_ROLE.finditer(message)}
+        if "direct" in mentioned_roles:  # The product type determines the meaning of "만들다".
+            mentioned_roles.add("development" if _DIGITAL_PRODUCT.search(topic) else "manufacturing")
+        if "operation" in mentioned_roles:
+            mentioned_roles.add("development")
+        if role not in mentioned_roles:
+            role = "direct"
+    regions = [match[1] for match in _DISCOVERY_REGION.finditer(message)]
+    return _discovery_request(
+        " ".join((*regions, topic)), "" if role == "direct" else role,
+        listed=bool(re.search(r"상장|주식|관련주|종목|테마주|추천", message)) or role == "direct",
+        activity_modifiers=modifiers,
+    )
 
 
 def has_financial_subject(message: str) -> bool:

@@ -67,25 +67,28 @@ def match_listed_products(
     expanded_patterns: tuple[re.Pattern, ...] = (),
 ) -> list[dict]:
     """Rank KRX directory hits: primary product > expanded product > primary sector > expanded sector."""
-    ranked: list[tuple[int, int, dict]] = []
+    ranked: list[tuple[int, int, int, dict]] = []
     seen_tickers: set[str] = set()
     for index, (name, ticker, products, sector) in enumerate(rows):
         if ticker in seen_tickers:
             continue
         priority: int | None = None
+        term_order = 0
         field = "product"
         if subject.search(products):
             priority, field = 0, "product"
-        elif any(pattern.search(products) for pattern in expanded_patterns):
+        elif (product_order := next((i for i, pattern in enumerate(expanded_patterns) if pattern.search(products)), None)) is not None:
             priority, field = 1, "product"
+            term_order = product_order
         elif subject.search(sector):
             priority, field = 2, "sector"
-        elif any(pattern.search(sector) for pattern in expanded_patterns):
+        elif (sector_order := next((i for i, pattern in enumerate(expanded_patterns) if pattern.search(sector)), None)) is not None:
             priority, field = 3, "sector"
+            term_order = sector_order
         if priority is None:
             continue
         seen_tickers.add(ticker)
-        ranked.append((priority, index, {
+        ranked.append((priority, term_order, index, {
             "name": name,
             "ticker": ticker,
             "products": products,
@@ -93,8 +96,8 @@ def match_listed_products(
             "field": field,
             "matchPriority": priority,
         }))
-    ranked.sort(key=lambda item: (item[0], item[1]))
-    return [row for _, _, row in ranked]
+    ranked.sort(key=lambda item: item[:3])
+    return [row for _, _, _, row in ranked]
 
 
 async def listed_product_candidates(

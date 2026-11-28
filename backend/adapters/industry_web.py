@@ -5,11 +5,14 @@ from dataclasses import dataclass
 import json
 import logging
 import re
+import time
 from urllib.parse import urlsplit
 
 import httpx
 
 from backend.config import groq_settings
+from backend.core.execution_trace import record_trace_step
+from backend.core.provider_guard import provider_retry_after, record_rate_limit
 
 
 logger = logging.getLogger(__name__)
@@ -173,8 +176,15 @@ async def search_business_pages(
     verify_manufacturers: bool = False,
 ) -> BusinessLookup:
     settings = groq_settings()
+    stage = {"stage": "web", "module": __name__ + ".search_business_pages", "title": "Groq 공개 사업자료 조회"}
     if not settings.api_key or settings.model not in _SUPPORTED_MODELS:
+        record_trace_step(**stage, status="skipped", summary="웹 조회 공급자 설정 없음 또는 지원하지 않는 모델")
         return BusinessLookup([], [])
+    if retry_after := provider_retry_after("groq"):
+        record_trace_step(**stage, status="skipped", summary="같은 질문의 앞선 Groq 호출에서 429 발생",
+                          detail={"retryAfter": retry_after})
+        return BusinessLookup([], [])
+    started = time.monotonic()
     instruction = (
         "Use browser search and OPEN direct company product, business, legal, or app pages. "
         "Find public evidence of current business activity, the exact product or service, and how people use it. "
@@ -217,15 +227,22 @@ async def search_business_pages(
     try:
         async with httpx.AsyncClient(timeout=11.5) as client:
             response = await client.post(_ENDPOINT, headers={"Authorization": f"Bearer {settings.api_key}"}, json=body)
-            if response.status_code == 429 and verify_manufacturers and settings.model == "openai/gpt-oss-20b":
+            if response.status_code == 429:
+                record_rate_limit("groq", response.headers.get("Retry-After"))
+            if (response.status_code == 429 and not provider_retry_after("groq")
+                    and verify_manufacturers and settings.model == "openai/gpt-oss-20b"):
                 body["model"] = "openai/gpt-oss-120b"
                 response = await client.post(_ENDPOINT, headers={"Authorization": f"Bearer {settings.api_key}"}, json=body)
         if response.status_code != 200:
             logger.info("Business page lookup unavailable: status=%s", response.status_code)
+            record_trace_step(**stage, status="error", error=f"HTTP {response.status_code}",
+                              duration_ms=int((time.monotonic() - started) * 1000))
             return BusinessLookup([], [])
         payload = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         logger.info("Business page lookup failed: %s", type(exc).__name__)
+        record_trace_step(**stage, status="error", error=type(exc).__name__,
+                          duration_ms=int((time.monotonic() - started) * 1000))
         return BusinessLookup([], [])
     if not isinstance(payload, dict):
         return BusinessLookup([], [])
@@ -235,4 +252,6 @@ async def search_business_pages(
         content = ((payload.get("choices") or [{}])[0].get("message") or {}).get("content")
         if isinstance(content, str):
             matches = _read_manufacturers(content, pages)
+    record_trace_step(**stage, status="ok" if pages else "warning", summary=f"열어 확인한 공개 자료 {len(pages)}건",
+                      detail={"manufacturerMatches": len(matches)}, duration_ms=int((time.monotonic() - started) * 1000))
     return BusinessLookup(pages, matches)

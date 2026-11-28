@@ -46,6 +46,7 @@ def format_empty_discovery(
     *,
     action: str | None = None,
     event: bool = False,
+    queried_terms: tuple[str, ...] = (),
 ) -> tuple[str, list[dict[str, str]]]:
     """Distinguish provider failures, strict filter rejections, and zero-evidence results."""
     topic = request["topic"]
@@ -55,7 +56,7 @@ def format_empty_discovery(
 
     if listed_only and (
         diag.krx_status == "unavailable"
-        or (diag.filings_requested > 0 and diag.filings_requested > diag.filings_read)
+        or (diag.filings_requested > 0 and diag.filings_read == 0)
     ):
         missing = "거래소 상장법인 목록을" if diag.krx_status == "unavailable" else "일부 기업의 사업 공시를"
         answer = (
@@ -126,6 +127,14 @@ def format_empty_discovery(
     )
     buyer = f"{request['buyer']}에 공급되는 " if request.get("buyer") else ""
     answer = f"이번에 조회한 자료에서 ‘{buyer}{topic}’ {operation} {entity} 찾지 못했어요."
+    if rationale := request.get("themeRationale"):
+        answer = f"{rationale}\n\n{answer}"
+    if queried_terms:
+        search_labels = ", ".join(queried_terms[:3])
+        answer += f" ‘{search_labels}’ 표현도 검색에 사용했어요."
+    if axes := request.get("altAxes"):
+        topics = ", ".join(axis["topic"] for axis in axes[:2])
+        answer += f" 이어서 {topics} 분야도 확인할 수 있어요."
     if role != "direct" and not request.get("ownProduction"):
         suggestions.append({
             "id": "broaden-topic-role",

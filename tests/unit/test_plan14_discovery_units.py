@@ -91,8 +91,101 @@ class NaturalKoreanClaimMatchingTests(unittest.TestCase):
             self._article(s_stock), "테스트방산", defense, "business", s_stock,
         ))
 
+    def test_accepts_adnominal_and_brand_appositive_clauses_while_rejecting_parts_and_plans(self):
+        from backend.services.chat.article_actor_extractor import (
+            extract_article_actors,
+            extract_corroborated_launches,
+            extract_headline_companies,
+        )
+
+        product = industry_subject_pattern("짜장라면")
+        cases_true = [
+            ("가람식품", "manufacturing", "가람식품은 짜장라면 브랜드 '검은면'을 생산·판매하고 있다."),
+            ("가람식품", "manufacturing", "가람식품이 생산하는 짜장라면 '검은면'이 누적 판매를 늘렸다."),
+            ("가람식품", "manufacturing", "가람식품이 직접 제조하는 짜장라면 '검은면'은 국내 공장에서 나온다."),
+            ("나래푸드", "manufacturing", "나래푸드가 만든 짜장라면 신제품 '진한면'이 주목받고 있다."),
+            ("나래푸드", "release", "나래푸드가 출시한 짜장라면 '진한면'이 호응을 얻고 있다."),
+            ("나래푸드", "release", "나래푸드는 짜장라면 신제품 '진한면' 등을 선보였다."),
+        ]
+        for name, role, sentence in cases_true:
+            with self.subTest(sentence=sentence):
+                self.assertTrue(industry_activity_supported(
+                    self._article(sentence), name, product, role, sentence,
+                ))
+
+        # Own-production check on adnominal clause
+        s_own = "가람식품이 직접 제조하는 짜장라면 '검은면'은 국내 공장에서 나온다."
+        self.assertTrue(industry_activity_supported(
+            self._article(s_own), "가람식품", product, "manufacturing", s_own, own_production=True,
+        ))
+        s_no_own = "가람식품이 생산하는 짜장라면 '검은면'이 누적 판매를 늘렸다."
+        self.assertFalse(industry_activity_supported(
+            self._article(s_no_own), "가람식품", product, "manufacturing", s_no_own, own_production=True,
+        ))
+
+        # Counterexamples: parts, plans, and wrong role must still fail
+        filter_subj = industry_subject_pattern("정수기")
+        for name, subj, role, sentence in (
+            ("가람전자", filter_subj, "manufacturing", "가람전자가 직접 제조하는 정수기 필터가 인기다."),
+            ("가람전자", filter_subj, "manufacturing", "가람전자는 정수기의 필터를 직접 제조하고 있습니다."),
+            ("가람전자", filter_subj, "manufacturing", "가람전자가 생산하는 세제와 정수기를 유통업체가 함께 판매한다."),
+            ("가람식품", product, "manufacturing", "가람식품이 출시한 짜장라면 '검은면'이 인기다."),
+            ("가람식품", product, "manufacturing", "가람식품은 짜장라면 신제품을 내년 생산할 계획이다."),
+        ):
+            with self.subTest(counterexample=sentence):
+                self.assertFalse(industry_activity_supported(
+                    self._article(sentence), name, subj, role, sentence,
+                ))
+
+        # Headline & actor extraction without commas or with editorial tags
+        self.assertEqual(extract_headline_companies("[단독] 가람식품·나래푸드, 짜장라면 신제품 경쟁"), ["가람식품", "나래푸드"])
+        self.assertEqual(extract_headline_companies("[포토] 나래푸드 ‘진한면’ 출시"), ["나래푸드"])
+        article = {
+            "id": "n1",
+            "title": "[포토] 나래푸드 짜장라면 ‘진한면’ 출시",
+            "excerpt": "나래푸드가 출시한 짜장라면 ‘진한면’이 출시 한 달 만에 주목받았다.",
+        }
+        actors = extract_article_actors(article, known_companies=("나래푸드",))
+        self.assertIn("나래푸드", actors)
+        launches = extract_corroborated_launches([article], product)
+        self.assertEqual(len(launches), 1)
+        self.assertEqual((launches[0]["name"], launches[0]["product"]), ("나래푸드", "진한면"))
+        sold = {**article, "title": "나래푸드 짜장라면 ‘진한면’ 판매 인기", "excerpt": "나래푸드의 짜장라면 ‘진한면’이 인기다."}
+        self.assertEqual(extract_corroborated_launches([sold], product, known_companies=("나래푸드",)), [])
+
+    def test_product_corroboration_checks_the_same_brand_in_the_headline_and_body(self):
+        from backend.services.chat.article_actor_extractor import find_company_topic_news_evidence
+
+        article = {"title": "가람물산, 무선 청소기 ‘가람홈’ 판매 확대",
+                   "excerpt": "가람홈은 온라인 채널에서 판매를 확대하고 있다."}
+        subject = industry_subject_pattern("무선 청소기")
+        self.assertEqual(find_company_topic_news_evidence([article], "가람물산", subject)[2], "가람홈")
+        other_product = {**article, "excerpt": "나래홈은 온라인 채널에서 판매를 확대하고 있다."}
+        self.assertIsNone(find_company_topic_news_evidence([other_product], "가람물산", subject))
+
 
 class DiscoveryDiagnosticsTests(unittest.TestCase):
+    def test_trace_export_keeps_status_and_redacts_credentials_without_question_text(self):
+        from backend.core.execution_trace import finish_turn_trace, record_trace_step, reset_turn_trace, start_turn_trace
+        from frontend.components.pipeline_trace_modal import build_trace_export_json, extract_traced_turns, latest_trace_status
+
+        token = start_turn_trace()
+        try:
+            record_trace_step(stage="llm", module="backend.llm.generation", title="모델 호출", status="error",
+                              error="HTTP 429, Authorization: Bearer private-value",
+                              detail={"nested": {"api_key": "another-value"}, "status": 429})
+            trace = finish_turn_trace(intent="general")
+        finally:
+            reset_turn_trace(token)
+        self.assertIsNone(finish_turn_trace())
+        messages = [{"role": "assistant", "originalQuestion": "private question", "executionTrace": trace}]
+        self.assertEqual(extract_traced_turns(messages)[0]["question"], "private question")
+        self.assertEqual(latest_trace_status(messages), "error")
+        exported = build_trace_export_json(trace)
+        for secret in ("private-value", "another-value", "private question"):
+            self.assertNotIn(secret, exported)
+        self.assertIn("429", exported)
+
     def test_provider_failure_reported_distinctly(self):
         req = {"topic": "방산", "role": "direct", "listedOnly": True, "ownProduction": False}
         diag = DiscoveryDiagnostics(krx_status="unavailable")

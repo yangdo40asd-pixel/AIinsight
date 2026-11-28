@@ -20,6 +20,7 @@ _ACTIVITY = {
     "exposure": "사업 영향 보도",
     "listed_product": "거래소 주요제품",
     "listed_sector": "거래소 업종",
+    "product_context": "제품 연관 확인",
 }
 
 
@@ -84,7 +85,7 @@ def build_industry_reply(
                                     "activity": role_label}
         # A registry field is a quoted data point. A model cannot infer a
         # manufacturing role or financial outlook from that field alone.
-        if company["role"] in {"listed_product", "listed_sector"}:
+        if company["role"] in {"listed_product", "listed_sector", "product_context"}:
             continue
         candidates.append({
             "id": str(position), "company": company["name"], "role": company["role"],
@@ -107,10 +108,14 @@ def build_industry_reply(
         "industryPresentation": presentation, "industrySuggestions": _suggestions(request, companies),
         "sources": list(sources.values()), "industryFocus": focus,
     }
-    if candidates and all(candidate["passages"] and candidate["primarySource"] in sources for candidate in candidates):
+    if request.get("altAxes"):
+        result["pendingAxisChoices"] = request["altAxes"]
+    if (not request.get("acceptedAxis") and candidates
+            and all(candidate["passages"] and candidate["primarySource"] in sources for candidate in candidates)):
         result["industryNarrativeRequest"] = {
             "topic": topic, "role": request["role"], "serviceActivity": request.get("serviceActivity"),
             "candidates": candidates, "partialMatch": bool(partial),
+            **({"themeRationale": request["themeRationale"]} if request.get("themeRationale") else {}),
         }
     return result
 
@@ -119,8 +124,9 @@ def _overview(request: dict, items: list[dict], partial: str) -> str:
     if not items:
         return ""
     names = ", ".join(re.sub(r" \(\d{6}\)$", "", item["company"]) for item in items)
+    rationale = request.get("themeRationale")
     if partial:
-        return partial
+        return f"{rationale}\n\n{partial}" if rationale else partial
     if request.get("action") == "filter":
         return f"앞서 소개한 곳 중 요청한 조건에 맞는 기업은 {names}입니다."
     if request.get("action") == "more":
@@ -130,9 +136,11 @@ def _overview(request: dict, items: list[dict], partial: str) -> str:
         return f"‘{topic}’ 변화가 사업에 미치는 영향을 다룬 보도에서 {names} 관련 내용을 확인했어요."
     if request.get("ownProduction"):
         return f"‘{topic}’의 직접 생산이 확인된 기업은 {names}입니다."
-    if request["listedOnly"]:
-        return f"{topic} 사업을 확인한 국내 상장사는 {names}입니다."
-    return f"{topic} 분야에서 확인한 기업은 {names}입니다."
+    conclusion = (
+        f"{topic} 사업을 확인한 국내 상장사는 {names}입니다."
+        if request["listedOnly"] else f"{topic} 분야에서 확인한 기업은 {names}입니다."
+    )
+    return f"{rationale}\n\n{conclusion}" if rationale else conclusion
 
 
 def _limitation(request: dict, items: list[dict], empty: str, partial: str) -> str:
@@ -171,11 +179,16 @@ def _fallback_detail(company: dict, topic: str, detail: dict | None) -> str:
 
 
 def _suggestions(request: dict, companies: list[dict]) -> list[dict]:
-    if not companies or request.get("action") == "reference":
+    if request.get("action") == "reference":
         return []
-    choices = [{"text": "다른 업체도 있어?", "label": "다른 기업 더 찾아보기"}]
-    if not request["listedOnly"] and not request.get("region"):
-        choices.insert(0, {"text": "그중 국내 상장사만", "label": "이 중 국내 상장사 보기"})
+    choices = [
+        {"id": f"alt-axis-{index}", "text": axis["effectiveMessage"], "label": axis["label"], "intent": "general"}
+        for index, axis in enumerate(request.get("altAxes") or (), 1)
+    ]
+    if companies:
+        choices.append({"text": "다른 업체도 있어?", "label": "다른 기업 더 찾아보기"})
+        if not request["listedOnly"] and not request.get("region"):
+            choices.insert(0, {"text": "그중 국내 상장사만", "label": "이 중 국내 상장사 보기"})
     return choices
 
 

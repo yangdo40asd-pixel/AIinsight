@@ -19,7 +19,7 @@ _TURN_MESSAGE_FIELDS = (
     "question", "originalQuestion", "effectiveQuestion", "intent", "theme", "companies",
     "comparison", "financialSummary", "liveQuotes", "sources", "suggestions", "isLive",
     "canvasAvailable", "openCanvasByDefault", "preferredCanvasTab", "answerSections", "readingBlocks",
-    "responseMode", "responseScope", "generationMeta", "missingSections", "collectionIssues",
+    "responseMode", "responseScope", "generationMeta", "executionTrace", "missingSections", "collectionIssues",
     "marketSummary", "marketBrief", "newsSourceIds", "newsCards", "newsFactGroups",
     "newsLayout", "newsCoverageNote", "annualResults", "quarterlyResults", "attachments", "industryPresentation",
 )

@@ -13,7 +13,7 @@ _ROLES = {
     "operation": r"운영|운영사",
     "supply": r"납품|공급",
     "release": r"출시|선보|내놓|내놨",
-    "business": r"사업|영위|전개|수주|수출",
+    "business": r"사업|영위|전개|수주|수출|제공|구축|보급|유통|판매|제작|취급|서비스",
 }
 _ROLE_CLAIMS = {
     role: re.compile(
@@ -61,11 +61,11 @@ def read_industry_narrative(text: str, request: dict) -> tuple[dict[str, tuple[s
             return {}, ["industry_narrative_structure"]
         key, source, quote, summary = (row[field].strip() for field in ("id", "source", "quote", "text"))
         candidate = candidates.get(key)
-        if not candidate or key in explanations or not 12 <= len(summary) <= 185 or _FORBIDDEN.search(summary):
+        if not candidate or key in explanations or not 12 <= len(summary) <= 360 or _FORBIDDEN.search(summary):
             return {}, ["industry_narrative_structure"]
         passage = next((item["text"] for item in candidate["passages"] if item["id"] == source), "")
         excerpt = _plain(quote).rstrip(".!?。…")
-        if not 8 <= len(excerpt) <= 185 or excerpt not in _plain(passage):
+        if not 8 <= len(excerpt) <= 260 or excerpt not in _plain(passage):
             return {}, ["industry_narrative_unbound_quote"]
         # Retain attribution, direction and uncertainty on event-sensitive claims.
         if candidate["role"] == "exposure" and _plain(summary).rstrip(".") != _plain(candidate["exposureQuote"]).rstrip("."):

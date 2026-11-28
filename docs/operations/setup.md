@@ -28,7 +28,7 @@ Linux/macOS에서는 `.venv/bin/python`을 사용합니다. `.env`는 현재 터
 | NICEGUI_HOST | 기본 0.0.0.0. 내 PC에서만 접속하려면 127.0.0.1 |
 | NICEGUI_SHOW | true/false. false이면 브라우저를 자동 실행하지 않음 |
 | NICEGUI_STORAGE_SECRET | 재시작 후에도 동일하게 유지할 비공개 세션 키 |
-| GEMINI_API_KEY / GEMINI_MODEL | 생성 답변의 우선 공급자. 기본 모델 `gemini-3.5-flash-lite` |
+| GEMINI_API_KEY / GEMINI_MODEL | 생성 답변의 우선 공급자. 기본 모델 `gemini-3.5-flash` |
 | GROQ_API_KEY / GROQ_MODEL | Gemini를 사용할 수 없을 때의 예비 공급자. 기본 모델 `openai/gpt-oss-20b` |
 | DART_API_KEY | 선택 사항. 연간 확정 실적의 CFS/OFS 원금액 대조 |
 | DB_HOST 등 DB_* | 선택적 MariaDB. 빈 DB_HOST는 메모리 모드 |

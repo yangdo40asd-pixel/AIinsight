@@ -11,7 +11,7 @@
 | 웹 API | FastAPI, Uvicorn, Pydantic | 요청 검증, 결과 조회, 파일 내려받기 | NiceGUI 앱에 기존 FastAPI의 `/api/` 경로를 등록 |
 | 외부 통신 | httpx, urllib | 네이버 증권·Gemini·Groq·선택적 OpenDART 요청 | 금융 자료 조회와 모델 호출에는 네트워크가 필요 |
 | 설정 | python-dotenv | 서버 측 환경 설정 불러오기 | 비밀값은 문서나 Git에 포함하지 않음 |
-| AI | Gemini Developer API, Groq Chat Completions API | 질문에 맞는 금융·용어 설명 생성과 공급자 대체 | Gemini `gemini-3.5-flash-lite` 우선, Groq `openai/gpt-oss-20b` 예비. 환경 설정으로 모델 변경 가능 |
+| AI | Gemini Developer API, Groq Chat Completions API | 질문에 맞는 금융·용어 설명 생성과 공급자 대체 | Gemini `gemini-3.5-flash` 우선, Groq `openai/gpt-oss-20b` 예비. 환경 설정으로 모델 변경 가능 |
 | 차트 | NiceGUI ECharts | 주가·거래량·재무 시각화 | 삭제한 Recharts 컴포넌트와 별개 |
 | 파일 내보내기 | openpyxl, Python csv | 선택 결과의 XLSX·CSV 구성 | 세션/결과/선택 기업 범위를 확인 |
 | DB 연결 | SQLAlchemy + PyMySQL | 설정된 MariaDB에 대화·문맥·결과 저장 | main은 연결 실패 시 메모리 방식. SQLite 담당 브랜치와 구분 |

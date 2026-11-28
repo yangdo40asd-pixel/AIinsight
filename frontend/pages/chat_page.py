@@ -12,6 +12,7 @@ from frontend.components.chat_view import ChatViewController, direct_file_input_
 from frontend.components.docs_modal import DocsModalController
 from frontend.components.header import render_header
 from frontend.components.history_drawer import HistoryDrawerController
+from frontend.components.pipeline_trace_modal import PipelineTraceModalController
 from frontend.components.report_inbox import ReportInbox
 from frontend.components.source_drawer import SourceDrawerController
 from frontend.styles import CUSTOM_CSS
@@ -47,6 +48,8 @@ def register_chat_page(report_store: DailyReportStore) -> None:
             on_close_canvas=canvas_ctrl.close,
             on_close_history=_close_history,
         )
+        trace_modal = PipelineTraceModalController(get_messages=lambda: chat_ctrl.messages)
+        chat_ctrl.on_traces_updated = trace_modal.refresh_trigger
 
         history_drawer = HistoryDrawerController(
             session_id=chat_ctrl.session_id,
@@ -110,8 +113,9 @@ def register_chat_page(report_store: DailyReportStore) -> None:
 
         # Split-Screen Main Workspace (Responsive: full-width overlay on <1024px mobile, side-by-side on >=1024px desktop)
         with ui.row().classes("relative w-full h-[calc(100dvh-60px)] no-wrap overflow-hidden bg-slate-50"):
-            # Left Column: Chat Stream + Input Bar
-            with ui.column().classes("flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden"):
+            # Left Column: Chat Stream + Input Bar + Floating Bottom-Left (i) Flow Inspector
+            with ui.column().classes("relative flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden"):
+                trace_modal.render_floating_trigger()
                 context_bar = ui.row().classes(
                     "w-full px-4 sm:px-6 py-2 bg-teal-50/70 border-b border-teal-100 items-center gap-2 shrink-0 flex-wrap"
                 )

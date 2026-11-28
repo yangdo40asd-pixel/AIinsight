@@ -27,8 +27,8 @@ _WEATHER_CASUAL = re.compile(
 
 _FOOD_EVERYDAY = re.compile(
     r"칼로리|열량|영양\s*성분|다이어트\s*식단|살\s*(?:찌|빠지)|"
-    r"(?:감자칩|초코칩|나초칩|포테이토칩|피쉬앤칩스|과자|빵|치킨|피자|커피|라면)\s*(?:칼로리|맛|추천|먹|어때)|"
-    r"(?:^|\s)(?:배고파|배고프|야식\s*추천|점심\s*뭐\s*먹|저녁\s*뭐\s*먹|아침\s*뭐\s*먹|커피\s*마시고\s*싶)"
+    r"(?:감자칩|초코칩|나초칩|포테이토칩|피쉬앤칩스|과자|빵|치킨|피자|커피|라면)\s*(?:칼로리|영양|다이어트)|"
+    r"(?:야식\s*추천|점심\s*뭐\s*먹|저녁\s*뭐\s*먹|아침\s*뭐\s*먹)"
 )
 
 _TECH_EVERYDAY = re.compile(
@@ -53,7 +53,7 @@ _TRAVEL_PLACE = re.compile(
 
 _HEALTH_CASUAL = re.compile(
     r"감기\s*(?:걸렸|조심|약|증상)|몸살|독감\s*증상|목\s*아파|두통|배\s*아파|"
-    r"잠이\s*안\s*와|불면증|피곤해|스트레스\s*풀|운동\s*추천|병원\s*어디"
+    r"잠이\s*안\s*와|불면증|스트레스\s*풀|운동\s*추천|병원\s*어디"
 )
 
 _TRIVIA_WEAK = re.compile(
@@ -62,6 +62,28 @@ _TRIVIA_WEAK = re.compile(
     r"(?:이순신|세종대왕|나폴레옹|아인슈타인|뉴턴)(?:\s*(?:장군|왕))?\s*(?:누구|업적|설명|알려)|"
     r"(?:수도|인구수?)(?:가|는)\s*(?:어디|얼마|뭐)|"
     r"(?:영화|드라마|노래|음악|책|웹툰|게임)\s*(?:추천|순위|공략|줄거리)"
+)
+
+# Discourse-level guard for open-ended casual everyday utterances (feelings, cravings, daily remarks)
+# Explicitly excludes task/analysis/comparison/definition requests so ambiguous tasks stay in scope_clarification.
+_TASK_OR_INFO_ASK = re.compile(
+    r"그려|만들어\s*줘|추천(?:해| 좀)?|알려\s*줘|설명(?:해)?|비교(?:해)?|분석(?:해)?|정리(?:해)?|요약(?:해)?|"
+    r"차이(?:는|가|점)|뭐야|무엇|어떻게|어디(?:야|서|인가)|몇\s*(?:개|명|원|시|도|분)|번역|검색|찾아\s*줘|구해\s*줘|계산|줄래"
+)
+_CASUAL_FEELING_OR_CRAVING = re.compile(
+    r"(?:먹고|마시고|가고|사고|보고|하고|쉬고|자고|놀고|떠나고|듣고|입고)\s*싶|"
+    r"당긴다|당겨|당기네|당길|땡긴다|땡겨|땡기네|"
+    r"피곤(?:해|하|다|하네)|졸려|졸리|힘들(?:어|다|네)|지쳤|지친다|우울(?:해|하)|심심(?:해|하)|"
+    r"귀찮(?:아|다|네)|배고파|배고프|배불러|배부르|재밌(?:어|다|네)|신나|설레|짜증|속상|행복(?:해|하)|"
+    r"기분(?:이|도)?\s*(?:좋|안\s*좋|나쁘|꿀꿀|최고)"
+)
+_CASUAL_PERSONAL_CUE = re.compile(
+    r"갑자기|오늘|어제|내일|요즘|방금|아까|주말|퇴근|출근|야근|아침|점심|저녁|밤에|새벽|"
+    r"진짜|너무|완전|엄청|되게|그냥|혼자|친구|가족|집에|밖에|배달|산책|운동|잠이|강아지|고양이|캠핑|러닝"
+)
+_CASUAL_STATEMENT_END = re.compile(
+    r"(?:어졌어|어졌네|어졌다|고\s*있어|고\s*있네|려고\s*해|려고요|했어|했네|했다|였어|였네|"
+    r"더라|더라고|네(?:요)?|군(?:요)?|거든(?:요)?|잖아(?:요)?|는데(?:요)?|어(?:요)?|아(?:요)?|다(?:요)?|지(?:요)?)\s*[.!~ㅋㅎㅠㅜ]*$"
 )
 
 # Everyday false-positive patterns per fixed catalog theme
@@ -153,6 +175,21 @@ def has_narrow_theme_subtopic(message: str, theme_id: str) -> bool:
     return bool(pattern.search(normalize_guard_text(message)))
 
 
+def is_casual_everyday_utterance(message: str, *, has_financial: bool) -> bool:
+    """Detect everyday cravings, feelings, or casual personal remarks (not task or financial asks)."""
+    if has_financial:
+        return False
+    text = normalize_guard_text(message)
+    if not text or len(text) < 3 or _TASK_OR_INFO_ASK.search(text):
+        return False
+    if _CASUAL_FEELING_OR_CRAVING.search(text):
+        return True
+    if not text.endswith(("?", "？")) and len(text.split()) >= 2:
+        if _CASUAL_PERSONAL_CUE.search(text) and _CASUAL_STATEMENT_END.search(text):
+            return True
+    return False
+
+
 def classify_non_financial_category(message: str, *, has_financial: bool) -> str:
     """Classify non-financial everyday/casual queries into a coarse conversational category."""
     if has_financial:
@@ -174,4 +211,6 @@ def classify_non_financial_category(message: str, *, has_financial: bool) -> str
         return "weather_casual"
     if _TRIVIA_WEAK.search(text):
         return "trivia_weak"
+    if is_casual_everyday_utterance(text, has_financial=False):
+        return "casual_chat"
     return ""

@@ -8,11 +8,14 @@ from hashlib import sha256
 from collections.abc import Iterable
 
 from backend.adapters.dart_business import BusinessDocument, fetch_business_document
+from backend.core.execution_trace import record_trace_step
 from backend.llm.turn_output import industry_activity_supported, industry_subject_pattern
 
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[다음됨임])\.(?=\s|[가-힣A-Z]|$)|[!?。]")
-_ISSUER_REFERENCE = re.compile(r"(?<![가-힣A-Za-z0-9])당사(?:는|가|의|에서|도|측은)\s*")
+_CONSOLIDATED_SUBJECT = r"당사\s*(?:(?:및|와|과)\s*(?:주요\s*)?종속(?:회사|기업)(?:들)?|\((?:연결기준|연결\s*기준)\))"
+_CONSOLIDATED_REFERENCE = re.compile(rf"^{_CONSOLIDATED_SUBJECT}")
+_ISSUER_REFERENCE = re.compile(rf"(?<![가-힣A-Za-z0-9])(?:{_CONSOLIDATED_SUBJECT}|당사)(?:는|은|가|이|의|에서|도|측은)\s*")
 _SEPARATE_ENTITY = re.compile(r"(?:종속|관계|계열|자회사)\s*(?:회사|기업|법인)?|연결\s*(?:실체|회사)")
 _UNCONFIRMED = re.compile(
     r"예정|계획|전망|가능성|검토|추진|개발\s*중|상용화\s*이전|"
@@ -72,6 +75,7 @@ def _source(document: BusinessDocument, position: int, proof: str) -> dict:
 
 _OUTPUT_NUMBER = re.compile(r"[1-9]\d*(?:,\d{3})*(?:\.\d+)?")
 _UTILIZATION_PERCENT = re.compile(r"[1-9]\d*(?:\.\d+)?%")
+_NON_ISSUER_PRODUCTION = re.compile(rf"{_SEPARATE_ENTITY.pattern}|위탁|외주|협력사")
 
 
 def _issuer_production_record(document: BusinessDocument, topic: str) -> dict | None:
@@ -81,8 +85,9 @@ def _issuer_production_record(document: BusinessDocument, topic: str) -> dict | 
     # 1. Standard 3-row vertical layout: [제품명 | 생산능력 | ...] / [생산실적 | ...] / [가동률 | ...]
     for pos, row in enumerate(rows[:-2]):
         cells = [cell.strip() for cell in row.split(" | ")]
-        if (len(cells) < 3 or cells[1] != "생산능력" or _SEPARATE_ENTITY.search(row)
-                or re.search(r"위탁|외주|협력사", row) or not cells[0].replace(" ", "").endswith(topic_compact)):
+        if (len(cells) < 3 or cells[1] != "생산능력" or not cells[0].replace(" ", "").endswith(topic_compact)):
+            continue
+        if any(_NON_ISSUER_PRODUCTION.search(text) for text in rows[max(0, pos - 1):pos + 3]):
             continue
         actual = [cell.strip() for cell in rows[pos + 1].split(" | ")]
         utilization = rows[pos + 2].replace(" ", "").split("|")
@@ -100,6 +105,10 @@ def _issuer_production_record(document: BusinessDocument, topic: str) -> dict | 
         compact_cells = [cell.replace(" ", "") for cell in cells]
         if ("생산능력" in compact_cells and "생산실적" in compact_cells
                 and ("가동률" in compact_cells or "가동율" in compact_cells)):
+            context = rows[max(0, pos - 1):pos + 1]
+            if any(_NON_ISSUER_PRODUCTION.search(text) for text in context):
+                header_cols = None
+                continue
             util_idx = compact_cells.index("가동률") if "가동률" in compact_cells else compact_cells.index("가동율")
             header_cols = {
                 "capacity": compact_cells.index("생산능력"),
@@ -113,7 +122,7 @@ def _issuer_production_record(document: BusinessDocument, topic: str) -> dict | 
             if len(cells) <= 1:
                 header_cols = None
             continue
-        if _SEPARATE_ENTITY.search(row) or re.search(r"위탁|외주|협력사", row):
+        if _NON_ISSUER_PRODUCTION.search(row):
             continue
         label = cells[0]
         if not label.replace(" ", "").endswith(topic_compact):
@@ -139,12 +148,16 @@ def find_official_activity(
     finished = re.compile(rf"{subject.pattern}\s*완제품(?:을|의)?\s*(?:직접\s*)?"
                           r"(?:제조|생산)(?:[을를]?\s*넘어|하고\s*있|해\s*왔|합니다)", re.I)
     attestation = next(((i, text) for i, text, body, _ in passages
-                        if finished.match(body) and not re.search(r"위탁|외주|협력사", body)), None) if production else None
+                        if finished.match(body) and not re.search(r"위탁|외주|협력사", body)
+                        and not _CONSOLIDATED_REFERENCE.match(text)), None) if production else None
     for role in roles:
         for position, proof, clause, display in passages:
             # A first-person declaration in a verified filing has a known
             # subject. Never substitute this subject into a news excerpt.
-            statement = f"{document.company_name}는 {clause}"
+            consolidated = bool(_CONSOLIDATED_REFERENCE.match(proof))
+            if consolidated and own_production:
+                continue
+            statement = display
             if role == "contract":
                 contract = _SUPPLY_CONTRACT.search(clause)
                 product = subject.search(clause)
@@ -165,11 +178,13 @@ def find_official_activity(
             if supported:
                 fact = {"name": document.company_name, "ticker": document.ticker, "role": role, "product": "",
                         "businessSummary": display.rstrip(".") + ".", "evidence": _source(document, position, proof)}
+                if consolidated:
+                    fact["businessSummary"] = f"{document.company_name}의 연결 범위에 관한 공시 내용이에요. {proof.rstrip('. ')}."
                 if role == "manufacturing":
                     # The issuer must describe acting as the producer AND operating
                     # production of the requested finished product. Sales, a plan
                     # or factories belonging to another company cannot establish this.
-                    direct = industry_activity_supported(article, document.company_name, subject, role,
+                    direct = not consolidated and industry_activity_supported(article, document.company_name, subject, role,
                                                          statement, own_production=True)
                     record = production
                     # A completed-product declaration and actual output corroborate
@@ -179,7 +194,7 @@ def find_official_activity(
                         record = None
                     if own_production and not direct and not (record and attestation):
                         continue
-                    fact["ownsProduction"] = bool(direct or (record and attestation))
+                    fact["ownsProduction"] = not consolidated and bool(direct or (record and attestation))
                     if record and fact["ownsProduction"]:
                         details = [record]
                         if not direct:
@@ -193,6 +208,17 @@ def find_official_activity(
                     if activity:
                         fact["serviceActivity"] = activity
                 return fact
+        if role == "manufacturing" and production and not buyer and (not own_production or attestation):
+            label = production["productLabel"]
+            evidence = {**production, "displayText": f"공시 생산실적표에 ‘{label}’의 생산 실적과 가동률이 기재돼 있어요."}
+            fact = {
+                "name": document.company_name, "ticker": document.ticker, "role": role, "product": label,
+                "ownsProduction": bool(attestation), "evidence": evidence,
+            }
+            if attestation:
+                source = _source(document, *attestation)
+                fact.update(detailEvidence=[source], requiredSourceIds=[evidence["sourceId"], source["sourceId"]])
+            return fact
     return None
 
 
@@ -277,22 +303,35 @@ async def load_business_documents(tickers: Iterable[str]) -> dict[str, BusinessD
                 documents[ticker] = cached[1]
         else:
             to_fetch.append(ticker)
-    if not to_fetch:
-        return documents
-    futures = {asyncio.create_task(fetch_business_document(ticker)): ticker for ticker in to_fetch}
-    done, pending = await asyncio.wait(futures, timeout=6.0)
-    for task in pending:
-        task.cancel()
-    await asyncio.gather(*pending, return_exceptions=True)
-    for task in done:
-        ticker = futures[task]
+    timed_out = []
+    if to_fetch:
+        futures = {asyncio.create_task(fetch_business_document(ticker)): ticker for ticker in to_fetch}
+        pending = set(futures)
         try:
-            document = task.result()
-        except Exception:
-            document = None
-        if document:
-            documents[ticker] = document
-            _DOC_CACHE[ticker] = (now + _DOC_CACHE_TTL_SECONDS, document)
-        else:
-            _DOC_CACHE[ticker] = (now + 120.0, None)
+            done, pending = await asyncio.wait(futures, timeout=9.0)
+        finally:
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        timed_out = sorted(futures[task] for task in pending)
+        for task in done:
+            ticker = futures[task]
+            try:
+                document = task.result()
+            except Exception:
+                document = None
+            if document:
+                documents[ticker] = document
+                _DOC_CACHE[ticker] = (now + _DOC_CACHE_TTL_SECONDS, document)
+            else:
+                _DOC_CACHE[ticker] = (now + 120.0, None)
+    record_trace_step(
+        stage="dart", module=__name__ + ".load_business_documents", title="OpenDART 사업보고서 조회",
+        status="ok" if len(documents) == len(unique) else ("warning" if documents else "error"),
+        summary=f"요청 {len(unique)}건 중 {len(documents)}건 확보",
+        detail={"requestedTickers": list(unique), "loadedTickers": sorted(documents), "timeoutTickers": timed_out,
+                "unavailableTickers": [ticker for ticker in unique if ticker not in documents and ticker not in timed_out]},
+        error="filing_batch_timeout" if timed_out else "",
+        duration_ms=int((time.monotonic() - now) * 1000),
+    )
     return documents

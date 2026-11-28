@@ -29,7 +29,7 @@ class GeminiSettings:
 def gemini_settings() -> GeminiSettings:
     return GeminiSettings(
         os.getenv("GEMINI_API_KEY", "").strip(),
-        os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite",
+        os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash",
     )
 
 

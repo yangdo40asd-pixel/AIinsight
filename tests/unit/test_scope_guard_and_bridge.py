@@ -10,6 +10,7 @@ from backend.services.chat.scope_bridge import build_scope_bridge
 from backend.services.chat.scope_guard import (
     classify_non_financial_category,
     has_narrow_theme_subtopic,
+    is_casual_everyday_utterance,
     is_everyday_theme_false_positive,
     is_non_financial_company_mention,
     is_non_financial_place_query,
@@ -88,6 +89,29 @@ class ScopeGuardUnitTests(unittest.TestCase):
         self.assertEqual(classify_non_financial_category("휴대폰 배터리 빨리 닳아", has_financial=False), "tech_everyday")
         self.assertEqual(classify_non_financial_category("삼성전자 고객센터 번호", has_financial=False), "company_service_career")
         self.assertEqual(classify_non_financial_category("이순신 장군 누구야?", has_financial=False), "trivia_weak")
+        self.assertEqual(classify_non_financial_category("갑자기 짜장면이 먹고 싶어졌어", has_financial=False), "casual_chat")
+        self.assertEqual(classify_non_financial_category("오늘 너무 피곤하다", has_financial=False), "casual_chat")
+
+    def test_casual_everyday_utterances_separated_from_ambiguous_tasks(self):
+        for casual in (
+            "갑자기 짜장면이 먹고 싶어졌어",
+            "떡볶이 당긴다",
+            "오늘 야근해서 너무 지쳤어",
+            "주말에 캠핑 가려고 해",
+            "그냥 심심해",
+        ):
+            with self.subTest(casual=casual):
+                self.assertTrue(is_casual_everyday_utterance(casual, has_financial=False))
+
+        for non_casual in (
+            "이모티콘을 두 개 그려줄래?",
+            "파란색과 빨간색 차이는?",
+            "야구 경기 분석해줘.",
+            "반도체",
+            "AI",
+        ):
+            with self.subTest(non_casual=non_casual):
+                self.assertFalse(is_casual_everyday_utterance(non_casual, has_financial=False))
 
 
 class ScopeBridgeAndResolverTests(unittest.TestCase):

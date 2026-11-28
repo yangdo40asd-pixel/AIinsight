@@ -10,7 +10,7 @@ import httpx
 from backend.config import gemini_settings
 from backend.llm.answer_validation import validate_generated_answer
 from backend.llm.response_prompt import build_chat_messages
-from backend.llm.turn_output import read_news_sections, split_decisions
+from backend.llm.turn_output import read_industry_companies_detailed, read_news_sections, split_decisions
 
 logger = logging.getLogger(__name__)
 
@@ -39,17 +39,23 @@ async def generate_gemini_response(
             {"role": "model" if item["role"] == "assistant" else "user", "parts": [{"text": item["content"]}]}
             for item in messages[1:]
         ],
-        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 2048},
+        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 3072},
     }
     news_sections = evidence.get("narrativeKind") == "news" and bool(evidence.get("turnChoices"))
     if news_sections or evidence.get("industryDiscovery") or evidence.get("industryNarrative"):
         body["generationConfig"]["responseMimeType"] = "application/json"
+    elif evidence.get("intentRouting"):
+        body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=768)
+        if model in {"gemini-3.5-flash", "gemini-3.5-flash-lite"}:
+            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "LOW"}
+    elif any(evidence.get(key) for key in ("topicExpand", "casualBridge")):
+        body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=512)
     elif evidence.get("turnPlanning") or evidence.get("topicPlanning"):
         body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=256)
     failure = {"text": "", "model": model, "provider": "gemini"}
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent"
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.post(endpoint, headers={"x-goog-api-key": settings.api_key}, json=body)
         if response.status_code != 200:
             logger.warning("Gemini request unavailable: intent=%s status=%s model=%s", intent, response.status_code, model)
@@ -83,6 +89,10 @@ async def generate_gemini_response(
         return {**failure, "mode": "empty_response"}
     findings = validate_generated_answer(text, evidence, decisions=decisions)
     if findings:
-        return {**failure, "mode": "validation_rejected", "validationErrors": findings}
+        rejected = []
+        if request := evidence.get("industryDiscovery"):
+            _, _, rejected = read_industry_companies_detailed(text, request)
+        return {**failure, "mode": "validation_rejected", "validationErrors": findings,
+                **({"industryRejections": [{**item, "provider": "gemini"} for item in rejected]} if rejected else {})}
     return {"text": text, "model": model, "provider": "gemini", "mode": "gemini",
             **({"decisions": decisions} if decisions else {})}

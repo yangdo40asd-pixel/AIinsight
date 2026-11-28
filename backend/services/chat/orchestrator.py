@@ -6,6 +6,7 @@
 - Enforces strict period-bound numerical verification, news relevance filtering, and investment-verdict guardrails.
 """
 from __future__ import annotations
+import logging
 import re
 from urllib.parse import urlsplit
 import time
@@ -28,6 +29,8 @@ from backend.services.documents.attachment_service import (
 from backend.services.finance.financial_service import plan_evidence
 from backend.services.finance.financial_periods import asks_for_performance_comparison, company_performance_scope, preceding_quarter, requested_annual_years, requested_periods, row_matches_period
 from backend.llm.generation import generate_response
+from backend.core.execution_trace import finish_turn_trace, record_trace_step, reset_turn_trace, start_turn_trace
+from backend.core.provider_guard import reset_turn_cooldowns, restore_turn_cooldowns
 from backend.llm.turn_output import news_article_role, news_market_driver
 from backend.services.chat.industry_context import INDUSTRY_FOCUS
 from backend.services.chat.industry_answer import write_industry_answer
@@ -42,6 +45,9 @@ from backend.services.chat.answer_requirements import extract_answer_requirement
 from backend.services.chat.response_scope import resolve_response_scope
 from backend.services.chat.concept_response import concept_fallback_text
 from backend.services.finance.company_roles import company_role_group, describe_company_role, summarize_company_roles
+from backend.services.chat.casual_bridge import build_casual_bridge
+from backend.services.chat.intent_router import infer_ambiguous_intent
+from backend.services.chat.routing_policy import PENDING_AXIS_CHOICES, should_invoke_intent_router
 from backend.services.chat.question_scope import SCOPE_NOTICES, scope_guidance_plan
 from backend.services.market.market_brief import (
     MARKET_INTENTS, WORLD_BRIEF_PROMPT, load_domestic_summary, load_market_brief, market_brief_text,
@@ -1106,10 +1112,13 @@ async def process_chat_message(
             "conversationId": conv_id,
         }
 
+    trace_token = start_turn_trace()
+    cooldown_token = reset_turn_cooldowns()
     try:
+        t_context_start = time.monotonic()
         conversation = {**conversation, "context": deepcopy(conversation["context"])}
         if client_context:
-            client_context = {key: value for key, value in client_context.items() if key != INDUSTRY_FOCUS}
+            client_context = {key: value for key, value in client_context.items() if key not in {INDUSTRY_FOCUS, PENDING_AXIS_CHOICES}}
             conversation["context"].update(deepcopy(client_context))
 
         prior_messages = list(conversation.get("messages") or [])
@@ -1129,6 +1138,10 @@ async def process_chat_message(
         resumed_company_request = ""
         quote_scope = None
         scope_mentioned_company = None
+        inferred_casual_chat = False
+        theme_rationale = ""
+        routing_mode = "document" if runtime_attachments or reattachment_needed else "fast_path"
+        routing_reason = "document" if routing_mode == "document" else "explicit_request"
         if reattachment_needed or doc_summary_only:
             response_mode = ''
             intent = "general"
@@ -1163,9 +1176,24 @@ async def process_chat_message(
                     quote_scope = request_scope
                     resolution.update(responseMode="quote_lookup", preferredCanvasTab="price")
             if not runtime_attachments and not resumed_company_request and not quote_scope:
-                resolution, plan_meta = await plan_contextual_turn(
-                    message, conversation["context"], prior_messages, resolution,
-                )
+                routing = should_invoke_intent_router(message, resolution)
+                if routing.reason != "descriptive_discovery_topic":
+                    resolution, plan_meta = await plan_contextual_turn(
+                        message, conversation["context"], prior_messages, resolution,
+                    )
+                    routing = should_invoke_intent_router(message, resolution)
+                routing_reason = routing.reason
+                if routing.use_ai_router and not plan_meta:
+                    resolution, route_meta = await infer_ambiguous_intent(
+                        message, conversation["context"], resolution,
+                    )
+                    if route_meta:
+                        routing_mode = "ai_first"
+                        plan_meta = {"intentRoute": route_meta}
+                elif plan_meta:
+                    routing_mode = "contextual"
+                    routing_reason = "previous_turn"
+            theme_rationale = str(resolution.get("themeRationale") or "")
             company_actions = resolution.get("companyActions") or {}
             if not company_actions and conversation["context"].get("pendingCompanyActions"):
                 resolution["nextContext"]["pendingCompanyActions"] = None
@@ -1187,10 +1215,21 @@ async def process_chat_message(
             concept_info = resolution.get("conceptInfo")
             unverified_company_names = resolution.get("unverifiedCompanyNames") or []
             scope_mentioned_company = resolution.get("scopeMentionedCompany")
+            inferred_casual_chat = bool(resolution.get("inferredCasualChat"))
             if runtime_attachments:
                 resolution["nextContext"]["hasUsedAttachment"] = True
             conversation["context"].update(resolution["nextContext"])
 
+        if PENDING_AXIS_CHOICES in conversation["context"]:
+            conversation["context"][PENDING_AXIS_CHOICES] = None
+        record_trace_step(
+            stage="context", module="backend.services.chat.context_resolver.resolve_context",
+            title="질문 해석 및 처리 경로", summary=f"의도 {intent} · {response_mode or '기본 처리'}",
+            detail={"intent": intent, "responseMode": response_mode, "targetCompanyCount": len(target_company_ids or []),
+                    "industryRole": (industry_request or {}).get("role"), "usedAttachments": bool(runtime_attachments),
+                    "routingMode": routing_mode, "routingReason": routing_reason},
+            duration_ms=int((time.monotonic() - t_context_start) * 1000),
+        )
         user_msg_id = f"msg-user-{uuid4().hex}"
         user_msg_record: Dict[str, Any] = {
             "id": user_msg_id,
@@ -1570,17 +1609,23 @@ async def process_chat_message(
 
         if response_mode in SCOPE_NOTICES:
             previous_companies = {company.get("id") for company in previous_answer.get("companies") or []}
+            can_resume = bool(
+                previous_answer.get("resultId") and previous_companies
+                and previous_companies == set(conversation["context"].get("companyIds") or [])
+            )
             scope_plan = scope_guidance_plan(
                 response_mode, message,
-                can_resume_analysis=bool(previous_answer.get("resultId") and previous_companies
-                                         and previous_companies == set(conversation["context"].get("companyIds") or [])),
+                can_resume_analysis=can_resume,
                 mentioned_company=scope_mentioned_company,
             )
+            gen_meta = {"mode": "rule_based", "reason": response_mode}
+            if scope_plan.category == "casual_chat" or inferred_casual_chat:
+                scope_plan, gen_meta = await build_casual_bridge(message)
             raw_answer = scope_plan.text
             scope_actions = scope_plan.suggestions
             if scope_plan.pending_action:
                 conversation["context"]["pendingAction"] = scope_plan.pending_action
-            gen_meta = {"mode": "rule_based", "reason": response_mode, "scopeCategory": scope_plan.category}
+            gen_meta["scopeCategory"] = scope_plan.category
         elif industry_request:
             raw_answer = evidence["industryAnswer"]
             gen_meta = evidence["industryGeneration"]
@@ -1741,11 +1786,13 @@ async def process_chat_message(
                 gen_meta["providerErrors"] = generated.get("providerErrors", [])
                 gen_meta["retryAfter"] = generated.get("retryAfter")
 
+        if theme_rationale and intent == "explore" and theme_rationale not in raw_answer:
+            raw_answer = f"{theme_rationale}\n\n{raw_answer}"
         if generated:
             for key in ("provider", "fallbackFrom", "fallbackReason", "fallbackStatus"):
                 if key in generated:
                     gen_meta[key] = generated[key]
-        gen_meta["requested"] = generation_requested
+        gen_meta["requested"] = generation_requested or gen_meta.get("scopeCategory") == "casual_chat"
         if plan_meta:
             gen_meta["planning"] = plan_meta
         if generation_requested:
@@ -1916,7 +1963,10 @@ async def process_chat_message(
         if industry_request:
             assistant_msg["industryPresentation"] = evidence.get("industryPresentation")
             conversation["context"][INDUSTRY_FOCUS] = evidence["industryFocus"]
+            if axis_choices := evidence.get(PENDING_AXIS_CHOICES):
+                conversation["context"][PENDING_AXIS_CHOICES] = axis_choices
 
+        assistant_msg["executionTrace"] = finish_turn_trace(intent=intent, response_mode=response_mode)
         computed_title = compute_conversation_title(
             intent=intent,
             first_question=effective_message,
@@ -1930,7 +1980,10 @@ async def process_chat_message(
                 session_id=session_id,
             )
         except TurnPersistenceError:
-            return {"error": "대화를 저장하지 못했어요. 잠시 후 다시 보내 주세요.", "conversationId": conv_id}
+            record_trace_step(stage="storage", module="db.repositories", title="대화 저장",
+                              status="error", error="turn_persistence_failed")
+            return {"error": "대화를 저장하지 못했어요. 잠시 후 다시 보내 주세요.", "conversationId": conv_id,
+                    "executionTrace": finish_turn_trace(intent=intent, response_mode=response_mode)}
 
         updated_conv = await conversation_repo.get_or_create_conversation(conv_id, session_id=session_id)
         return {
@@ -1939,6 +1992,14 @@ async def process_chat_message(
             "message": assistant_msg,
             "result": stored_result,
         }
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Chat turn failed")
+        record_trace_step(stage="processing", module=__name__ + ".process_chat_message", title="대화 처리",
+                          status="error", error=type(exc).__name__)
+        return {"error": "자료를 처리하는 중 문제가 발생했어요. 잠시 후 다시 시도해 주세요.",
+                "conversationId": conv_id, "executionTrace": finish_turn_trace()}
     finally:
+        restore_turn_cooldowns(cooldown_token)
+        reset_turn_trace(trace_token)
         conversation_repo.release_conversation_lock(conv_id)
 

@@ -193,12 +193,14 @@ class ChatViewController:
         session_id: Optional[str] = None,
         on_close_canvas: Optional[Callable[[], None]] = None,
         on_close_history: Optional[Callable[[], None]] = None,
+        on_traces_updated: Optional[Callable[[], None]] = None,
     ) -> None:
         self.on_open_canvas = on_open_canvas
         self.on_open_source = on_open_source
         self.is_canvas_visible = is_canvas_visible
         self.on_close_canvas = on_close_canvas
         self.on_close_history = on_close_history
+        self.on_traces_updated = on_traces_updated
         self.session_id: str = (session_id or f"sess-{uuid4().hex[:12]}").strip()
         self.conversation_id: Optional[str] = None
         self.context: Dict[str, Any] = {"companyIds": [], "intent": "explore"}
@@ -253,6 +255,8 @@ class ChatViewController:
         self.render_context_bar()
         self.render_bottom_attachment_bar()
         self.render_stream(force_rebuild=True)
+        if self.on_traces_updated:
+            self.on_traces_updated()
 
     def restore_conversation(self, conv_id: str) -> bool:
         if self.is_loading:
@@ -284,6 +288,8 @@ class ChatViewController:
         self.render_context_bar()
         self.render_bottom_attachment_bar()
         self.render_stream(force_rebuild=True)
+        if self.on_traces_updated:
+            self.on_traces_updated()
         return True
 
     def add_uploaded_attachment(self, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
@@ -471,6 +477,7 @@ class ChatViewController:
                     "role": "assistant",
                     "content": str(resp["error"]),
                     "intent": "general",
+                    "executionTrace": resp.get("executionTrace"),
                 })
                 return
             self.conversation_id = resp["conversationId"]
@@ -497,6 +504,8 @@ class ChatViewController:
                 self.is_loading = False
                 self.render_stream()
                 self._scroll_to_latest()
+                if self.on_traces_updated:
+                    self.on_traces_updated()
 
     def _scroll_to_latest(self) -> None:
         """Move only the chat container after sending or completing a turn.

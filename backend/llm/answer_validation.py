@@ -16,7 +16,7 @@ from backend.llm.valuation_evidence import review_valuation_claims
 from backend.llm.ratio_evidence import comparison_ratio_value
 from backend.services.chat.concept_response import approved_valuation_examples
 from backend.services.market.market_generation import inspect_market_generation
-from backend.llm.turn_output import read_industry_companies, validate_topic_plan, validate_turn_plan
+from backend.llm.turn_output import read_industry_companies, validate_intent_route, validate_topic_plan, validate_turn_plan
 
 NUMBER = r"[-+−]?\d[\d,]*(?:\.\d+)?"
 QUANTITY = re.compile(
@@ -488,6 +488,8 @@ def validate_generated_answer(text: str, evidence: dict[str, Any], *, decisions:
     General prose without financial quantities is not rejected. These checks do
     not certify every qualitative conclusion or every news number's semantics.
     """
+    if evidence.get("intentRouting"):
+        return validate_intent_route(text)
     if evidence.get("topicPlanning"):
         return validate_topic_plan(text)
     if request := evidence.get("turnPlanning"):

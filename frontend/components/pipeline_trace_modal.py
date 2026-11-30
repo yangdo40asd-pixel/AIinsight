@@ -65,6 +65,24 @@ _STATUS_STYLES: Dict[str, Dict[str, str]] = {
 }
 
 
+_FAILURE_CATEGORY_STYLES: Dict[str, tuple[str, str]] = {
+    "ok": ("정상 완료", "bg-emerald-50 text-emerald-700 border-emerald-200"),
+    "valid_empty": ("정상 0건", "bg-slate-100 text-slate-700 border-slate-200"),
+    "partial_filing_missing": ("공시 일부 미수신", "bg-amber-50 text-amber-800 border-amber-200"),
+    "filing_unavailable": ("공시 미수신", "bg-rose-50 text-rose-700 border-rose-200"),
+    "krx_unavailable": ("KRX 조회 실패", "bg-rose-50 text-rose-700 border-rose-200"),
+    "news_unavailable": ("뉴스 조회 실패", "bg-rose-50 text-rose-700 border-rose-200"),
+    "generation_failed": ("생성 장애", "bg-rose-50 text-rose-700 border-rose-200"),
+    "routing_failed": ("의도 해석 실패", "bg-rose-50 text-rose-700 border-rose-200"),
+}
+
+
+def failure_category_visual(category: str) -> Optional[tuple[str, str]]:
+    """Return `(label, badge_classes)` for a structured discovery failure category."""
+    key = str(category or "").strip()
+    return _FAILURE_CATEGORY_STYLES.get(key)
+
+
 def status_visual(status: str) -> Dict[str, str]:
     """Return consistent visual tokens for a trace status."""
     return _STATUS_STYLES.get(str(status or "idle"), _STATUS_STYLES["idle"])
@@ -115,23 +133,26 @@ class PipelineTraceModalController:
         self.body_box: Optional[Any] = None
 
         if ui is not None:
-            self.dialog = ui.dialog()
-            with self.dialog, ui.card().classes(
-                "w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] p-0 gap-0 flex flex-col flex-nowrap no-wrap "
-                "bg-slate-50 rounded-2xl overflow-hidden"
-            ):
-                with ui.row().classes(
-                    "w-full px-5 py-3.5 bg-slate-900 text-white items-center justify-between border-b border-slate-800 shrink-0 no-wrap"
+            try:
+                self.dialog = ui.dialog()
+            except RuntimeError:
+                self.dialog = None
+            if self.dialog is not None:
+                with self.dialog, ui.card().classes(
+                    "w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] p-0 gap-0 flex flex-col flex-nowrap no-wrap bg-slate-50 rounded-2xl overflow-hidden"
                 ):
-                    with ui.row().classes("items-center gap-2.5"):
-                        ui.icon("account_tree", size="20px").classes("text-teal-400")
-                        ui.label("실행 흐름 · 오류 진단").classes("text-sm sm:text-base font-bold")
-                    ui.button("닫기", icon="close", on_click=self.dialog.close).props(
-                        "flat dense no-caps color=white"
+                    with ui.row().classes(
+                        "w-full px-5 py-3.5 bg-slate-900 text-white items-center justify-between border-b border-slate-800 shrink-0 no-wrap"
+                    ):
+                        with ui.row().classes("items-center gap-2.5 no-wrap"):
+                            ui.icon("account_tree", size="20px").classes("text-teal-400")
+                            ui.label("실행 흐름 · 오류 진단").classes("text-sm sm:text-base font-bold")
+                        ui.button("닫기", icon="close", on_click=self.dialog.close).props(
+                            "flat dense no-caps color=white"
+                        )
+                    self.body_box = ui.column().classes(
+                        "w-full flex-1 min-h-0 flex-nowrap overflow-y-auto overflow-x-hidden p-4 sm:p-5 gap-3 bg-slate-50"
                     )
-                self.body_box = ui.column().classes(
-                    "w-full flex-1 min-h-0 flex-nowrap overflow-y-auto overflow-x-hidden p-4 sm:p-5 gap-3"
-                )
 
     def render_floating_trigger(self) -> None:
         """Render the bottom-left `(i)` button inside the relative chat column."""
@@ -331,6 +352,31 @@ class PipelineTraceModalController:
 
                         detail = step.get("detail")
                         if isinstance(detail, dict) and detail:
+                            fc_vis = failure_category_visual(str(detail.get("failureCategory") or ""))
+                            if fc_vis:
+                                fc_label, fc_cls = fc_vis
+                                ui.label(f"판정 분류: {fc_label}").classes(
+                                    f"text-[11px] font-bold px-2 py-0.5 rounded border self-start {fc_cls}"
+                                )
+                            domain_audit = detail.get("domainAudit")
+                            if isinstance(domain_audit, list) and domain_audit:
+                                with ui.column().classes(
+                                    "w-full p-2.5 rounded-lg bg-slate-50 border border-slate-200 gap-1"
+                                ):
+                                    ui.label("도메인별 후보·공시 배분 요약").classes(
+                                        "text-[11px] font-bold text-slate-700"
+                                    )
+                                    for d_row in domain_audit:
+                                        if not isinstance(d_row, dict):
+                                            continue
+                                        d_topic = str(d_row.get("topic") or "-")
+                                        sel = d_row.get("selected") or []
+                                        sel_txt = ", ".join(sel) if sel else "선별 0곳"
+                                        ui.label(
+                                            f"• {d_topic}: KRX {d_row.get('krxMatched', 0)} · 시드 {d_row.get('seedVerified', 0)} · "
+                                            f"공시 {d_row.get('dartRead', 0)}/{d_row.get('dartRequested', 0)} · "
+                                            f"근거 {d_row.get('evidenceReady', 0)} → {sel_txt}"
+                                        ).classes("text-[11px] text-slate-700 leading-snug break-words")
                             with ui.expansion("상세 데이터 보기").props("dense").classes(
                                 "w-full text-[11px] text-slate-600 bg-slate-50/80 rounded-lg border border-slate-200/80"
                             ):

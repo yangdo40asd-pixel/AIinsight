@@ -200,11 +200,14 @@ def get_ticker_for_company(company_id_or_name: str) -> Optional[str]:
         return REAL_TICKER_MAP[norm]
     if norm in NAME_TO_TICKER:
         return NAME_TO_TICKER[norm]
+    krx_match = re.fullmatch(r"krx-(\d{6})", norm)
+    if krx_match:
+        return krx_match.group(1)
+    if re.fullmatch(r"\d{6}", norm):
+        return norm
     for name, ticker in NAME_TO_TICKER.items():
         if name in norm or norm in name:
             return ticker
-    if re.match(r"^\d{6}$", norm):
-        return norm
     return None
 
 
@@ -342,28 +345,84 @@ async def _fetch_json_async(url: str, timeout: float = 3.5, *, client: Optional[
     return await asyncio.to_thread(_fetch_json_sync, url, timeout=timeout)
 
 
+def _normalize_krx_key(name: str) -> str:
+    return re.sub(r"\s+|㈜|\(주\)|주식회사", "", (name or "")).casefold()
+
+
+def _pick_best_krx_item(data: Any, cleaned: str) -> Optional[Dict[str, str]]:
+    if not isinstance(data, dict):
+        return None
+    target_key = _normalize_krx_key(cleaned)
+    is_ticker_query = bool(re.fullmatch(r"\d{6}", cleaned))
+    candidates: List[tuple[int, Dict[str, str]]] = []
+    for idx, item in enumerate(data.get("items") or []):
+        if not isinstance(item, dict):
+            continue
+        if item.get("nationCode") != "KOR" or item.get("category") != "stock":
+            continue
+        code = str(item.get("code") or "").strip()
+        name = str(item.get("name") or "").strip()
+        market = str(item.get("typeCode") or "KOSPI").strip()
+        if not re.fullmatch(r"\d{6}", code) or not name:
+            continue
+        if is_ticker_query:
+            if code != cleaned:
+                continue
+            priority = 0
+        else:
+            name_key = _normalize_krx_key(name)
+            is_preferred = bool(re.search(r"(?:우|우B|우C|1우|2우B|3우B)$", name)) and not re.search(
+                r"(?:우|우B|우C|1우|2우B|3우B)$", cleaned
+            )
+            is_spac_or_etf = any(tag in name.upper() for tag in ("스팩", "ETF", "ETN", "리츠")) and not any(
+                tag in cleaned.upper() for tag in ("스팩", "ETF", "ETN", "리츠")
+            )
+            if name_key == target_key:
+                priority = 0
+            elif name_key.startswith(target_key) and not is_preferred and not is_spac_or_etf:
+                priority = 1
+            elif target_key in name_key and not is_preferred and not is_spac_or_etf:
+                priority = 2
+            elif not is_preferred and not is_spac_or_etf:
+                priority = 3
+            else:
+                priority = 10
+        candidates.append((priority * 100 + idx, {
+            "id": f"krx-{code}",
+            "ticker": code,
+            "name": name,
+            "market": market,
+        }))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda pair: pair[0])
+    chosen = candidates[0][1]
+    code = chosen["ticker"]
+    name = chosen["name"]
+    REAL_TICKER_MAP[f"krx-{code}"] = code
+    NAME_TO_TICKER[name.lower()] = code
+    COMPANY_NAME_MAP[f"krx-{code}"] = name
+    return chosen
+
+
 def search_krx_stock_sync(keyword: str) -> Optional[Dict[str, str]]:
-    """Searches Naver Stock Autocomplete API for a Korean listed company by name."""
+    """Searches Naver Stock Autocomplete API for a Korean listed company by name or 6-digit ticker."""
     cleaned = (keyword or "").strip()
     if len(cleaned) < 2:
         return None
     url = f"https://ac.stock.naver.com/ac?q={urllib.parse.quote(cleaned)}&target=stock"
     data = _fetch_json_sync(url, timeout=2.5)
-    if not isinstance(data, dict):
+    return _pick_best_krx_item(data, cleaned)
+
+
+async def search_krx_stock(keyword: str) -> Optional[Dict[str, str]]:
+    """Async Naver Stock Autocomplete lookup for any Korean listed company (KOSPI/KOSDAQ)."""
+    cleaned = (keyword or "").strip()
+    if len(cleaned) < 2:
         return None
-    for item in data.get("items") or []:
-        if item.get("nationCode") == "KOR" and item.get("category") == "stock":
-            code = item.get("code", "")
-            name = item.get("name", "")
-            market = item.get("typeCode", "KOSPI")
-            if re.fullmatch(r"\d{6}", cleaned) and code != cleaned:
-                continue
-            if re.match(r"^\d{6}$", code) and name:
-                REAL_TICKER_MAP[f"krx-{code}"] = code
-                NAME_TO_TICKER[name.lower()] = code
-                COMPANY_NAME_MAP[f"krx-{code}"] = name
-                return {"id": f"krx-{code}", "ticker": code, "name": name, "market": market}
-    return None
+    url = f"https://ac.stock.naver.com/ac?q={urllib.parse.quote(cleaned)}&target=stock"
+    data = await _fetch_json_async(url, timeout=3.0)
+    return _pick_best_krx_item(data, cleaned)
 
 
 COMPANY_NEWS_ALIASES: Dict[str, List[str]] = {

@@ -7,9 +7,10 @@ import time
 from hashlib import sha256
 from collections.abc import Iterable
 
+from backend.adapters.dart_basis import corp_codes_cached
 from backend.adapters.dart_business import BusinessDocument, fetch_business_document
 from backend.core.execution_trace import record_trace_step
-from backend.llm.turn_output import industry_activity_supported, industry_subject_pattern
+from backend.llm.turn_output import industry_activity_supported, industry_compound_subject_pattern, industry_subject_pattern
 
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[다음됨임])\.(?=\s|[가-힣A-Z]|$)|[!?。]")
@@ -281,6 +282,215 @@ def summarize_company_business(document: BusinessDocument, terms: Iterable[str])
     return None
 
 
+_HOLDING_ONLY_BUSINESS = re.compile(
+    r"지주\s*(?:사업|회사|업무)|자회사\s*(?:주식|지분)\s*(?:소유|보유|관리)|배당\s*수익|경영\s*자문|상표권\s*사용"
+)
+_TABLE_NOISE_ROW = re.compile(r"^(?:구분|합계|소계|계|단위|주\d*\)|비고|연결조정|내부거래)")
+_PRODUCT_TABLE_HEADER = re.compile(
+    r"^(?:사업\s*부문|부문|구분|주요\s*제품(?:\s*및\s*서비스)?|주요\s*서비스|제품명|서비스명|품목|용도|주요\s*용도|"
+    r"매출액|매출\s*비중|비중|적용\s*분야|주요\s*고객)$"
+)
+_USAGE_HEADER_CELL = re.compile(r"용도|적용\s*분야|주요\s*고객|고객군|수요처")
+# Clauses where the issuer is a buyer, a partner or a stock subject rather than the provider.
+_NON_PROVIDER_PROFILE = re.compile(
+    r"(?:도입|구매|매입|구입|발주|채택|임대|리스)(?:하|해|했|한|을|를|중)|"
+    r"(?:공급|제공|납품|위탁|외주|지원)\s*받|"
+    r"(?:협력|제휴|협약|MOU|파트너십)(?:을|를)?\s*(?:맺|체결)|"
+    r"주가|급등|급락|상한가|하한가|목표가|투자의견"
+)
+_THIRD_PARTY_PROFILE_SUBJECT = re.compile(
+    r"^(?:경쟁사|타사|고객사|협력사|거래처|시장|업계|국내\s*시장|글로벌\s*시장)(?:은|는|이|가|의|에서)\s+"
+)
+# Business-section sentences often omit "당사는"; accept them only with a present business verb.
+_IMPLIED_ISSUER_BUSINESS = re.compile(
+    r"(?:(?:제조|생산|판매|공급|납품|개발|운영|제공|구축|유통|취급)(?:하고\s*있|하며|합니다|한다|해\s*왔|중이|을\s*주)|"
+    r"(?:사업|서비스|플랫폼|솔루션)(?:을|를)\s*(?:영위|전개|운영|제공)(?:하고|하며|합니|한다))"
+)
+
+
+def _product_table_header(cells: list[str]) -> tuple[bool, int | None]:
+    """Return whether a row is a product-table header and which column, if any, lists uses or customers."""
+    hits = 0
+    usage_column = None
+    for index, cell in enumerate(cells):
+        compact = " ".join(cell.split())
+        hits += bool(_PRODUCT_TABLE_HEADER.fullmatch(compact))
+        if usage_column is None and _USAGE_HEADER_CELL.search(compact):
+            usage_column = index
+    return hits >= 2, usage_column
+
+
+def extract_official_business_profile(
+    document: BusinessDocument,
+    terms: Iterable[str] = (),
+    *,
+    usage_terms: Iterable[str] = (),
+) -> dict | None:
+    """Extract top 2-3 high-signal official DART passages (product/revenue rows + issuer business overview).
+
+    Excludes unconfirmed/future plans, buyer/partner-only clauses and separate third-party statements.
+    Prioritizes passages overlapping with `terms`, while still returning the issuer's genuine core business
+    profile so downstream Blind verification can confirm relevance OR reject off-topic candidates.
+
+    ``activityVerified`` means the filing states the issuer's own product or service activity.
+    ``usageVerified`` additionally requires one of ``usage_terms`` (a user group or use case) in that
+    evidence or in the usage/customer column of the product table.
+    """
+    clean_terms = tuple(dict.fromkeys(t.strip() for t in terms if isinstance(t, str) and len(t.strip()) >= 2))
+    patterns = [(term, industry_compound_subject_pattern(term)) for term in clean_terms]
+    clean_usage = tuple(dict.fromkeys(t.strip() for t in usage_terms if isinstance(t, str) and len(t.strip()) >= 2))
+    usage_patterns = [(term, industry_compound_subject_pattern(term)) for term in clean_usage]
+
+    scored: list[tuple[tuple[int, int, int], int, str, list[str]]] = []
+    # 1. Issuer's own business overview statements
+    for position, proof, clause, _display in _issuer_statements(document):
+        if len(proof) < 20 or len(proof) > 340 or _NON_PROVIDER_PROFILE.search(clause):
+            continue
+        matched = [term for term, pat in patterns if pat.search(clause)]
+        has_present = bool(_PRESENT_BUSINESS.search(clause))
+        has_activity = bool(_ACTIVITY.search(clause))
+        if not (has_present or has_activity):
+            continue
+        score = (
+            2 if matched else 0,
+            len(matched) * 2 + int(has_present) * 2 + int(has_activity),
+            -abs(len(proof) - 140),
+        )
+        scored.append((score, position, proof, matched))
+
+    # 1B. Overview sentences in the business section that omit the literal "당사는"
+    seen_statements = {re.sub(r"\s+", "", proof) for _score, _position, proof, _matched in scored}
+    for position, paragraph in enumerate(document.paragraphs):
+        if " | " in paragraph:
+            continue
+        for sentence in _SENTENCE_BOUNDARY.split(paragraph):
+            proof = sentence.strip()
+            if (not 22 <= len(proof) <= 340 or re.sub(r"\s+", "", proof) in seen_statements
+                    or _UNCONFIRMED.search(proof) or _SEPARATE_ENTITY.search(proof)
+                    or _NON_PROVIDER_PROFILE.search(proof) or _THIRD_PARTY_PROFILE_SUBJECT.search(proof)
+                    or not _IMPLIED_ISSUER_BUSINESS.search(proof)):
+                continue
+            matched = [term for term, pat in patterns if pat.search(proof)]
+            has_present = bool(_PRESENT_BUSINESS.search(proof))
+            if not (matched or has_present):
+                continue
+            score = (2 if matched else 0, len(matched) * 2 + int(has_present), -abs(len(proof) - 140))
+            scored.append((score, position, proof, matched))
+
+    # 2. Structured product / business-segment / revenue table rows, tracking the header row
+    in_product_table = False
+    usage_column: int | None = None
+    product_lines: list[str] = []
+    usage_cells: list[str] = []
+    for position, paragraph in enumerate(document.paragraphs):
+        cells = [cell.strip() for cell in paragraph.split(" | ") if cell.strip()] if " | " in paragraph else []
+        if not 2 <= len(cells) <= 9:
+            in_product_table, usage_column = False, None
+            continue
+        is_header, header_usage_column = _product_table_header(cells)
+        if is_header:
+            in_product_table, usage_column = True, header_usage_column
+            continue
+        if (_TABLE_NOISE_ROW.search(cells[0]) or _UNCONFIRMED.search(paragraph) or _SEPARATE_ENTITY.search(paragraph)
+                or _NON_PROVIDER_PROFILE.search(paragraph)):
+            continue
+        text_cells = [cell for cell in cells if re.search(r"[가-힣A-Za-z]{2,}", cell)]
+        if len(text_cells) < 2:
+            continue
+        proof = " | ".join(cells)[:300]
+        if len(proof) < 16:
+            continue
+        matched = [term for term, pat in patterns if pat.search(proof)]
+        is_product_table = in_product_table or any(_PRODUCT_ROW.fullmatch(cell) for cell in cells[:3]) or bool(
+            re.search(r"주요\s*제품|사업\s*부문|품목|용도", proof)
+        )
+        if not is_product_table:
+            continue
+        if len(product_lines) < 5:
+            product_lines.append(" | ".join(text_cells[:3])[:140])
+        if usage_column is not None and usage_column < len(cells) and len(cells[usage_column]) >= 2:
+            usage_cells.append(cells[usage_column])
+        score = (
+            3 if matched else 1,
+            len(matched) * 2 + 2,
+            -abs(len(proof) - 120),
+        )
+        scored.append((score, position, proof, matched))
+
+    if not scored:
+        # Holding companies often describe '자회사 지분 관리 / 지주사업', which _issuer_statements skips via _SEPARATE_ENTITY.
+        for position, paragraph in enumerate(document.paragraphs):
+            for sentence in _SENTENCE_BOUNDARY.split(paragraph):
+                proof = sentence.strip()
+                if (
+                    20 <= len(proof) <= 340
+                    and (_ISSUER_REFERENCE.search(proof) or document.company_name in proof)
+                    and _HOLDING_ONLY_BUSINESS.search(proof)
+                    and not _UNCONFIRMED.search(proof)
+                ):
+                    src = _source(document, position, proof)
+                    return {
+                        "name": document.company_name,
+                        "ticker": document.ticker,
+                        "evidence": src,
+                        "detailEvidence": [],
+                        "businessSummary": proof.rstrip(".") + ".",
+                        "matchedTerms": [],
+                        "matchedUsageTerms": [],
+                        "productLines": [],
+                        "activityVerified": False,
+                        "usageVerified": False,
+                        "isHoldingOnly": True,
+                    }
+        return None
+
+    scored.sort(key=lambda item: (item[0], -item[1]), reverse=True)
+    picked_sources: list[dict] = []
+    seen_snippets: set[str] = set()
+    matched_terms: list[str] = []
+    for _score, position, proof, matched in scored:
+        norm = re.sub(r"\s+", "", proof).casefold()
+        if norm in seen_snippets:
+            continue
+        seen_snippets.add(norm)
+        picked_sources.append(_source(document, position, proof))
+        for term in matched:
+            if term not in matched_terms:
+                matched_terms.append(term)
+        if len(picked_sources) >= 3:
+            break
+
+    if not picked_sources:
+        return None
+
+    combined_text = " ".join(src["snippet"] for src in picked_sources)
+    is_holding_only = bool(_HOLDING_ONLY_BUSINESS.search(combined_text)) and not matched_terms
+    # Every scored passage is an issuer statement, an implied overview or a product-table row.
+    activity_verified = not is_holding_only
+    usage_text = " ".join([combined_text, *usage_cells])
+    matched_usage = [term for term, pat in usage_patterns if pat.search(usage_text)]
+    primary = picked_sources[0]
+    # Prefer a prose sentence for the summary; a table row reads poorly as a description.
+    prose = next((src["snippet"] for src in picked_sources if " | " not in str(src.get("snippet") or "")),
+                 primary["snippet"])
+    return {
+        "name": document.company_name,
+        "ticker": document.ticker,
+        "evidence": primary,
+        "detailEvidence": picked_sources[1:],
+        "businessSummary": prose.rstrip(".") + ".",
+        "matchedTerms": matched_terms,
+        "matchedUsageTerms": matched_usage,
+        "productLines": product_lines,
+        "activityVerified": activity_verified,
+        "usageVerified": bool(activity_verified and matched_usage),
+        "isHoldingOnly": is_holding_only,
+    }
+
+
+# A cold start also downloads the corp-code directory before the first filing, so it waits longer.
+_FILING_BATCH_TIMEOUT_SECONDS = 14.0
+_COLD_FILING_BATCH_TIMEOUT_SECONDS = 20.0
 _DOC_CACHE_TTL_SECONDS = 4 * 3600
 _DOC_CACHE: dict[str, tuple[float, BusinessDocument | None]] = {}
 
@@ -308,7 +518,8 @@ async def load_business_documents(tickers: Iterable[str]) -> dict[str, BusinessD
         futures = {asyncio.create_task(fetch_business_document(ticker)): ticker for ticker in to_fetch}
         pending = set(futures)
         try:
-            done, pending = await asyncio.wait(futures, timeout=9.0)
+            timeout = _FILING_BATCH_TIMEOUT_SECONDS if corp_codes_cached() else _COLD_FILING_BATCH_TIMEOUT_SECONDS
+            done, pending = await asyncio.wait(futures, timeout=timeout)
         finally:
             for task in pending:
                 task.cancel()

@@ -156,6 +156,8 @@ def _linked_industry_presentation(
                 and isinstance(listing.get("ticker"), str) and re.fullmatch(r"\d{6}", listing["ticker"])
                 and company in (listing["name"], f"{listing['name']} ({listing['ticker']})")):
             listing = {}
+        elif isinstance(item.get("domainTopic"), str) and item["domainTopic"].strip():
+            listing = {**listing, "domainTopic": item["domainTopic"].strip()}
         items.append((company.strip(), explanation.strip(), linked, listing))
 
     if not (overview.strip() or items or limitation.strip()):
@@ -217,7 +219,6 @@ class ChatViewController:
         self.stream_box: Optional[ui.column] = None
         self._messages_box: Optional[Any] = None
         self._loading_box: Optional[Any] = None
-        self._industry_suggestion_row: Optional[Any] = None
         self._stream_mode: str = "empty"
         self._rendered_msg_count: int = 0
         self.input_field: Optional[ui.input] = None
@@ -231,7 +232,6 @@ class ChatViewController:
         self._rendered_msg_count = 0
         self._messages_box = None
         self._loading_box = None
-        self._industry_suggestion_row = None
 
     def reset_chat(self) -> None:
         self._conversation_generation += 1
@@ -495,10 +495,30 @@ class ChatViewController:
             if (result_obj and ai_msg.get("intent") not in MARKET_INTENTS
                     and (ai_msg.get("openCanvasByDefault") or canvas_already_open)):
                 self.on_open_canvas(result_obj, ai_msg.get("preferredCanvasTab"))
-        except Exception:
+        except Exception as exc:
             logging.getLogger(__name__).exception("Chat request failed")
             if generation == self._conversation_generation:
-                self.messages.append({"role": "assistant", "content": "자료를 처리하는 중 문제가 발생했습니다. 입력한 질문은 대화에 남아 있으니 잠시 후 다시 시도해 주세요.", "intent": "error"})
+                self.messages.append({
+                    "role": "assistant",
+                    "content": "자료를 처리하는 중 문제가 발생했습니다. 입력한 질문은 대화에 남아 있으니 잠시 후 다시 시도해 주세요.",
+                    "intent": "error",
+                    "executionTrace": {
+                        "question": prompt,
+                        "overallStatus": "error",
+                        "totalMs": 0,
+                        "issues": [f"예외 발생: {type(exc).__name__}"],
+                        "steps": [{
+                            "stage": "context",
+                            "module": "frontend.components.chat_view.send_prompt",
+                            "title": "요청 처리 중 예외 발생",
+                            "status": "error",
+                            "summary": f"{type(exc).__name__} 오류로 응답 생성이 중단되었습니다.",
+                            "detail": {"errorType": type(exc).__name__},
+                            "error": type(exc).__name__,
+                            "durationMs": 0,
+                        }],
+                    },
+                })
         finally:
             if generation == self._conversation_generation:
                 self.is_loading = False
@@ -549,13 +569,21 @@ class ChatViewController:
             return
         theme_id = self.context.get("themeId")
         comp_ids = self.context.get("companyIds") or []
-        if not theme_id and not comp_ids:
+        active_names = list(self.context.get("activeCompanyNames") or [])
+        if not active_names:
+            mem = self.context.get("agentMemory") if isinstance(self.context.get("agentMemory"), dict) else {}
+            active_names = [
+                str(item.get("name") or "")
+                for item in (mem.get("activeCompanies") or [])
+                if item.get("name")
+            ][:3]
+        if not theme_id and not comp_ids and not active_names:
             self.context_bar.set_visibility(False)
             return
 
         self.context_bar.set_visibility(True)
         theme_name = next((t["name"] for t in THEMES if t["id"] == theme_id), "개별 상장종목")
-        comp_names = [
+        comp_names = active_names[:3] or [
             c["name"] for c in COMPANIES if c["id"] in comp_ids and not c.get("isVirtual")
         ][:3]
 
@@ -608,7 +636,6 @@ class ChatViewController:
         )
         if needs_rebuild:
             self.stream_box.clear()
-            self._industry_suggestion_row = None
             with self.stream_box:
                 self._messages_box = ui.column().classes("w-full gap-0")
                 self._loading_box = ui.column().classes("w-full gap-0")
@@ -616,9 +643,6 @@ class ChatViewController:
             self._rendered_msg_count = 0
 
         if self._rendered_msg_count < len(self.messages):
-            if self._industry_suggestion_row is not None:
-                self._industry_suggestion_row.set_visibility(False)
-                self._industry_suggestion_row = None
             with self._messages_box:
                 for msg in self.messages[self._rendered_msg_count:]:
                     self._render_single_message(msg)
@@ -635,10 +659,10 @@ class ChatViewController:
 
     def _render_landing_hero(self) -> None:
         quick_queries = [
-            "요즘 주목받는 AI 반도체 대표주 알려줘",
-            "HD현대일렉트릭 요즘 투자 매력도 어때?",
-            "삼성전자와 SK하이닉스 실적을 비교해줘",
-            "주식할 때 보는 PER·PBR이 뭐야?",
+            "K-방산 대표 상장사들은 각각 어떤 분야가 강해?",
+            "한화에어로스페이스 최근 실적 흐름 정리해줘",
+            "셀트리온이랑 삼성바이오로직스 어떤 차이가 있어?",
+            "영업이익률이랑 ROE는 같이 어떻게 보면 좋아?",
         ]
         with ui.column().classes("w-full max-w-2xl mx-auto pt-12 sm:pt-20 pb-10 px-4 items-center text-center gap-0"):
             ui.icon("auto_awesome", size="34px").classes("text-[#14b8a6] mb-3")
@@ -687,7 +711,7 @@ class ChatViewController:
             with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-3"):
                 for q in quick_queries:
                     with ui.card().classes(
-                        "w-full px-5 py-4 rounded-2xl bg-white border border-slate-200/90 hover:border-[#008e96] hover:bg-teal-50/30 cursor-pointer shadow-none text-left transition-all"
+                        "w-full px-5 py-4 rounded-2xl bg-white border border-[#d4e2e7] shadow-[0_1px_4px_rgba(15,23,42,0.04)] hover:border-[#008e96] hover:bg-[#edf7f8] cursor-pointer text-left transition-all"
                     ).on("click", lambda _, prompt=q: self.send_prompt(prompt)):
                         ui.label(q).classes("text-xs sm:text-[13.5px] font-semibold text-slate-700")
 
@@ -754,6 +778,18 @@ class ChatViewController:
             b_label = '기업 사업 소개'
         elif response_mode == "industry_discovery":
             b_label = "기업 탐색"
+        elif response_mode == "casual":
+            b_label = "테마주 인사이트"
+        elif response_mode == "out_of_scope":
+            b_label = "이용 범위 안내"
+        elif response_mode == "conversational_compare":
+            b_label = "기업 비교 분석"
+        elif response_mode == "conversational_research" and intent == "analyze":
+            b_label = "기업 분석"
+        elif response_mode == "conversational_research":
+            b_label = "금융 리서치"
+        elif response_mode == "document_summary":
+            b_label = "첨부 문서 요약"
         elif response_mode == "valuation_reading":
             b_label = '기업 지표 해석'
         elif response_mode == "quote_lookup":
@@ -766,11 +802,11 @@ class ChatViewController:
             b_label = '분기 실적' if response_mode == "quarterly_results" else '연간 실적'
 
         with ui.card().classes(
-            "w-full p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-none my-2 flex flex-col gap-4"
+            "w-full p-5 sm:p-6 rounded-2xl bg-white border border-[#d6e2e7] shadow-[0_2px_10px_rgba(15,23,42,0.05)] my-2 flex flex-col gap-4"
         ):
             if industry_presentation is None:
                 # Card Header: Intent Badge + Live Status Badge + Open Canvas Button
-                with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-100"):
                     with ui.row().classes("items-center gap-2"):
                         ui.label(b_label).classes(f"text-[11px] font-bold px-2.5 py-0.5 rounded-md border {b_cls}")
                         if live_quotes and not performance_key:
@@ -819,7 +855,7 @@ class ChatViewController:
                         elif kind == 'comparison':
                             with ui.element('div').classes('w-full grid grid-cols-1 sm:grid-cols-2 gap-3'):
                                 for item in block['items']:
-                                    with ui.column().classes('w-full rounded-xl bg-slate-50 p-4 gap-1'):
+                                    with ui.column().classes('w-full rounded-xl bg-[#f3f8fa] border border-[#d5e4e9] p-4 gap-1'):
                                         title, sep, body = item.partition(':')
                                         if sep:
                                             ui.label(title).classes('answer-body font-semibold text-slate-900')
@@ -838,18 +874,16 @@ class ChatViewController:
                         )
                     else:
                         with ui.column().classes(
-                            "w-full p-3 sm:p-4 rounded-xl bg-slate-50/60 border border-slate-200 gap-2"
+                            "w-full p-3.5 sm:p-4 rounded-xl bg-[#f3f8fa] border border-[#d5e4e9] gap-2"
                         ):
-                            ui.label(section["title"]).classes("text-xs font-bold text-slate-700")
+                            ui.label(section["title"]).classes(
+                                "text-xs font-bold text-[#0c5d63] border-l-[3px] border-[#008e96] pl-2"
+                            )
                             ui.label(section["text"]).classes(
                                 "answer-body text-slate-800 whitespace-pre-line"
                             )
             else:
-                for paragraph in str(msg.get("content", "")).split("\n\n"):
-                    if paragraph.strip():
-                        ui.label(paragraph.strip()).classes(
-                            "answer-body text-slate-800 whitespace-pre-line"
-                        )
+                self._render_structured_prose(str(msg.get("content", "")))
 
             # Single-Company Analyze / Evaluate: Compact Inline KPI Strip (계획02 P02-04 & 계획03 P03-03)
             if (intent in ("analyze", "evaluate") and len(companies) == 1 and not is_company_news
@@ -863,17 +897,17 @@ class ChatViewController:
                         if q0:
                             q0_avail = bool(q0.get("quoteAvailable", q0.get("currentPrice") not in (None, "", "-", "0")))
                             per_kpi_str = q0.get("perDisplay") or q0.get("per", "-")
-                            with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
+                            with ui.column().classes("p-3.5 rounded-xl bg-[#eef7f8] border border-[#c8e1e6] gap-1"):
                                 quote_label = q0.get("quoteLabel") or "조회 시세"
-                                ui.label(f"{c0['name']} ({q0.get('ticker', '-')}) · {quote_label}").classes("text-[11px] text-slate-500")
+                                ui.label(f"{c0['name']} ({q0.get('ticker', '-')}) · {quote_label}").classes("text-[11px] font-medium text-[#2c666e]")
                                 ui.label(
                                     f"{q0['currentPrice']}원 ({q0.get('changeRate', '-')})" if q0_avail else "현재가 미확인"
-                                ).classes("text-xs font-bold text-slate-900")
-                                ui.label(f"시총 {q0.get('marketCap', '-')} · 외인 {q0.get('foreignRate', '-')}").classes("text-[11px] text-slate-500")
-                            with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
-                                ui.label("조회된 투자 지표").classes("text-[11px] text-slate-500")
-                                ui.label(f"PER {per_kpi_str} · PBR {q0.get('pbr', '-')}").classes("text-xs font-bold text-slate-900")
-                                ui.label(f"ROE {q0.get('roe', '-')} · 부채비율 {q0.get('debtRatio', '-')}").classes("text-[11px] text-slate-500")
+                                ).classes("text-[13px] font-bold text-slate-900 tabular-nums")
+                                ui.label(f"시총 {q0.get('marketCap', '-')} · 외인 {q0.get('foreignRate', '-')}").classes("text-[11px] text-slate-600")
+                            with ui.column().classes("p-3.5 rounded-xl bg-[#f2f5fb] border border-[#d3ddf0] gap-1"):
+                                ui.label("조회된 투자 지표").classes("text-[11px] font-medium text-[#3f537a]")
+                                ui.label(f"PER {per_kpi_str} · PBR {q0.get('pbr', '-')}").classes("text-[13px] font-bold text-slate-900 tabular-nums")
+                                ui.label(f"ROE {q0.get('roe', '-')} · 부채비율 {q0.get('debtRatio', '-')}").classes("text-[11px] text-slate-600")
                         if fin_summary and fin_summary.get("latestPeriod") != "-":
                             rev_gr = fin_summary.get("revenueGrowthRate")
                             rev_gr_str = (
@@ -881,12 +915,12 @@ class ChatViewController:
                                 if fin_summary.get("revenueGrowthAvailable") and rev_gr is not None
                                 else ""
                             )
-                            with ui.column().classes("p-3 rounded-xl bg-slate-50 border border-slate-200 gap-0.5"):
-                                ui.label(f"최근 결산 실적 ({fin_summary['latestPeriod']})").classes("text-[11px] text-slate-500")
-                                ui.label(f"매출 {fin_summary.get('latestRevenueFormatted', '-')}{rev_gr_str}").classes("text-xs font-bold text-slate-900")
+                            with ui.column().classes("p-3.5 rounded-xl bg-[#eef7f3] border border-[#c6e2d5] gap-1"):
+                                ui.label(f"최근 결산 실적 ({fin_summary['latestPeriod']})").classes("text-[11px] font-medium text-[#28634d]")
+                                ui.label(f"매출 {fin_summary.get('latestRevenueFormatted', '-')}{rev_gr_str}").classes("text-[13px] font-bold text-slate-900 tabular-nums")
                                 ui.label(
                                     f"영업익 {fin_summary.get('latestOperatingProfitFormatted', '-')} ({fin_summary.get('opProfitStatusText', '-')})"
-                                ).classes("text-[11px] font-semibold text-[#008e96]")
+                                ).classes("text-[11px] font-semibold text-[#007a81]")
 
             # Explore Mode: Business-Role & Theme-Relevance First Cards (UI01 / L02 / 계획05 P05-02)
             if intent == "explore" and companies:
@@ -894,7 +928,7 @@ class ChatViewController:
                     for c in companies[:4]:
                         q = live_quotes.get(c["id"])
                         with ui.card().classes(
-                            "p-3.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#008e96] cursor-pointer shadow-none gap-1.5"
+                            "p-3.5 rounded-xl bg-[#f2f8f9] border border-[#cfe2e7] hover:border-[#008e96] hover:bg-[#e7f4f6] cursor-pointer shadow-none gap-1.5 transition-colors"
                         ).on("click", lambda _, cname=c["name"]: self.send_prompt(f"{cname} 현재 주가와 실적 분석해줘")):
                             with ui.row().classes("w-full items-center justify-between"):
                                 with ui.row().classes("items-center gap-1.5 flex-wrap"):
@@ -936,17 +970,17 @@ class ChatViewController:
                 else None
             )
             if table_view and table_view.get("rows"):
-                with ui.column().classes("w-full p-3.5 rounded-xl bg-slate-50 border border-slate-200 gap-2"):
+                with ui.column().classes("w-full p-3.5 rounded-xl bg-[#f3f8fa] border border-[#d5e4e9] gap-2"):
                     with ui.row().classes("w-full items-center justify-between gap-2 flex-wrap"):
                         ui.label(table_view["title"]).classes("text-xs font-bold text-slate-900")
                         ui.label(table_view["scopeCaption"]).classes(
-                            "text-[11px] font-medium text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md"
+                            "text-[11px] font-medium text-[#2c666e] bg-white border border-[#cfe2e7] px-2 py-0.5 rounded-md"
                         )
                     if table_view.get("quoteCaption"):
                         ui.label(table_view["quoteCaption"]).classes("text-xs text-slate-600")
 
                     with ui.element("div").classes(
-                        "w-full grid grid-cols-12 items-center py-1.5 px-2 bg-slate-100 rounded-md border-b border-slate-200 text-[11px] font-bold text-slate-700 gap-2"
+                        "w-full grid grid-cols-12 items-center py-1.5 px-2.5 bg-[#e3eff2] rounded-lg border-b border-[#cde0e5] text-[11px] font-bold text-[#0f4c52] gap-2"
                     ):
                         ui.label(table_view["columns"][0]).classes("col-span-4 text-left text-slate-600")
                         ui.label(table_view["columns"][1]).classes("col-span-4 text-right min-w-0 break-words")
@@ -980,8 +1014,8 @@ class ChatViewController:
                     "comparison": comparison,
                     "newsSourceIds": msg.get("newsSourceIds", saved_result.get("newsSourceIds")),
                 })
-                with ui.row().classes("w-full items-center gap-1.5 pt-2 border-t border-slate-100 flex-wrap"):
-                    ui.label("근거 출처:").classes("text-[11px] font-bold text-slate-400 mr-1")
+                with ui.row().classes("w-full items-center gap-1.5 pt-2.5 border-t border-slate-200/75 flex-wrap"):
+                    ui.label("근거 출처:").classes("text-[11px] font-bold text-slate-500 mr-1")
                     seen_sources = set()
                     for s in used_sources if response_mode == "industry_discovery" else used_sources[:4]:
                         badge_label = (
@@ -1002,7 +1036,7 @@ class ChatViewController:
                             icon="verified_user",
                             on_click=lambda _, so=s: self.on_open_source(so),
                         ).props("flat dense no-caps").classes(
-                            "text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-[#008e96]"
+                            "text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-[#edf5f7] hover:bg-[#def0f3] border border-[#d4e4e8] text-slate-700 hover:text-[#008e96] transition-colors"
                         )
                     if extra_sources:
                         ui.label(f"스냅샷 참고 출처 +{len(extra_sources)}건").classes(
@@ -1011,70 +1045,216 @@ class ChatViewController:
 
             # Follow-up Suggestions (Multi-Turn Exploration Loop)
             if suggestions:
-                with ui.row().classes("w-full flex-wrap gap-1.5 pt-1") as suggestion_row:
-                    if response_mode == "industry_discovery":
-                        self._industry_suggestion_row = suggestion_row
+                with ui.row().classes("w-full flex-wrap gap-2 pt-3 border-t border-slate-200/75"):
                     for sug in suggestions:
                         if response_mode == "out_of_scope" and sug.get("url") == WEATHER_FORECAST_URL:
                             ui.link(sug["label"], WEATHER_FORECAST_URL, new_tab=True).classes(
                                 "inline-flex items-center text-xs font-medium text-[#008e96] "
-                                "rounded-full border border-teal-200 hover:bg-teal-50 px-3 py-1"
+                                "rounded-lg border border-[#cfe1e6] hover:border-[#008e96]/60 hover:bg-[#e5f4f6] px-3 py-1.5 transition-colors"
                             )
                             continue
                         ui.button(
                             sug.get("label") or sug.get("text", ""),
-                            icon="chat_bubble_outline",
+                            icon="subdirectory_arrow_right",
                             on_click=lambda _, stext=sug.get("text", ""): self.send_prompt(stext),
-                        ).props("outline dense no-caps").classes(
-                            "text-xs font-medium text-[#008e96] border-teal-200 hover:bg-teal-50 px-3 py-1 rounded-full"
+                        ).props("flat dense no-caps color=teal-8").classes(
+                            "followup-action-btn text-xs font-medium text-slate-700 hover:text-[#008e96] "
+                            "bg-[#f2f7f8] hover:bg-[#e4f3f5] border border-[#cfe1e6] hover:border-[#008e96]/55 "
+                            "px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
                         )
+
+    def _render_structured_prose(self, raw_text: str) -> None:
+        """Render conversational prose with clear typographic hierarchy, tinted section cards, and scannable bullets."""
+        text = str(raw_text or "").strip()
+        if not text:
+            return
+
+        def _is_bullet(line: str) -> bool:
+            return bool(re.match(r"^(?:[•▪‣\-*]|\d+\.)\s+", line.strip()))
+
+        def _strip_bullet(line: str) -> str:
+            return re.sub(r"^(?:[•▪‣\-*]|\d+\.)\s+", "", line.strip())
+
+        def _is_heading(line: str) -> bool:
+            s = line.strip()
+            if not s or len(s) > 36 or _is_bullet(s):
+                return False
+            if s.endswith((".", "!", "?", "요", "다", "까", "죠")):
+                return False
+            return True
+
+        def _render_bullet_row(item_text: str) -> None:
+            clean = _strip_bullet(item_text)
+            with ui.row().classes("w-full items-start gap-2.5 flex-nowrap"):
+                ui.element("span").classes("w-1.5 h-1.5 rounded-full bg-[#008e96] mt-[10px] shrink-0")
+                colon_idx = clean.find(":")
+                if 1 <= colon_idx <= 28:
+                    head = escape(clean[:colon_idx].strip())
+                    tail = escape(clean[colon_idx + 1:].strip())
+                    ui.html(
+                        f'<span class="font-semibold text-slate-900">{head}</span>'
+                        f'<span class="text-slate-400 mx-1">:</span>'
+                        f'<span class="text-slate-700">{tail}</span>',
+                        tag="div",
+                    ).classes("answer-body flex-1 min-w-0 break-keep")
+                else:
+                    ui.label(clean).classes("answer-body text-slate-700 flex-1 min-w-0 break-keep")
+
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+        lead_rendered = False
+
+        with ui.column().classes("w-full min-w-0 gap-3.5"):
+            for para in paragraphs:
+                lines = [ln.strip() for ln in para.splitlines() if ln.strip()]
+                if not lines:
+                    continue
+
+                # Notice / fallback banner (gentle amber callout)
+                if len(lines) == 1 and (
+                    lines[0].startswith("지금 AI 문장 생성이")
+                    or lines[0].startswith("지금 AI 응답 연결이")
+                    or lines[0].startswith("참고:")
+                ):
+                    with ui.row().classes(
+                        "w-full items-start gap-2 rounded-xl bg-amber-50/85 border border-amber-200/80 px-3.5 py-2.5"
+                    ):
+                        ui.icon("info_outline", size="16px").classes("text-amber-700 mt-0.5 shrink-0")
+                        ui.label(lines[0]).classes(
+                            "text-[13px] font-medium text-amber-950 leading-relaxed flex-1 min-w-0 break-keep"
+                        )
+                    continue
+
+                # Section block: concise heading + bullets or detail lines -> subtle tinted sub-card
+                if len(lines) >= 2 and _is_heading(lines[0]):
+                    heading = lines[0].rstrip(":：")
+                    body_lines = lines[1:]
+                    with ui.column().classes(
+                        "w-full min-w-0 rounded-xl bg-[#f3f8fa] border border-[#d6e5ea] px-4 py-3.5 gap-2"
+                    ):
+                        ui.label(heading).classes(
+                            "text-[13px] font-bold text-[#0c5d63] border-l-[3px] border-[#008e96] pl-2.5 leading-snug"
+                        )
+                        for bline in body_lines:
+                            if _is_bullet(bline):
+                                _render_bullet_row(bline)
+                            else:
+                                ui.label(bline).classes(
+                                    "answer-body text-slate-700 whitespace-pre-line break-keep"
+                                )
+                    continue
+
+                # Standalone bullet block -> subtle tinted bullet card
+                if all(_is_bullet(ln) for ln in lines):
+                    with ui.column().classes(
+                        "w-full min-w-0 rounded-xl bg-[#f4f8fa] border border-[#d8e5ea] px-4 py-3 gap-2"
+                    ):
+                        for bline in lines:
+                            _render_bullet_row(bline)
+                    continue
+
+                # Mixed prose + bullets in one paragraph -> separate cleanly
+                if any(_is_bullet(ln) for ln in lines):
+                    with ui.column().classes("w-full min-w-0 gap-2"):
+                        for ln in lines:
+                            if _is_bullet(ln):
+                                _render_bullet_row(ln)
+                            else:
+                                ui.label(ln).classes(
+                                    "answer-body text-slate-800 whitespace-pre-line break-keep"
+                                )
+                    continue
+
+                # Standard prose paragraph (first one acts as crisp lead summary)
+                if not lead_rendered:
+                    lead_rendered = True
+                    ui.label(para).classes(
+                        "text-[15.5px] font-semibold text-slate-900 leading-[1.78] whitespace-pre-line break-keep"
+                    )
+                else:
+                    ui.label(para).classes(
+                        "answer-body text-slate-700 whitespace-pre-line break-keep"
+                    )
 
     def _render_industry_answer(
         self, overview: str, items: list[tuple[str, str, list[dict], dict]], limitation: str,
     ) -> None:
-        body_classes = "answer-body w-full min-w-0 text-slate-800 whitespace-pre-line break-words"
+        body_classes = "answer-body w-full min-w-0 text-slate-700 whitespace-pre-line break-keep"
         if overview:
-            ui.label(overview).classes(body_classes)
-        if items:
-            has_listing = any(listing for _, _, _, listing in items)
+            ui.label(overview).classes(
+                "answer-body w-full min-w-0 text-slate-900 font-semibold whitespace-pre-line break-keep"
+            )
+        valid_items = [
+            (company, explanation, sources, listing)
+            for company, explanation, sources, listing in items
+            if company and explanation
+        ]
+        if valid_items:
+            has_listing = any(listing for _, _, _, listing in valid_items)
+            distinct_domains = {
+                listing.get("domainTopic", "")
+                for _, _, _, listing in valid_items
+                if isinstance(listing, dict) and listing.get("domainTopic")
+            }
+            show_domain_badge = len(distinct_domains) >= 2
             if has_listing:
-                is_list = len(items) > 1
-                container = ui.element("div").classes(
-                    "grid w-full min-w-0 gap-2 grid-cols-1" + (" sm:grid-cols-2" if is_list else "")
-                )
-                with container:
-                    for company, explanation, sources, listing in items:
-                        with ui.card().classes(
-                            "w-full min-w-0 p-3 sm:p-4 border border-slate-200 bg-slate-50/60 rounded-xl shadow-none gap-2"
+                # Subtly tinted item cards so each discovered company separates clearly inside the main card
+                with ui.column().classes("w-full min-w-0 gap-2.5 pt-1"):
+                    for company, explanation, sources, listing in valid_items:
+                        with ui.column().classes(
+                            "w-full min-w-0 rounded-xl bg-[#f3f8fa] border border-[#d5e4e9] "
+                            "hover:border-[#008e96]/60 hover:bg-[#eaf5f7] px-4 py-3.5 gap-2 transition-colors"
                         ):
-                            with ui.row().classes("items-baseline gap-2 flex-wrap w-full"):
+                            with ui.row().classes("w-full min-w-0 items-center justify-between gap-2 flex-wrap"):
+                                with ui.row().classes("items-baseline gap-2 flex-wrap min-w-0"):
+                                    if listing:
+                                        ui.label(listing["name"]).classes(
+                                            "text-[15px] font-bold text-slate-900 tracking-tight break-keep"
+                                        )
+                                        ui.label(listing["ticker"]).classes(
+                                            "text-xs font-mono tabular-nums text-slate-500"
+                                        )
+                                        if show_domain_badge and listing.get("domainTopic"):
+                                            ui.label("·").classes("text-xs text-slate-300 select-none")
+                                            ui.label(listing["domainTopic"]).classes(
+                                                "text-xs font-semibold text-[#008e96]"
+                                            )
+                                        ui.label("·").classes("text-xs text-slate-300 select-none")
+                                        ui.label(listing["activity"]).classes("text-xs text-slate-600")
+                                    else:
+                                        ui.label(company).classes(
+                                            "text-[15px] font-bold text-slate-900 tracking-tight break-keep"
+                                        )
+                                        ui.label("·").classes("text-xs text-slate-300 select-none")
+                                        ui.label("확인 기업").classes("text-xs text-slate-500")
                                 if listing:
-                                    ui.label(listing["name"]).classes("font-semibold text-slate-900")
-                                    ui.label(listing["ticker"]).classes("text-xs text-slate-500")
-                                    ui.label(listing["activity"]).classes("text-xs text-slate-700")
                                     ui.button(
                                         "상세 분석",
                                         on_click=lambda _, code=listing["ticker"]: self.send_prompt(
                                             f"{code} 현재 주가와 실적 분석해줘"
                                         ),
-                                    ).props("flat dense no-caps").classes("ml-auto text-xs text-teal-800")
-                                else:
-                                    ui.label(company).classes("font-semibold text-slate-900")
-                                    ui.label("확인 기업").classes("text-xs text-slate-500")
-                            ui.label(explanation).classes(body_classes)
+                                    ).props("flat dense no-caps color=teal-8").classes(
+                                        "shrink-0 whitespace-nowrap text-xs font-semibold text-[#008e96] "
+                                        "bg-white/80 hover:bg-teal-50 border border-[#cfe2e7] px-2.5 py-1 rounded-lg transition-colors"
+                                    )
+                            display_body = explanation
+                            if listing and listing.get("name") and listing.get("ticker"):
+                                dup_prefix = f"{listing['name']} ({listing['ticker']})"
+                                if display_body.startswith(dup_prefix):
+                                    display_body = f"{listing['name']}{display_body[len(dup_prefix):]}"
+                            ui.label(display_body).classes(body_classes)
                             self._render_industry_item_sources(sources)
             else:
                 with ui.element("ul").classes("w-full min-w-0 list-disc pl-5 space-y-2"):
-                    for company, explanation, sources, _ in items:
+                    for company, explanation, sources, _ in valid_items:
                         with ui.element("li").classes("w-full min-w-0"):
                             line = explanation if company in explanation else f"{company} · {explanation}"
                             ui.label(line).classes(body_classes)
                             self._render_industry_item_sources(sources)
         if limitation and limitation != overview:
-            ui.label(limitation).classes(body_classes)
+            ui.label(limitation).classes("answer-body w-full min-w-0 text-slate-500 text-sm whitespace-pre-line break-keep")
 
     def _render_industry_item_sources(self, sources: list[dict]) -> None:
-        with ui.row().classes("w-full min-w-0 flex-wrap gap-1"):
+        with ui.row().classes("w-full min-w-0 flex-wrap gap-x-2 gap-y-1 pt-0.5"):
             for source in sources:
                 title = str(source.get("title") or "").strip()
                 publisher = str(source.get("publisher") or "").strip()
@@ -1083,9 +1263,10 @@ class ChatViewController:
                     label or "근거 자료", icon="link",
                     on_click=lambda _, value=source: self.on_open_source(value),
                 )
-                button.props("flat dense no-caps align=left").classes(
-                    "max-w-full text-left text-xs font-medium text-teal-800 px-1"
-                ).style("white-space: normal; overflow-wrap: anywhere")
+                button.props("flat dense no-caps align=left color=grey-7").classes(
+                    "discovery-source-btn max-w-full text-left text-xs font-medium text-slate-600 "
+                    "hover:text-[#008e96] hover:bg-white/80 px-2 py-0.5 rounded-md transition-colors"
+                ).style("white-space: normal; overflow-wrap: break-word")
 
     def _render_company_news(self, items: list[tuple[str, dict]], headings: dict[str, str], layout: str, coverage_note: str) -> None:
         companies = {source.get("companyName") for _, source in items if source.get("companyName")}
@@ -1093,7 +1274,7 @@ class ChatViewController:
         with container:
             for summary, source in items:
                 if layout == "cards":
-                    with ui.card().classes("news-issue-card w-full min-w-0 p-3 sm:p-4 rounded-xl bg-slate-50/60 border border-slate-200 shadow-none gap-2"):
+                    with ui.card().classes("news-issue-card w-full min-w-0 p-3.5 sm:p-4 rounded-xl bg-[#f3f8fa] border border-[#d5e4e9] shadow-none gap-2"):
                         heading = headings.get(source.get("sourceId")) or source.get("title")
                         if heading:
                             ui.label(heading).classes("text-sm font-semibold text-slate-900 break-words")

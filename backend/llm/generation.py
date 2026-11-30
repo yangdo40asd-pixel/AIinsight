@@ -13,12 +13,18 @@ from backend.core.provider_guard import provider_retry_after, record_rate_limit
 
 
 def _call_label(intent: str, evidence: dict[str, Any]) -> str:
+    if evidence.get("agentPlan"):
+        return "대화 의도·도구 계획"
+    if evidence.get("agentRespond"):
+        return "대화형 근거 답변 생성"
     if evidence.get("intentRouting"):
         return "질문 의도 추론"
     if evidence.get("casualBridge"):
         return "일상 응답·브릿지 생성"
     if evidence.get("topicExpand"):
         return "확장 키워드 생성"
+    if evidence.get("groundedDiscoverySelect"):
+        return "공식 근거 기반 기업 선별·설명"
     if evidence.get("industryDiscovery"):
         return "기사 기반 기업 추출"
     if evidence.get("industryNarrative"):
@@ -56,7 +62,7 @@ async def generate_response(
     timeouts = None
     if evidence.get("intentRouting"):
         timeouts = _INTENT_ROUTE_TIMEOUTS
-    elif evidence.get("industryDiscovery"):
+    elif evidence.get("industryDiscovery") or evidence.get("groundedDiscoverySelect"):
         timeouts = _INDUSTRY_EXTRACTION_TIMEOUTS
     t_gemini = time.monotonic()
     gemini_cd = provider_retry_after("gemini")
@@ -177,6 +183,8 @@ async def generate_response(
             "groqMs": groq_ms,
             "validationErrorCount": len(merged.get("validationErrors") or []),
             **({"validationErrors": merged["validationErrors"]} if evidence.get("intentRouting") and merged.get("validationErrors") else {}),
+            "geminiCooldown": bool(gemini and gemini.get("cooldown")),
+            "groqCooldown": bool(merged.get("cooldown")),
         },
         error=err_msg,
         duration_ms=gemini_ms + groq_ms,

@@ -166,7 +166,10 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
             with self.subTest(term=term):
                 self.assertIsNotNone(industry_subject_pattern(term).search(positive))
                 self.assertIsNone(industry_subject_pattern(term).search(negative))
-        self.assertEqual(decompose_hint_terms(("가정용 보일러", "결제 시스템"), "난방"), ("가정용", "보일러", "결제"))
+        self.assertEqual(
+            decompose_hint_terms(("가정용 보일러", "결제 시스템"), "난방"),
+            ("가정용보일러", "보일러", "결제시스템"),
+        )
 
         for text in ("살만한 테마주", "기온이 내려갈 때 살 만한 테마주 알려줘", "괜찮은 테마주 알려줘"):
             with self.subTest(text=text):
@@ -347,7 +350,7 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual(out["1"][0], rich_text)
 
-        # 4. Empty discovery with rationale/hints/altAxes explains context instead of 1-line stub
+        # 4. Empty discovery omits unverified pre-search themeRationale (Plan 17) while reporting factual hints & altAxes
         empty_msg, _ = format_empty_discovery(
             {
                 "topic": "무인 주문",
@@ -360,7 +363,7 @@ class Plan15IntentSchemaValidationTests(unittest.TestCase):
             DiscoveryDiagnostics(queries_total=3, articles_fetched=10),
             queried_terms=("POS", "키오스크"),
         )
-        self.assertIn("인건비와 운영 부담", empty_msg)
+        self.assertNotIn("인건비와 운영 부담", empty_msg)
         self.assertIn("POS, 키오스크", empty_msg)
         self.assertIn("상업용 식자재 유통", empty_msg)
 

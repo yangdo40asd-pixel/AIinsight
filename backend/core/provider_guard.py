@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 
 _DEFAULT_COOLDOWN_SECONDS = 15.0
@@ -19,14 +21,34 @@ def restore_turn_cooldowns(token: Token[dict[str, float] | None]) -> None:
     _TURN_COOLDOWNS.reset(token)
 
 
-def _parse_retry_after(raw: str | int | float | None) -> float:
-    if raw is None:
-        return _DEFAULT_COOLDOWN_SECONDS
+def _retry_after_seconds(raw: str | int | float | None) -> float | None:
+    """Read a Retry-After value: delta seconds (optionally with an "s" suffix) or an HTTP-date."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw) if raw > 0 else None
+    text = str(raw).strip()
+    if not text:
+        return None
+    number = text[:-1].strip() if text[-1] in "sS" else text
     try:
-        seconds = float(str(raw).strip())
-    except (TypeError, ValueError):
-        return _DEFAULT_COOLDOWN_SECONDS
-    if seconds <= 0:
+        seconds = float(number)
+    except ValueError:
+        try:
+            moment = parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
+        if moment is None:
+            return None
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        seconds = (moment - datetime.now(timezone.utc)).total_seconds()
+    return seconds if seconds > 0 else None
+
+
+def _parse_retry_after(raw: str | int | float | None) -> float:
+    seconds = _retry_after_seconds(raw)
+    if seconds is None:
         return _DEFAULT_COOLDOWN_SECONDS
     return max(_MIN_COOLDOWN_SECONDS, min(_MAX_COOLDOWN_SECONDS, seconds))
 

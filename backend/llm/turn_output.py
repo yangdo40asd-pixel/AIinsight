@@ -20,6 +20,10 @@ _INTENT_FORBIDDEN = re.compile(r"(?<!\d)\d{6}(?!\d)|추천|매수|매도|수혜�
 _RATIONALE_FORBIDDEN = re.compile(
     r"(?<!\d)\d{6}(?!\d)|\d\s*(?:%|원|배|달러)|매수|매도|목표\s*(?:주가|가)|대장주|수혜주|관련주|https?://"
 )
+# Payload-specific JSON size limits. A multi-domain route and a grounded selection carry more
+# fields than the compact planner outputs that keep the 2,000-character default.
+INTENT_ROUTE_MAX_CHARS = 4_000
+GROUNDED_SELECTION_MAX_CHARS = 6_500
 _GENERIC_ANCHORS = {"회사", "기업", "업체", "사업", "종목", "주식", "관련", "상장사", "추천", "알려줘", "요즘", "최근"}
 
 
@@ -43,7 +47,7 @@ def _valid_intent_hints(hints: object) -> bool:
 
 
 def validate_intent_route(text: str, *, question: str = "") -> list[str]:
-    decision = read_json(text)
+    decision = read_json(text, max_length=INTENT_ROUTE_MAX_CHARS)
     route = decision.get("route")
     if route not in INTENT_ROUTES:
         return ["invalid_intent_route"]
@@ -62,24 +66,73 @@ def validate_intent_route(text: str, *, question: str = "") -> list[str]:
     if route == "industry_discovery":
         if not _valid_intent_topic(decision.get("topic")):
             return ["invalid_intent_topic"]
-        if decision.get("role") not in INTENT_ROLES:
+        # An omitted role means "direct": the prompt asks for a role only when the user states one.
+        if decision.get("role", "direct") not in INTENT_ROLES:
             return ["invalid_intent_role"]
         if not _valid_intent_hints(decision.get("searchHints", [])):
             return ["invalid_intent_hints"]
+        seeds = decision.get("candidateSeeds", [])
+        if not isinstance(seeds, list) or len(seeds) > 6 or any(
+            not isinstance(seed, str) or not 2 <= len(seed.strip()) <= 26 for seed in seeds
+        ):
+            return ["invalid_intent_route_candidate_seeds"]
+        if any(
+            _INTENT_FORBIDDEN.search(seed) or not re.fullmatch(r"[가-힣A-Za-z0-9㈜ .&()+·-]+", seed.strip())
+            for seed in seeds
+        ):
+            return ["forbidden_intent_route_candidate_seed"]
+        if findings := _validate_intent_domains(decision.get("domains", [])):
+            return findings
         axes = decision.get("altAxes", [])
         if not isinstance(axes, list) or len(axes) > 2 or any(
             not isinstance(axis, dict) or not _valid_intent_topic(axis.get("topic"))
-            or not _valid_intent_hints(axis.get("searchHints", [])) for axis in axes
+            or not _valid_intent_hints(axis.get("searchHints", []))
+            or not _valid_seed_list(axis.get("candidateSeeds", []), 4) for axis in axes
         ):
             return ["invalid_intent_axes"]
+        if any(_forbidden_seed(seed) for axis in axes for seed in axis.get("candidateSeeds") or ()):
+            return ["forbidden_intent_route_candidate_seed"]
     return []
 
 
-def read_json(text: str) -> dict:
+def _valid_seed_list(seeds: object, limit: int) -> bool:
+    return isinstance(seeds, list) and len(seeds) <= limit and all(
+        isinstance(seed, str) and 2 <= len(seed.strip()) <= 26 for seed in seeds
+    )
+
+
+def _forbidden_seed(seed: str) -> bool:
+    return bool(_INTENT_FORBIDDEN.search(seed) or not re.fullmatch(r"[가-힣A-Za-z0-9㈜ .&()+·-]+", seed.strip()))
+
+
+def _validate_intent_domains(domains: object) -> list[str]:
+    """Open situations may be split into at most three concrete business domains."""
+    if domains in (None, []):
+        return []
+    if not isinstance(domains, list) or len(domains) > 3:
+        return ["invalid_intent_domains"]
+    for domain in domains:
+        if not isinstance(domain, dict):
+            return ["invalid_intent_domains"]
+        topic, purpose = domain.get("topic"), domain.get("purpose", "")
+        if (not _valid_intent_topic(topic) or not 2 <= len(clean_intent_topic(topic)) <= 30
+                or not isinstance(purpose, str) or len(purpose.strip()) > 120
+                or not isinstance(domain.get("searchHints", []), list) or len(domain.get("searchHints", [])) > 4
+                or not _valid_intent_hints(domain.get("searchHints", []))
+                or not _valid_seed_list(domain.get("candidateSeeds", []), 3)):
+            return ["invalid_intent_domains"]
+        if (_RATIONALE_FORBIDDEN.search(purpose) or any(char in purpose for char in "<>\r\n")
+                or any(_INTENT_FORBIDDEN.search(hint) for hint in domain.get("searchHints", []))
+                or any(_forbidden_seed(seed) for seed in domain.get("candidateSeeds", []))):
+            return ["forbidden_intent_domain"]
+    return []
+
+
+def read_json(text: str, *, max_length: int = 2_000) -> dict:
     text = text.strip()
     if text.startswith("```json\n") and text.endswith("```"):
         text = text[8:-3].strip()
-    if len(text) > 2_000:
+    if len(text) > max_length:
         return {}
     try:
         value = json.loads(text)
@@ -194,6 +247,43 @@ def industry_subject_pattern(topic: str) -> re.Pattern[str]:
         separator += r"(?:(?:관련(?:된)?|전용|기반|공유|관리)\s+)?"
     parts = [re.sub(r"(?<=[가-힣])(?=[가-힣])", lambda _: r"\s*", re.escape(term)) for term in terms]
     return re.compile(r"(?<![가-힣A-Za-z0-9])" + separator.join(parts), re.I)
+
+
+_HANGUL_COMPOUND_RIGHT_BOUNDARY = (
+    r"(?=$|[^가-힣]|"
+    r"(?:들)?(?:은|는|이|가|을|를|의|에서|에게|으로|로|에|와|과|도|만|까지|부터|처럼|등|류|군|용|업)(?=$|[^가-힣])|"
+    r"(?:제조|생산|판매|공급|유통|사업|제품|기기|기계|장비|장치|시스템|솔루션|서비스|단말기|소자|모듈))"
+)
+
+
+def industry_compound_subject_pattern(topic: str) -> re.Pattern[str]:
+    """Match exact product nouns, Hangul head-final compounds, and ASCII tech acronyms next to Hangul."""
+    base = industry_subject_pattern(topic)
+    cleaned = " ".join(term for term in topic.split() if term not in {"관련", "관련된"}).strip()
+    if not cleaned or " " in cleaned or len(cleaned) < 2:
+        return base
+    # ASCII tech/product acronyms (e.g. POS, VAN, PG, PCB, SSD, ERP, KIOSK) often appear
+    # attached to Korean nouns in KRX registries (e.g. '스마트POS', '신용카드VAN', '다층PCB').
+    # Guard only against surrounding ASCII letters/digits so 'POS' never matches 'DEPOSIT'.
+    if re.fullmatch(r"[A-Za-z0-9]{2,12}", cleaned):
+        return re.compile(rf"(?<![A-Za-z0-9]){re.escape(cleaned)}(?![A-Za-z0-9])", re.I)
+    if not re.fullmatch(r"[가-힣]+", cleaned):
+        return base
+    body = base.pattern.removeprefix(r"(?<![가-힣A-Za-z0-9])")
+    # Allow 1-4 Hangul noun modifier characters before the product noun (excluding copula '이' before '라면'),
+    # while enforcing a head-final right boundary so '전기' never matches '전기차' or '전기충전기'.
+    # 2-char Hangul nouns ending in '기' (e.g. '전기', '온기') are morphologically ambiguous tails of 'X전+기'
+    # ('충전기', '발전기'), so require a clean left boundary with no Hangul prefix.
+    if len(cleaned) == 2 and cleaned.endswith("기"):
+        return re.compile(
+            rf"(?<![가-힣A-Za-z0-9]){body}{_HANGUL_COMPOUND_RIGHT_BOUNDARY}",
+            re.I,
+        )
+    copula_guard = r"(?<!이)" if cleaned.startswith("라") else ""
+    return re.compile(
+        rf"(?<![가-힣A-Za-z0-9])(?:[가-힣]{{1,4}})?{copula_guard}{body}{_HANGUL_COMPOUND_RIGHT_BOUNDARY}",
+        re.I,
+    )
 
 
 def discovery_subject_pattern(request: dict) -> re.Pattern[str]:

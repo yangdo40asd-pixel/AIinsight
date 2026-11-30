@@ -79,7 +79,7 @@ main은 설정된 MariaDB가 사용 가능하면 저장하고, 불가하면 메�
 
 | 구분 | 패키지·모듈·API | 맡은 역할 |
 |---|---|---|
-| **입력** | Python 표준 `re`, [문맥 분류기](../../backend/services/chat/context_resolver.py), [용어 사전](../../backend/services/chat/term_glossary.py), [기업 카탈로그](../../backend/adapters/catalog.py) | 질문과 현재 대화의 테마·기업·이전 의도·대기 중인 후속 동작을 읽는다. 필요하면 [네이버 종목 자동완성](../../backend/adapters/market_client.py)으로 질문에서 지칭한 기업을 찾는다. |
+| **입력** | Python 표준 `re`, [문맥 분류기](../../archive/legacy_rule_bot/modules/context_resolver.py), [용어 사전](../../backend/services/chat/term_glossary.py), [기업 카탈로그](../../backend/adapters/catalog.py) | 질문과 현재 대화의 테마·기업·이전 의도·대기 중인 후속 동작을 읽는다. 필요하면 [네이버 종목 자동완성](../../backend/adapters/market_client.py)으로 질문에서 지칭한 기업을 찾는다. |
 | **처리·출력** | `resolve_context()`, `resolve_market_intent()` | Python 규칙으로 의도·대상 기업·테마·이어질 문맥을 정한다. 국내·세계 시황은 각각 `market_summary`·`market_brief`로 04에 전달한다. `explore`·기업 분석·비교는 06에서 자료를 준비한다. 이 분류는 모델 호출 전에 마친다. |
 | **보강·완료 기준** | 기존 채팅 분류기 유지, 리포트 설정은 실행 입력으로 전달 | 리포트는 `반도체` 등 실행 설정을 그대로 받는다. 사건 분류는 05가 담당한다. 채팅에서 국내 시황 뒤 `응`과 테마 탐색 뒤 `더 없어?`는 각자 기존 의도를 유지해야 한다. |
 
@@ -103,7 +103,7 @@ main은 설정된 MariaDB가 사용 가능하면 저장하고, 불가하면 메�
 
 | 구분 | 패키지·모듈·API | 맡은 역할 |
 |---|---|---|
-| **입력** | `catalog.py`, `_resolve_theme_explore_batch()`, [대상 선택](../../backend/services/chat/context_resolver.py) | 테마 탐색은 카탈로그에 등록된 실제 상장사에서 최초 4개·후속 최대 2개를 고른다. 후속 탐색에서 이미 소개한 종목을 제외한다. 기업 분석·비교는 03에서 결정한 종목을 사용한다. |
+| **입력** | `catalog.py`, `_resolve_theme_explore_batch()`, [대상 선택](../../archive/legacy_rule_bot/modules/context_resolver.py) | 테마 탐색은 카탈로그에 등록된 실제 상장사에서 최초 4개·후속 최대 2개를 고른다. 후속 탐색에서 이미 소개한 종목을 제외한다. 기업 분석·비교는 03에서 결정한 종목을 사용한다. |
 | **처리·출력** | `httpx`와 `urllib.request`, Python 표준 `decimal`, [기업 자료 준비](../../backend/services/finance/financial_service.py) · [네이버 종목 조회](../../backend/adapters/market_client.py) · [OpenDART 연동](../../backend/adapters/dart_basis.py) | `plan_evidence()`가 선택된 기업의 네이버 시세·연간/분기 재무·뉴스·차트 자료를 준비한다. 선택적 OpenDART `corpCode.xml`·`fnlttSinglAcnt.json`은 연간 확정 실적의 연결·별도 기준을 대조한다. 비교는 공통 기간과 회계 기준을 확인하고, 사업 역할 재정리는 이미 선택된 기업을 분류한다. [사업 역할 처리](../../backend/services/finance/company_roles.py) |
 | **보강·완료 기준** | 기존 카탈로그·기업 조회 재사용, 이슈별 사업 근거 확인 추가 | 05의 사건에서 찾은 제품·사업을 기업의 사업 자료와 연결한다. 종목별로 직접·간접·보류와 문서·날짜·원문을 남긴다. 지분 관계만 확인된 상장사는 간접으로 분류하고 사업 근거를 빼면 보류되어야 한다. |
 
@@ -172,12 +172,12 @@ main은 설정된 MariaDB가 사용 가능하면 저장하고, 불가하면 메�
 
 ### 6.5 검증 범위
 
-- 2026-11-20에 분류 직접 실행 네 건과 기존 자동 검사 **504건 통과**를 확인했다. 기존 검사에는 국내 시황→세계 시황 후속 분기, 약한 기사로 카드 수를 채우지 않는 동작, 동일 테마 추가 탐색의 중복 방지, 선택 종목의 Excel 내보내기가 포함된다. [시황 경로 검사](../../tests/integration/test_market_brief.py) · [추가 탐색 검사](../../tests/scenarios/test_follow_up_explore.py) · [선택 종목 내보내기 검사](../../tests/integration/test_selected_company_export.py)
+- 2026-11-20에 분류 직접 실행 네 건과 기존 자동 검사 **504건 통과**를 확인했다. 기존 검사에는 국내 시황→세계 시황 후속 분기, 약한 기사로 카드 수를 채우지 않는 동작, 동일 테마 추가 탐색의 중복 방지, 선택 종목의 Excel 내보내기가 포함된다. [시황 경로 검사](../../archive/legacy_rule_bot/tests/integration/test_market_brief.py) · [추가 탐색 검사](../../archive/legacy_rule_bot/tests/scenarios/test_follow_up_explore.py) · [선택 종목 내보내기 검사](../../tests/integration/test_selected_company_export.py)
 - 실제 외부 자료와 화면으로 확인한 기존 증거는 [국내외 시황 검수](../history/changes/2026-11-18_국내외_시황_브리핑_개선.md)와 [MariaDB 재시작 검수](현재_DB구조_및_GitHub대조_2026-11-16.md#13-2026-11-19-실제-mariadb-재시작-검수-및-수정안)에 있다. 이후 자동 리포트의 독립 실행·보관·전달은 [구현 및 검수 기록](../history/changes/2026-11-21_반도체_마감_리포트_자동화.md)에 남겼다.
 
 ### 6.6 2026-11-21 실행 05·06 구현 및 검수 기록
 
 - **05 이슈 선별.** 한국 시각 기준 최근 36시간 기사 중 삼성전자·SK하이닉스의 HBM4·HBM4E 양산 시작·샘플 출하를 명시한 보도를 처리한다. 당사자·제품·사건 단계·기사 게시일이 같은 보도는 한 이슈에 연결한다. 같은 URL은 한 번 표시하고, 기사 제목과 발췌에 드러난 전망·미확인 표현은 제외한다. 여러 날짜에 걸친 동일 사건 추적은 미구현이다. 기존 국내 시황의 ‘업종’ 카드 자리를 사용하며, 전체 이슈 카드는 최대 세 개다. [이슈 파싱 및 묶기](../../backend/services/market/semiconductor_issues.py) · [시황 연결](../../backend/services/market/domestic_market_issues.py)
 - **06 종목 선별.** 초기 후보는 삼성전자·SK하이닉스·한미반도체·삼성물산이다. 보도 당사자와 해당 제품의 공식 자료가 모두 확인되면 직접 관련, 해당 제품의 생산 장비나 당사자 지분 자료가 있으면 간접 관련, 근거가 부족하면 보류한다. 장비 사업 확인과 해당 사건의 납품 확인은 구분한다. 판단에 사용한 자료의 날짜와 원문을 ‘기업별 연결 근거’에서 열 수 있다. 기업 자료는 등록 시 확인한 공개 문서이며, 공시를 자동 수집하는 범위는 후속 단계다. [기업 근거 목록](../../backend/adapters/semiconductor_business_sources.py) · [화면 표시](../../frontend/components/chat_view.py)
-- **재현 검수.** 2026-02-12 삼성전자 HBM4 양산 기사 두 건을 고정 입력으로 재생했다. 데스크톱 1400px과 모바일 390px에서 이슈 카드 1개·기사 링크 2개, 삼성전자 직접 관련, 삼성물산 간접 관련, SK하이닉스 보류, 사업 자료 링크를 확인했다. 자동 검사에서 최신 범위 밖·전망·다른 회사가 등장하는 제목을 제외하고, 사업 근거를 제거하면 보류하는 동작을 확인했다. 전체 검사 510건 통과. [회귀 검사](../../tests/unit/test_semiconductor_issues.py) · [대화 연동 검사](../../tests/integration/test_market_brief.py)
+- **재현 검수.** 2026-02-12 삼성전자 HBM4 양산 기사 두 건을 고정 입력으로 재생했다. 데스크톱 1400px과 모바일 390px에서 이슈 카드 1개·기사 링크 2개, 삼성전자 직접 관련, 삼성물산 간접 관련, SK하이닉스 보류, 사업 자료 링크를 확인했다. 자동 검사에서 최신 범위 밖·전망·다른 회사가 등장하는 제목을 제외하고, 사업 근거를 제거하면 보류하는 동작을 확인했다. 전체 검사 510건 통과. [회귀 검사](../../tests/unit/test_semiconductor_issues.py) · [대화 연동 검사](../../archive/legacy_rule_bot/tests/integration/test_market_brief.py)
 - **현재 자료 확인.** 2026-11-21에 네이버 증권에서 기사 63건(고유 URL 48개)을 가져왔다. 그 조회에서는 지원 범위에 들어오는 확인된 HBM 사건이 0건이었다. 사건이 있을 때의 두 기사 묶기와 기업별 표시 검증은 위 과거 보도 재생으로 확인했다.

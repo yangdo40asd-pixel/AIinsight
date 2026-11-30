@@ -26,7 +26,9 @@ from backend.services.chat.concept_response import industry_impact_background
 from backend.services.finance.financial_periods import wants_annual_financials
 from backend.services.market.market_brief import market_follow_up_mode, resolve_market_intent
 from backend.services.chat.question_scope import company_discovery_request, has_financial_subject, has_industry_concept, scoped_request
-from backend.services.chat.industry_context import INDUSTRY_FOCUS, industry_followup, stock_reference_message
+from backend.services.chat.industry_context import (
+    INDUSTRY_FOCUS, industry_followup, normalize_user_message, stock_reference_message,
+)
 from backend.services.chat.routing_policy import PENDING_AXIS_CHOICES
 from backend.services.chat.scope_guard import (
     has_narrow_theme_subtopic,
@@ -563,21 +565,31 @@ def _accept_industry_offer(message: str, context: Dict[str, Any], pending: Dict[
     }
 
 
+def _choice_key(text: str) -> str:
+    """Compare a typed or clicked choice without width, spacing or closing-punctuation noise."""
+    return normalize_user_message(text).rstrip(".!?？！").casefold()
+
+
 def resolve_context(message: str, current_context: Dict[str, Any]) -> Dict[str, Any]:
-    raw_msg = (message or "").strip()
+    raw_msg = normalize_user_message(message)
     effective, notice = scoped_request(raw_msg)
     if notice:
         mentioned = _match_companies_in_message(raw_msg)
         return _scope_notice(current_context, notice, mentioned_company=mentioned[0] if mentioned else None)
+    chosen = _choice_key(effective)
     for axis in current_context.get(PENDING_AXIS_CHOICES) or ():
-        if isinstance(axis, dict) and axis.get("topic") and effective in (axis.get("effectiveMessage"), axis.get("label")):
+        if isinstance(axis, dict) and axis.get("topic") and chosen in {
+            _choice_key(str(axis.get(key) or "")) for key in ("effectiveMessage", "label") if axis.get(key)
+        }:
             request = {key: axis[key] for key in ("topic", "role", "listedOnly", "searchHints")}
+            if axis.get("candidateSeeds"):
+                request["candidateSeeds"] = list(axis["candidateSeeds"])
             return {**_scope_notice(current_context, "industry_discovery"),
                     "industryDiscovery": {**request, "acceptedAxis": True},
                     "effectiveMessage": axis["effectiveMessage"]}
     pending = current_context.get("pendingAction")
     if (isinstance(pending, dict) and pending.get("type") == "discover_industry" and pending.get("topic")
-            and effective == pending.get("effectiveMessage")):
+            and effective == normalize_user_message(str(pending.get("effectiveMessage") or ""))):
         return _accept_industry_offer(raw_msg, current_context, pending)
     discovery = company_discovery_request(effective)
     if discovery and any(discovery.get(key) for key in ("explicitRole", "region", "limit")):

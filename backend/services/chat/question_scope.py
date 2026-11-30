@@ -111,6 +111,17 @@ _DISCOVERY_ROLE = re.compile(
     r"(?P<distribution>유통|판매|파는)(?:하는|한|해온)?|"
     r"(?P<direct>만드는|만든|만들어\s*온)"
 )
+# A role counts as requested only in a verb or company-noun form ("제조하는", "개발사").
+# A bare noun such as "운영 부담" describes the user's situation, not the company's role.
+_ROLE_TAIL = r"(?=\s*(?:하는|한|해\s*온|해온|하고\s*있는|중인|사(?![가-힣])|업체|기업|회사|상장사))"
+_REQUESTED_ROLE = re.compile(
+    rf"(?P<manufacturing>제조|생산|양산){_ROLE_TAIL}|"
+    rf"(?P<development>개발|구현){_ROLE_TAIL}|"
+    rf"(?P<operation>운영){_ROLE_TAIL}|"
+    rf"(?P<supply>공급|납품){_ROLE_TAIL}|"
+    r"(?P<release>출시(?=\s*(?:하는|한|해\s*온|해온|하고\s*있는))|선보(?:인|이는))|"
+    r"(?P<direct>만드는|만든|만들어\s*온)"
+)
 _BUSINESS_ACTIVITY = re.compile(r"사업(?:을)?\s*(?:하는|한|하고\s*있는|(?:영위|전개)하(?:는|고\s*있는))$")
 _ACTIVITY_MODIFIER = r"직접|자체(?:적으로)?|실제로|실제"
 _OWN_PRODUCTION = re.compile(r"(?:^|\s)(?:직접|자체(?:적으로)?)(?=\s|$)")
@@ -354,6 +365,27 @@ def company_discovery_request(message: str) -> dict[str, str | bool | int] | Non
     return request
 
 
+def _requested_role(message: str, topic: str, role: str) -> str:
+    """Keep a model-proposed role only when the user asked for that role in the question."""
+    if role == "direct":
+        return role
+    mentioned_roles = {match.lastgroup for match in _REQUESTED_ROLE.finditer(message)}
+    if "direct" in mentioned_roles:  # The product type determines the meaning of "만들다".
+        mentioned_roles.add("development" if _DIGITAL_PRODUCT.search(topic) else "manufacturing")
+    if "operation" in mentioned_roles:
+        mentioned_roles.add("development")
+    return role if role in mentioned_roles else "direct"
+
+
+DOMESTIC_REGIONS = frozenset({"국내", "한국", "대한민국", "우리나라"})
+
+
+def has_region_constraint(request: dict) -> bool:
+    """A domestic region on a listed-company request repeats the listing scope and narrows nothing."""
+    region = request.get("region")
+    return bool(region) and not (request.get("listedOnly") and region in DOMESTIC_REGIONS)
+
+
 def inferred_discovery_request(message: str, topic: str, role: str, *, anchored: bool = False) -> dict | None:
     """Reapply the request's restrictions to a model-extracted search topic."""
     compact_topic = re.sub(r"\s+", "", topic).casefold()
@@ -365,6 +397,8 @@ def inferred_discovery_request(message: str, topic: str, role: str, *, anchored:
         request = _discovery_request(topic, "", listed=known["listedOnly"])
         if not request:
             return None
+        if not known.get("explicitRole"):
+            role = _requested_role(message, topic, role)
         return {**known, "topic": request["topic"], "role": known["role"] if known.get("explicitRole") else role}
     # A search hint cannot stand in for a requested buyer, exclusion, count, or ranking.
     if (_DISCOVERY_RESTRICTION.search(message)
@@ -379,14 +413,8 @@ def inferred_discovery_request(message: str, topic: str, role: str, *, anchored:
         )
         if role == "direct" or (explicitly_making and role != "manufacturing"):
             return None
-    if anchored and role != "direct":
-        mentioned_roles = {match.lastgroup for match in _DISCOVERY_ROLE.finditer(message)}
-        if "direct" in mentioned_roles:  # The product type determines the meaning of "만들다".
-            mentioned_roles.add("development" if _DIGITAL_PRODUCT.search(topic) else "manufacturing")
-        if "operation" in mentioned_roles:
-            mentioned_roles.add("development")
-        if role not in mentioned_roles:
-            role = "direct"
+    if anchored:
+        role = _requested_role(message, topic, role)
     regions = [match[1] for match in _DISCOVERY_REGION.finditer(message)]
     return _discovery_request(
         " ".join((*regions, topic)), "" if role == "direct" else role,

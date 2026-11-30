@@ -1607,3 +1607,9 @@ def get_normalized_source(source_id: str) -> Dict[str, Any]:
     }
 
 
+THEME_SYNONYMS: Dict[str, List[str]] = {
+    "semiconductor": ["반도체", "ai 반도체", "ai반도체", "hbm", "칩", "파운드리", "메모리", "패키징", "웨이퍼"],
+    "robotics": ["로봇", "휴머노이드", "자동화", "스마트팩토리", "협동로봇", "감속기", "액추에이터"],
+    "secondary-battery": ["2차전지", "이차전지", "배터리", "양극재", "음극재", "전고체", "전기차", "ess"],
+    "power-infra": ["전력", "전력설비", "전력인프라", "변압기", "전력망", "송배전", "차단기", "그리드"],
+}

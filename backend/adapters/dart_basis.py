@@ -250,6 +250,11 @@ async def resolve_dart_corp_code(ticker: str) -> str | None:
         return await _cached_corp_code(ticker, key)
 
 
+def corp_codes_cached() -> bool:
+    """Whether the ticker-to-corp-code directory is loaded, so a filing request skips that download."""
+    return bool(_corp_cache['mapping']) and time.monotonic() < _corp_cache['expires']
+
+
 async def _cached_corp_code(ticker: str, key: str) -> str | None:
     global _failure_until
     now = time.monotonic()

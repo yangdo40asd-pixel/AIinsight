@@ -36,7 +36,12 @@ class GenerationProvidersTests(IsolatedAsyncioTestCase):
         config = sent["generativelanguage.googleapis.com"]["generationConfig"]
         self.assertEqual(config["responseMimeType"], "application/json")
         self.assertEqual(config["thinkingConfig"], {"thinkingLevel": "LOW"})
-        self.assertEqual(sent["api.groq.com"]["response_format"], {"type": "json_object"})
+        response_format = sent["api.groq.com"]["response_format"]
+        self.assertEqual(response_format["type"], "json_schema")
+        self.assertTrue(response_format["json_schema"]["strict"])
+        routes = response_format["json_schema"]["schema"]["properties"]["route"]["enum"]
+        self.assertIn("market_brief", routes)
+        self.assertNotIn("direct", routes)
         self.assertEqual((result["provider"], result["text"]), ("groq", valid_intent))
 
     async def test_gemini_selects_visible_answer_and_does_not_invoke_groq(self):

@@ -42,20 +42,28 @@ async def generate_gemini_response(
         "generationConfig": {"temperature": 0.15, "maxOutputTokens": 3072},
     }
     news_sections = evidence.get("narrativeKind") == "news" and bool(evidence.get("turnChoices"))
-    if news_sections or evidence.get("industryDiscovery") or evidence.get("industryNarrative"):
+    is_agent_call = bool(evidence.get("agentPlan") or evidence.get("agentRespond"))
+    if evidence.get("agentPlan"):
+        body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=1536, temperature=0.15)
+    elif evidence.get("agentRespond"):
+        body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=3072, temperature=0.25)
+    elif news_sections or evidence.get("industryDiscovery") or evidence.get("industryNarrative") or evidence.get("groundedDiscoverySelect"):
         body["generationConfig"]["responseMimeType"] = "application/json"
     elif evidence.get("intentRouting"):
-        body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=768)
-        if model in {"gemini-3.5-flash", "gemini-3.5-flash-lite"}:
-            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "LOW"}
+        body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=1280)
     elif any(evidence.get(key) for key in ("topicExpand", "casualBridge")):
         body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=512)
     elif evidence.get("turnPlanning") or evidence.get("topicPlanning"):
         body["generationConfig"].update(responseMimeType="application/json", maxOutputTokens=256)
+    if (evidence.get("intentRouting") or evidence.get("groundedDiscoverySelect")) and model in {
+        "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    }:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "LOW"}
     failure = {"text": "", "model": model, "provider": "gemini"}
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent"
+    timeout_sec = 25.0 if evidence.get("agentRespond") else 15.0
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=timeout_sec) as client:
             response = await client.post(endpoint, headers={"x-goog-api-key": settings.api_key}, json=body)
         if response.status_code != 200:
             logger.warning("Gemini request unavailable: intent=%s status=%s model=%s", intent, response.status_code, model)
@@ -79,6 +87,8 @@ async def generate_gemini_response(
         return {**failure, "mode": "provider_error"}
     if not text:
         return {**failure, "mode": "empty_response"}
+    if is_agent_call:
+        return {"text": text, "model": model, "provider": "gemini", "mode": "gemini"}
     if news_sections:
         text, decisions, findings = read_news_sections(text, evidence)
         if findings:

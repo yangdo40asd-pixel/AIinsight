@@ -75,18 +75,18 @@ def compound_search_terms(topic: str) -> tuple[str, ...]:
     return clean_search_terms([topic[-2:], topic[-3:]], topic)
 
 
-def decompose_hint_terms(hints: tuple[str, ...], topic: str) -> tuple[str, ...]:
-    """Split multi-word candidate leads without broadening the requirements for evidence."""
-    tokens = [
-        token
-        for hint in hints
-        if len(hint.split()) > 1
-        for token in hint.split()
-        if token not in _GENERIC_PRODUCT_SUFFIXES
-    ]
-    existing = {re.sub(r"\s+", "", hint).casefold() for hint in hints}
-    eligible = [token for token in tokens if token.casefold() not in existing]
-    return clean_search_terms(eligible, topic)
+def decompose_hint_terms(hints: tuple[str, ...], topic: str = "") -> tuple[str, ...]:
+    """Keep compact spellings and final product nouns as search leads."""
+    known = {" ".join(hint.split()).casefold() for hint in hints}
+    variants = []
+    for hint in hints:
+        words = hint.split()
+        if len(words) < 2:
+            continue
+        variants.append("".join(words))
+        if words[-1] not in _GENERIC_PRODUCT_SUFFIXES:
+            variants.append(words[-1])
+    return clean_search_terms([term for term in variants if term.casefold() not in known], topic)
 
 
 def clear_topic_expansion_cache() -> None:

@@ -6,6 +6,7 @@ import time
 
 from backend.llm.generation import generate_response
 from backend.llm.industry_narrative import read_industry_narrative
+from backend.services.chat.discovery_diagnostics import unsearched_axes
 
 
 _ACTIVITY = {
@@ -64,8 +65,9 @@ def build_industry_reply(
             for source in company.get("detailEvidence", [])
             if source.get("sourceId") in sources
         ]
-        description = _fallback_detail(company, topic, detail)
-        if company["role"] == "app_provider":
+        pre_explained = str(company.get("groundedExplanation") or "").strip()
+        description = pre_explained or _fallback_detail(company, topic, detail)
+        if not pre_explained and company["role"] == "app_provider":
             operator = next((source for source in supporting if source.get("appActivity") == "운영"), None)
             if operator and operator.get("sourceId") in sources and operator != detail:
                 description += f" {operator['displayText']}"
@@ -80,12 +82,16 @@ def build_industry_reply(
             "sourceIds": list(dict.fromkeys([*required_sources, *reference_ids, *extra_detail_ids])),
             "roleLabel": role_label,
         })
+        if company.get("domainTopic"):
+            items[-1]["domainTopic"] = str(company["domainTopic"])
+        if isinstance(company.get("verification"), dict):
+            items[-1]["verification"] = company["verification"]
         if re.fullmatch(r"\d{6}", company.get("ticker") or ""):
             items[-1]["listing"] = {"name": company["name"], "ticker": company["ticker"],
                                     "activity": role_label}
         # A registry field is a quoted data point. A model cannot infer a
         # manufacturing role or financial outlook from that field alone.
-        if company["role"] in {"listed_product", "listed_sector", "product_context"}:
+        if pre_explained or company["role"] in {"listed_product", "listed_sector", "product_context"}:
             continue
         candidates.append({
             "id": str(position), "company": company["name"], "role": company["role"],
@@ -108,14 +114,13 @@ def build_industry_reply(
         "industryPresentation": presentation, "industrySuggestions": _suggestions(request, companies),
         "sources": list(sources.values()), "industryFocus": focus,
     }
-    if request.get("altAxes"):
-        result["pendingAxisChoices"] = request["altAxes"]
-    if (not request.get("acceptedAxis") and candidates
+    if axes := unsearched_axes(request):
+        result["pendingAxisChoices"] = axes
+    if (not request.get("acceptedAxis") and not meta.get("groundedAttempted") and candidates
             and all(candidate["passages"] and candidate["primarySource"] in sources for candidate in candidates)):
         result["industryNarrativeRequest"] = {
             "topic": topic, "role": request["role"], "serviceActivity": request.get("serviceActivity"),
             "candidates": candidates, "partialMatch": bool(partial),
-            **({"themeRationale": request["themeRationale"]} if request.get("themeRationale") else {}),
         }
     return result
 
@@ -124,9 +129,9 @@ def _overview(request: dict, items: list[dict], partial: str) -> str:
     if not items:
         return ""
     names = ", ".join(re.sub(r" \(\d{6}\)$", "", item["company"]) for item in items)
-    rationale = request.get("themeRationale")
+    # The pre-search themeRationale is an unverified hypothesis; summarize verified facts only.
     if partial:
-        return f"{rationale}\n\n{partial}" if rationale else partial
+        return partial
     if request.get("action") == "filter":
         return f"앞서 소개한 곳 중 요청한 조건에 맞는 기업은 {names}입니다."
     if request.get("action") == "more":
@@ -136,11 +141,18 @@ def _overview(request: dict, items: list[dict], partial: str) -> str:
         return f"‘{topic}’ 변화가 사업에 미치는 영향을 다룬 보도에서 {names} 관련 내용을 확인했어요."
     if request.get("ownProduction"):
         return f"‘{topic}’의 직접 생산이 확인된 기업은 {names}입니다."
-    conclusion = (
+    verified_domains = list(dict.fromkeys(
+        str(item.get("domainTopic") or "").strip() for item in items if str(item.get("domainTopic") or "").strip()
+    ))
+    if len(verified_domains) > 1:
+        domains = ", ".join(verified_domains[:3])
+        return (f"이번 조회에서는 {domains} 분야에서 {names}의 실제 사업을 확인했어요."
+                if request["listedOnly"] else f"이번 조회에서는 {domains} 분야에서 {names}을 확인했어요.")
+    topic = verified_domains[0] if verified_domains else topic
+    return (
         f"{topic} 사업을 확인한 국내 상장사는 {names}입니다."
         if request["listedOnly"] else f"{topic} 분야에서 확인한 기업은 {names}입니다."
     )
-    return f"{rationale}\n\n{conclusion}" if rationale else conclusion
 
 
 def _limitation(request: dict, items: list[dict], empty: str, partial: str) -> str:
@@ -158,12 +170,15 @@ def _fallback_detail(company: dict, topic: str, detail: dict | None) -> str:
     product = f" ‘{company['product']}’" if company.get("product") else ""
     role = company.get("serviceActivity") or company["role"]
     detail_text = detail["displayText"] if detail else ""
+    # A limitation the evidence layer attached (for example an unconfirmed usage) stays visible.
+    scope_note = str(company.get("scopeLimitation") or "").strip()
     if role == "exposure":
         return company["quote"]
     if company.get("ownsProduction") and detail and detail.get("productLabel"):
         return f"공시 생산실적표에 ‘{detail['productLabel']}’의 실제 생산량과 가동률을 함께 기재했습니다."
     if summary := company.get("businessSummary"):
-        return f"{summary} {detail_text}".strip()
+        body = f"{summary} {detail_text}".strip()
+        return f"{body} {scope_note}".strip() if scope_note and scope_note not in body else body
     if role == "app_provider":
         introduction = f"앱 등록정보에서{product}의 제공사로 확인돼요."
         return f"{introduction} 앱 소개에 따르면 {detail_text}" if detail_text else introduction
@@ -172,10 +187,14 @@ def _fallback_detail(company: dict, topic: str, detail: dict | None) -> str:
     if role == "contract":
         return f"{topic} 공급계약을 체결했다는 사실이 확인됐어요."
     if detail_text:
-        return detail_text
+        return f"{detail_text} {scope_note}".strip()
+    if quote := " ".join(str(company.get("quote") or "").split()).rstrip("."):
+        # Without a product field, the verified source sentence is the most specific fact available.
+        return f"자료에서 ‘{quote}’는 내용을 확인했어요. {scope_note}".strip()
     if product:
-        return f"{topic} {_ACTIVITY[role]}에 해당하며, 근거에서 확인한 제품은{product}예요."
-    return f"{topic} {_ACTIVITY[role]} 사업이 확인돼요."
+        return f"{topic} {_ACTIVITY[role]}에 해당하며, 근거에서 확인한 제품은{product}예요. {scope_note}".strip()
+    activity = "관련" if role == "business" else _ACTIVITY[role]
+    return f"{topic} {activity} 사업이 확인돼요. {scope_note}".strip()
 
 
 def _suggestions(request: dict, companies: list[dict]) -> list[dict]:
@@ -183,7 +202,8 @@ def _suggestions(request: dict, companies: list[dict]) -> list[dict]:
         return []
     choices = [
         {"id": f"alt-axis-{index}", "text": axis["effectiveMessage"], "label": axis["label"], "intent": "general"}
-        for index, axis in enumerate(request.get("altAxes") or (), 1)
+        for index, axis in enumerate(unsearched_axes(request), 1)
+        if axis.get("label") and axis.get("effectiveMessage")
     ]
     if companies:
         choices.append({"text": "다른 업체도 있어?", "label": "다른 기업 더 찾아보기"})

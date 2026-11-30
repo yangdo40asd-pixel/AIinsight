@@ -284,12 +284,17 @@ def _uses_attachment_as_reference(msg_lower: str) -> bool:
     return any(cue in msg_lower for cue in _REFERENCE_CUES)
 
 
+_FIN_TERM_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9가-힣])(?:per|pbr|roe|roa|eps|bps|ebitda|ev/ebitda|psr|peg|hbm|파운드리|양극재|음극재|전고체|영업이익률|부채비율|배당수익률|시가총액|컨센서스|공매도|액면분할|자사주)(?:$|[^A-Za-z0-9가-힣])",
+    re.I,
+)
+
+
 def _asks_about_theme_or_term(msg_lower: str) -> bool:
     """True when the user's own words name a theme, glossary term, or stock request."""
-    from backend.services.chat.context_resolver import THEME_SYNONYMS
-    from backend.services.chat.term_glossary import match_glossary_terms
+    from backend.adapters.catalog import THEME_SYNONYMS
 
-    if match_glossary_terms(msg_lower):
+    if _FIN_TERM_RE.search(msg_lower):
         return True
     if any(cue in msg_lower for cue in _OTHER_SUBJECT_CUES):
         return True

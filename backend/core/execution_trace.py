@@ -71,6 +71,7 @@ class TraceStep:
 
 @dataclass
 class TurnTrace:
+    question: str = ""
     started_at: float = field(default_factory=time.monotonic)
     steps: list[TraceStep] = field(default_factory=list)
 
@@ -81,8 +82,10 @@ class TurnTrace:
     def finalize(
         self,
         *,
+        effective_question: str = "",
         intent: str = "",
         response_mode: str = "",
+        answer_preview: str = "",
     ) -> dict[str, Any]:
         total_ms = max(0, int((time.monotonic() - self.started_at) * 1000))
         statuses = [step.status for step in self.steps]
@@ -97,7 +100,7 @@ class TurnTrace:
             for step in self.steps
             if step.status in {"error", "warning"} and (step.error or step.summary)
         ]
-        return {
+        result: dict[str, Any] = {
             "intent": intent,
             "responseMode": response_mode,
             "overallStatus": overall,
@@ -105,17 +108,27 @@ class TurnTrace:
             "issues": issues,
             "steps": [step.to_dict() for step in self.steps],
         }
+        if self.question:
+            result["question"] = _safe_text(self.question, 240)
+            result["effectiveQuestion"] = _safe_text(effective_question or self.question, 240)
+        if answer_preview:
+            result["answerPreview"] = _safe_text(answer_preview, 180)
+        return result
 
 
 _CURRENT_TRACE: ContextVar[TurnTrace | None] = ContextVar("turn_execution_trace", default=None)
 
 
-def start_turn_trace() -> Token[TurnTrace | None]:
-    return _CURRENT_TRACE.set(TurnTrace())
+def start_turn_trace(question: str = "") -> Token[TurnTrace | None]:
+    return _CURRENT_TRACE.set(TurnTrace(question=(question or "").strip()))
 
 
 def reset_turn_trace(token: Token[TurnTrace | None]) -> None:
     _CURRENT_TRACE.reset(token)
+
+
+def current_trace_active() -> bool:
+    return _CURRENT_TRACE.get() is not None
 
 
 def record_trace_step(
@@ -148,10 +161,17 @@ def record_trace_step(
 
 def finish_turn_trace(
     *,
+    effective_question: str = "",
     intent: str = "",
     response_mode: str = "",
+    answer_preview: str = "",
 ) -> dict[str, Any] | None:
     trace = _CURRENT_TRACE.get()
     if trace is None:
         return None
-    return trace.finalize(intent=intent, response_mode=response_mode)
+    return trace.finalize(
+        effective_question=effective_question,
+        intent=intent,
+        response_mode=response_mode,
+        answer_preview=answer_preview,
+    )

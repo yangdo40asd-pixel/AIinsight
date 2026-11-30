@@ -145,7 +145,8 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
             self.assertEqual(first["context"]["industryDiscoveryFocus"]["request"]["role"], "direct")
             self.assertEqual(first["context"]["industryDiscoveryFocus"]["request"]["topic"], "결제 단말기")
             self.assertIn("한빛결제", first["message"]["content"])
-            self.assertIn("결제 단말기·무인 키오스크", first["message"]["content"])
+            self.assertNotIn("매장 운영 부담을 줄이는", first["message"]["content"])
+            self.assertIn("POS", first["message"]["content"])
             alt_chips = [s for s in first["message"]["suggestions"] if s.get("id") == "alt-axis-1"]
             self.assertEqual(len(alt_chips), 1)
             self.assertEqual(alt_chips[0]["label"], "식자재 유통 상장사 보기")
@@ -338,8 +339,8 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
         self.assertEqual(route["detail"]["routingReason"], "situational_broad_theme")
 
 
-    async def test_single_krx_hit_still_expands_and_records_candidate_audit(self):
-        """When searchHints only hit 1 KRX company (< expected_count), topic_expander runs and filter trace records candidateAudit + llmRejectedCandidates."""
+    async def test_inferred_hints_avoid_a_second_topic_call_and_record_candidate_audit(self):
+        """Verified expanded products are visible and KRX-only matches are rejected."""
         clear_topic_expansion_cache()
         from datetime import date
         from backend.adapters.listed_products import match_listed_products
@@ -350,7 +351,7 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
             '"topic":"무인 주문",'
             '"themeRationale":"매장 인건비 절감을 돕는 무인 주문·결제 단말기 산업과 연결됩니다.",'
             '"role":"direct","listedOnly":true,"ownProduction":false,'
-            '"searchHints":["키오스크","테이블오더"],'
+            '"searchHints":["키오스크","테이블오더","전자결제"],'
             '"altAxes":[{"topic":"상업용 식자재 유통","searchHints":["식자재"],"label":"상업용 식자재 유통 상장사 보기"}]}'
         )
         krx_rows = (
@@ -420,8 +421,7 @@ class Plan15AiFirstThemeInferenceE2ETests(IsolatedAsyncioTestCase):
                 session_id="plan15-single-krx-expand-audit",
             )
 
-        # Single KRX hit (1 < expected_count=2) must trigger topic_expander instead of skipping
-        expand_llm.assert_awaited_once()
+        expand_llm.assert_not_awaited()
         content = reply["message"]["content"]
         self.assertIn("포스뱅크", content)
         self.assertNotIn("한국결제", content)

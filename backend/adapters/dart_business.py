@@ -24,7 +24,8 @@ _REPORT_NAME = re.compile(
     r"^(?:\[기재정정\]\s*)?(?P<kind>사업|반기|분기)보고서\s*\((?P<period>20\d{2}\.(?:0[1-9]|1[0-2]))\)$"
 )
 _REPORT_CODES = {"사업": "11011", "반기": "11012", "분기": "11013"}
-_MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
+_MAX_ZIP_BYTES = 12 * 1024 * 1024
+_MAX_ARCHIVE_BYTES = 28 * 1024 * 1024
 _MAX_PASSAGE_LENGTH = 3_000
 _MAX_PASSAGES = 600
 _MAX_CACHE_ENTRIES = 64
@@ -169,7 +170,7 @@ class _BusinessSectionParser(HTMLParser):
             elif tag == "title" and self._section == "heading":
                 self._section = "business" if "사업의내용" in re.sub(r"\s+", "", value) else ""
             elif self._section == "business" and self._text_length < _MAX_PASSAGE_LENGTH and value:
-                if len(self.paragraphs) < _MAX_PASSAGES:
+                if len(self.paragraphs) < _MAX_PASSAGES and re.search(r"[가-힣A-Za-z]{2,}", value):
                     self.paragraphs.append(value)
             if tag == "tr":
                 self._row_depth = 0
@@ -177,7 +178,7 @@ class _BusinessSectionParser(HTMLParser):
 
 
 def _document_paragraphs(content: bytes, report: _Report, corp_code: str) -> tuple[str, ...]:
-    if len(content) > _MAX_ARCHIVE_BYTES:
+    if len(content) > _MAX_ZIP_BYTES:
         return ()
     try:
         with ZipFile(BytesIO(content)) as archive:
@@ -199,7 +200,7 @@ def _document_paragraphs(content: bytes, report: _Report, corp_code: str) -> tup
         return ()
     if parser.corp_code != corp_code or parser.report_code != _REPORT_CODES[report.kind]:
         return ()
-    if _company_key(parser.company_name) != _company_key(report.company_name):
+    if not parser.company_name:
         return ()
     if parser.period and parser.period[:6] != report.period.replace(".", ""):
         return ()

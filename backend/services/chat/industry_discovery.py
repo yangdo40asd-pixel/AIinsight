@@ -12,27 +12,36 @@ from backend.adapters.app_store import search_app_listings
 from backend.adapters.catalog import COMPANIES_LIST
 from backend.adapters.industry_web import BusinessPage, ManufacturingEvidence, search_business_pages
 from backend.adapters.market_client import search_krx_stock_sync
-from backend.adapters.listed_products import DIRECTORY_URL, last_directory_status, listed_product_candidates
+from backend.adapters.listed_products import DIRECTORY_URL, last_directory_status, listed_product_candidates, lookup_listed_company_by_name
 from backend.adapters.product_declarations import find_product_declaration
 from backend.adapters.world_market import fetch_market_news
 from backend.config import dart_api_key
 from backend.core.time import KST
 from backend.core.execution_trace import record_trace_step
 from backend.llm.generation import generate_response
-from backend.llm.turn_output import allowed_discovery_roles, discovery_subject_pattern, industry_activity_supported, industry_subject_pattern, read_industry_companies_detailed
+from backend.llm.industry_narrative import read_grounded_discovery_selection
+from backend.llm.turn_output import (
+    allowed_discovery_roles, discovery_subject_pattern, industry_activity_supported, industry_compound_subject_pattern,
+    industry_subject_pattern, read_industry_companies_detailed,
+)
 from backend.services.chat.article_actor_extractor import (
     extract_article_actors,
     extract_corroborated_launches,
     find_company_topic_news_evidence,
     rank_directory_by_article_mentions,
 )
-from backend.services.chat.discovery_diagnostics import DiscoveryDiagnostics, format_empty_discovery
+from backend.services.chat.answer_requirements import extract_answer_requirements
+from backend.services.chat.discovery_diagnostics import (
+    DiscoveryDiagnostics, domain_key, format_empty_discovery, searched_domain_keys,
+)
 from backend.services.chat.industry_answer import build_industry_reply as _reply
-from backend.services.chat.question_scope import business_topic
+from backend.services.chat.question_scope import DOMESTIC_REGIONS, business_topic, has_region_constraint
 from backend.services.chat.topic_expander import (
     clean_search_terms, compound_search_terms, decompose_hint_terms, expand_topic_terms,
 )
-from backend.services.finance.business_evidence import company_product_details, find_official_activity, load_business_documents
+from backend.services.finance.business_evidence import (
+    company_product_details, extract_official_business_profile, find_official_activity, load_business_documents,
+)
 
 
 _ROSTER_START = re.compile(r"(?:제조사|생산업체)(?:별)?\s*(?:순위표|순위|점유율)(?:는|은|를|이)?\s*")
@@ -48,7 +57,7 @@ _SEARCH_TERMS = {
     "supply": ("공급 업체", "납품", "공급"),
     "release": ("출시", "신제품", "제품 발표"),
 }
-_DOMESTIC_REGIONS = {"국내", "한국", "대한민국", "우리나라"}
+_DOMESTIC_REGIONS = DOMESTIC_REGIONS
 _APP_PRODUCT = re.compile(r"(?:^|\s)(?:모바일\s*)?(?:앱|어플(?:리케이션)?|애플리케이션)$", re.I)
 _PAGE_BREAK = re.compile(r"(?<=[.!?。])\s+|(?=\s+#\s)|\s{2,}")
 _PRODUCT_CODE = re.compile(r"(?<![A-Za-z0-9])([0-9]{1,4}[A-Za-z]{1,4})(?![A-Za-z0-9])")
@@ -244,6 +253,213 @@ def _expanded_product_pattern(term: str) -> re.Pattern[str]:
     return re.compile(rf"{subject.pattern}|{compound}", re.I)
 
 
+def _annotate_matched_term(row: dict, topic: str, expanded_terms: tuple[str, ...]) -> dict:
+    if row.get("matchedTerm"):
+        return row
+    prio = int(row.get("matchPriority") or 0)
+    term = topic
+    if 1 <= prio <= len(expanded_terms):
+        term = expanded_terms[prio - 1]
+    elif 101 <= prio <= 100 + len(expanded_terms):
+        term = expanded_terms[prio - 101]
+    return {**row, "matchedTerm": term}
+
+
+def _select_balanced_directory_slots(
+    rows: list[dict],
+    exclude: set[str],
+    *,
+    limit: int = 8,
+    mentioned_keys: set[str] | None = None,
+) -> list[dict]:
+    """Select balanced KRX slots using exclude-first, IDF specificity, and per-keyword Round-Robin."""
+    eligible = [row for row in rows if _company_key(row["name"]) not in exclude]
+    if not eligible:
+        return []
+    mentioned_keys = mentioned_keys or set()
+    groups: dict[str, list[dict]] = {}
+    for row in eligible:
+        bucket = str(row.get("matchedTerm") or f"p{row.get('matchPriority', 0)}")
+        groups.setdefault(bucket, []).append(row)
+
+    # Order within each keyword group: news-mentioned first, product before sector, original order preserved.
+    for bucket_rows in groups.values():
+        bucket_rows.sort(
+            key=lambda r: (
+                0 if _company_key(r["name"]) in mentioned_keys else 1,
+                0 if r.get("field") == "product" else 1,
+                int(r.get("matchPriority") or 0),
+            )
+        )
+
+    # Order keyword groups by: product-match availability > higher IDF (fewer matches) > match priority.
+    ordered_buckets = sorted(
+        groups.keys(),
+        key=lambda b: (
+            0 if any(r.get("field") == "product" for r in groups[b]) else 1,
+            min(int(r.get("termDocFreq") or len(groups[b])) for r in groups[b]),
+            min(int(r.get("matchPriority") or 0) for r in groups[b]),
+        ),
+    )
+
+    picked: list[dict] = []
+    seen_keys: set[str] = set()
+    round_idx = 0
+    while len(picked) < limit:
+        added_this_round = False
+        for bucket in ordered_buckets:
+            bucket_rows = groups[bucket]
+            if round_idx < len(bucket_rows):
+                row = bucket_rows[round_idx]
+                key = _row_identity(row)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    picked.append(row)
+                    added_this_round = True
+                    if len(picked) >= limit:
+                        break
+        if not added_this_round:
+            break
+        round_idx += 1
+    return picked
+
+
+def _merge_two_track_directory(
+    track_a: list[dict],
+    track_b: list[dict],
+    exclude: set[str],
+    *,
+    limit: int = 8,
+    mentioned_keys: set[str] | None = None,
+) -> list[dict]:
+    """Interleave verified Track B seeds and IDF-balanced Track A KRX rows within the 8-slot DART budget."""
+    balanced_a = _select_balanced_directory_slots(track_a, exclude, limit=limit, mentioned_keys=mentioned_keys)
+    eligible_b = [row for row in track_b if _company_key(row["name"]) not in exclude]
+    if not eligible_b:
+        return balanced_a
+    if not balanced_a:
+        return eligible_b[:limit]
+    merged: list[dict] = []
+    seen_keys: set[str] = set()
+    # Reserve balanced slots by alternating Track A and Track B (up to 4 each, then backfill to limit)
+    for idx in range(limit):
+        for source_list in (eligible_b, balanced_a):
+            if idx < len(source_list):
+                row = source_list[idx]
+                key = _row_identity(row)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    merged.append(row)
+                    if len(merged) >= limit:
+                        return merged
+    return merged
+
+
+def _row_identity(row: dict) -> str:
+    """A listed row is one company per ticker even when KRX and an AI seed spell the name differently."""
+    ticker = str(row.get("ticker") or "").strip()
+    return f"ticker:{ticker}" if ticker else _company_key(row["name"])
+
+
+def _allocate_shared_domain_slots(
+    domain_buckets: list[dict], exclude: set[str], *, limit: int = 8, mentioned_keys: set[str] | None = None,
+) -> list[dict]:
+    """Share one filing budget (at most ``limit`` companies) round-robin across up to three domains.
+
+    Each bucket is ``{"topic", "track_a": KRX rows, "track_b": verified seed rows}``. A company found
+    in several domains is fetched once and kept in the first domain that reached it.
+    """
+    queues = [
+        queue for bucket in domain_buckets
+        if (queue := _merge_two_track_directory(bucket.get("track_a") or [], bucket.get("track_b") or [],
+                                                exclude, limit=limit, mentioned_keys=mentioned_keys))
+    ]
+    allocated: list[dict] = []
+    seen: set[str] = set()
+    positions = [0] * len(queues)
+    while len(allocated) < limit:
+        added = False
+        for index, queue in enumerate(queues):
+            while positions[index] < len(queue):
+                row = queue[positions[index]]
+                positions[index] += 1
+                identity = {_row_identity(row), _company_key(row["name"])}
+                if identity & seen:
+                    continue
+                seen |= identity
+                allocated.append(row)
+                added = True
+                break
+            if len(allocated) >= limit:
+                break
+        if not added:
+            break
+    return allocated
+
+
+def _planned_domains(request: dict) -> list[dict]:
+    """Distinct business domains the router planned for an open request (two or more, at most three)."""
+    planned, seen = [], set()
+    for raw in request.get("domains") or ():
+        topic = str(raw.get("topic") or "").strip() if isinstance(raw, dict) else ""
+        if not topic or (key := domain_key(topic)) in seen:
+            continue
+        seen.add(key)
+        planned.append({
+            "topic": topic, "purpose": str(raw.get("purpose") or "").strip(),
+            "searchHints": [str(hint).strip() for hint in raw.get("searchHints") or () if str(hint).strip()][:4],
+            "candidateSeeds": [str(seed).strip() for seed in raw.get("candidateSeeds") or () if str(seed).strip()][:3],
+        })
+    return planned[:3] if len(planned) > 1 else []
+
+
+_USAGE_TOKEN = re.compile(r"[가-힣A-Za-z]{2,}")
+_USAGE_SUFFIX = re.compile(r"(?:들을|들이|들의|들은|에게|에서|으로|부담을|을|를|이|가|은|는|의|에|도|들)$")
+_USAGE_STOPWORDS = {
+    "관련", "관련주", "관련된", "상장사", "상장", "국내", "한국", "기업", "회사", "업체", "종목", "주식",
+    "알려줘", "알려", "추천", "추천해줘", "찾아줘", "찾아", "보여줘", "보여", "있어", "있나", "어떤", "어디",
+    "무엇", "방금", "나온", "말고", "다른", "그중", "실제로", "위해", "위한", "돕는", "주는", "요즘", "최근",
+    "하는", "있는", "되는", "사업", "제품", "서비스", "분야", "업종", "테마", "기준", "정도", "줄여주는",
+}
+
+
+def _usage_terms(question: str, request: dict) -> tuple[str, ...]:
+    """User groups and use cases from the question, kept apart from the searched business activity."""
+    texts = [str(request.get("anchorSpan") or ""), question,
+             *(str(domain.get("purpose") or "") for domain in request.get("domains") or () if isinstance(domain, dict))]
+    topic_words = {_USAGE_SUFFIX.sub("", word).casefold() for word in _USAGE_TOKEN.findall(str(request.get("topic") or ""))}
+    found: dict[str, str] = {}
+    for word in (_USAGE_SUFFIX.sub("", token) for text in texts for token in _USAGE_TOKEN.findall(text)):
+        key = word.casefold()
+        if len(word) >= 2 and key not in _USAGE_STOPWORDS and key not in topic_words:
+            found.setdefault(key, word)
+    return tuple(found.values())[:10]
+
+
+def _resolve_verified_seed_companies(seeds: list[str], exclude: set[str]) -> list[dict]:
+    verified, audit = [], []
+    seen = set()
+    for seed in seeds[:6]:
+        key = _company_key(seed)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        if key in exclude:
+            audit.append({"seed": seed, "status": "excluded_seen"})
+        elif hit := lookup_listed_company_by_name(seed):
+            verified.append({**hit, "field": "seed", "searchOnly": True})
+            audit.append({"seed": seed, "status": "verified", "ticker": hit["ticker"]})
+        else:
+            status = "not_listed_exact" if last_directory_status() in {"available", "stale_cache"} else "directory_unavailable"
+            audit.append({"seed": seed, "status": status})
+    record_trace_step(
+        stage="seed_audit", module=__name__ + "._resolve_verified_seed_companies", title="AI 후보의 거래소 상장 확인",
+        status="ok" if verified else "warning", summary=f"후보 가설 {len(audit)}곳 중 상장 일치 {len(verified)}곳",
+        detail={"seedAudit": audit},
+    )
+    return verified
+
+
 async def _directory_rows(
     topic: str,
     diagnostics: dict,
@@ -252,9 +468,9 @@ async def _directory_rows(
     expanded_terms: tuple[str, ...] = (),
     limit: int | None = 8,
 ) -> list[dict]:
-    primary = industry_subject_pattern(topic)
+    primary = industry_compound_subject_pattern(topic)
     if expanded_terms:
-        extra = tuple(_expanded_product_pattern(term) for term in expanded_terms)
+        extra = tuple(industry_compound_subject_pattern(term) for term in expanded_terms)
         try:
             matches = await listed_product_candidates(primary, expanded_patterns=extra)
         except TypeError:
@@ -265,7 +481,10 @@ async def _directory_rows(
         last_directory_status() if last_directory_status() in {"available", "stale_cache"} else "available"
     )
     diagnostics["productDirectory"] = status
-    return [row for row in matches or [] if _company_key(row["name"]) not in exclude][:limit]
+    return [
+        _annotate_matched_term(row, topic, expanded_terms)
+        for row in matches or [] if _company_key(row["name"]) not in exclude
+    ][:limit]
 
 
 def _merge_directory_matches(existing: list[dict], additional: list[dict]) -> list[dict]:
@@ -292,22 +511,25 @@ def _registry_fact(row: dict) -> dict:
 async def _official_candidates(
     articles: list[dict], identified: list[dict], request: dict,
     diagnostics: dict, exclude: set[str], directory: list[dict] | None = None,
-    *, expanded_terms: tuple[str, ...] = (),
+    *, expanded_terms: tuple[str, ...] = (), profiles_out: dict[str, dict] | None = None,
+    usage_terms: tuple[str, ...] = (),
 ) -> tuple[list[dict], list[dict], dict[str, list[dict]]]:
     subject = industry_subject_pattern(request["topic"])
     if directory is None:
         directory = await _directory_rows(request["topic"], diagnostics, exclude) if request["listedOnly"] else []
     product_facts = (
         [_registry_fact(row) for row in directory if not row.get("searchOnly")]
-        if request["role"] == "direct" and not request.get("explicitRole") else []
+        if profiles_out is None and request["role"] == "direct" and not request.get("explicitRole") else []
     )
     audit = {
         _company_key(row["name"]): {
             "name": row["name"], "ticker": row["ticker"], "krxField": row.get("field"),
             "krxProducts": row.get("products"), "dartStatus": "not_checked",
+            **({"domainTopic": row["domainTopic"]} if row.get("domainTopic") else {}),
         }
         for row in directory
     }
+    rows_by_key = {_company_key(row["name"]): row for row in directory}
     diagnostics["officialAudit"] = audit
     if not dart_api_key():
         for item in audit.values():
@@ -355,9 +577,24 @@ async def _official_candidates(
         if not document:
             item["dartStatus"] = "filing_missing"
             continue
-        if _company_key(document.company_name) != key:
+        # A listed company is bound by ticker: KRX short names and DART legal names differ
+        # (서울가스 / 서울도시가스), and the filing itself was resolved from this ticker.
+        if document.ticker != match["ticker"]:
             item["dartStatus"] = "company_name_mismatch"
             continue
+        row = rows_by_key.get(key) or {}
+        row_terms = tuple(row.get("domainTerms") or ())
+        if profiles_out is not None:
+            profile = extract_official_business_profile(
+                document, tuple(dict.fromkeys((request["topic"], *row_terms, *expanded_terms))), usage_terms=usage_terms,
+            )
+            if profile:
+                # Show the listed (KRX) name and keep the filing name for the audit trail.
+                profile = {**profile, "name": seed["name"], "filingCompanyName": document.company_name}
+                profiles_out[key] = profile
+                item.update(activityVerified=profile["activityVerified"], usageVerified=profile["usageVerified"])
+                if profile["matchedTerms"]:
+                    item["profileMatchedTerms"] = profile["matchedTerms"]
         details[key] = company_product_details(document, request["topic"])
         proof = find_official_activity(
             document, request["topic"], roles, buyer=request.get("buyer", ""),
@@ -370,9 +607,18 @@ async def _official_candidates(
                     matched_term = term
                     proof["matchedTerm"] = term
                     break
+        if not proof and row_terms:
+            for term in row_terms:
+                if proof := find_official_activity(document, term, roles):
+                    matched_term = term
+                    proof["matchedTerm"] = term
+                    break
         if proof:
             item.update(dartStatus="matched_topic" if matched_term == request["topic"] else "matched_expanded_term",
                         matchedTerm=matched_term, verifiedRole=proof["role"])
+            proof = {**proof, "name": seed["name"], "ticker": match["ticker"]}
+            if row.get("domainTopic"):
+                proof["domainTopic"] = row["domainTopic"]
             verified.append(proof)
         elif role == "supply" and (contract := find_official_activity(
             document, request["topic"], ("contract",), buyer=request.get("buyer", ""),
@@ -382,6 +628,195 @@ async def _official_candidates(
         else:
             item["dartStatus"] = "no_matching_clause"
     return [*verified, *product_facts], related, details
+
+
+# Rejections caused by the model's phrasing, not by the company's evidence. Such an item may be
+# shown with a server-written factual sentence taken from the verified filing.
+_RECOVERABLE_GROUNDED_REASONS = (
+    "grounded_selection_boilerplate:", "grounded_selection_no_overlap:", "grounded_selection_unverified_effect:",
+    "grounded_selection_unverified_dedication:", "grounded_selection_role_inflation:",
+    "grounded_selection_invented_role:",
+)
+_USAGE_LIMITATION_NOTE = "공시에서 해당 사업·제품은 확인됐지만 질문의 특정 이용 대상이나 도입 효과는 별도로 기재되지 않았어요."
+_TABLE_CELL_NOISE = re.compile(r"감가상각|합계|단위|비고|구분|표시|km", re.I)
+
+
+def _factual_summary(name: str, fact: dict | None, profile: dict) -> str:
+    """One readable sentence from the issuer's own filing; table rows become a short business list."""
+    summary = str((fact or {}).get("businessSummary") or profile.get("businessSummary") or "").strip()
+    if " | " not in summary:
+        return summary
+    cells = []
+    for cell in (" ".join(raw.split()) for raw in summary.split(" | ")):
+        if (cell and len(cell) <= 40 and cell not in cells and re.search(r"[가-힣A-Za-z]{2,}", cell)
+                and not re.fullmatch(r"[\d,.\-%()]+", cell) and not _TABLE_CELL_NOISE.search(cell)):
+            cells.append(cell)
+    return f"{name}의 공시 사업 내용에 {', '.join(cells[:2])} 사업이 기재돼 있어요." if cells else ""
+
+
+def _factual_grounded_item(entry: dict) -> dict | None:
+    """Build a card only from filing evidence when the model's sentence was rejected for its wording."""
+    verification, row = entry["verification"], entry["row"]
+    official = [source for source in entry["sources"].values() if source.get("type") == "official"]
+    if not verification["activityVerified"] or not official:
+        return None
+    summary = _factual_summary(row["name"], entry["fact"], entry["profile"])
+    if not summary:
+        return None
+    note = "" if verification["usageVerified"] else _USAGE_LIMITATION_NOTE
+    primary = official[0]
+    return {
+        "name": row["name"], "ticker": row["ticker"], "role": "business", "product": entry["term"],
+        "matchedTerm": entry["term"], "evidence": primary,
+        "detailEvidence": [source for source in entry["sources"].values() if source is not primary],
+        "requiredSourceIds": [primary["sourceId"]], "businessSummary": summary, "scopeLimitation": note,
+        "groundedExplanation": f"{summary} {note}".strip(),
+        "domainTopic": verification["domainTopic"], "verification": verification,
+    }
+
+
+async def _run_grounded_discovery_selection(
+    question: str, request: dict, directory: list[dict], profiles: dict[str, dict],
+    official: list[dict], articles: list[dict], article_refs: dict[str, dict], terms: tuple[str, ...],
+    exclude: set[str] = frozenset(),
+) -> tuple[list[dict] | None, dict, list[str], str]:
+    """Use verified issuer activities for AI selection, with a source-backed fallback.
+
+    Returns ``(selected | None, generation meta, findings, status)`` where status is ``selected``,
+    ``empty_selection`` (the model found no match), ``generation_failed`` or ``validation_rejected``
+    (both answered from verified material instead) or ``no_candidates``.
+    """
+    facts = {_company_key(item["name"]): item for item in official if item["role"] not in {"listed_product", "listed_sector"}}
+    topic = request["topic"]
+    patterns = {term: industry_compound_subject_pattern(term) for term in dict.fromkeys((topic, *terms))}
+    candidates, materials = [], {}
+    for row in directory:
+        key = _company_key(row["name"])
+        if key in exclude:
+            continue
+        profile = profiles.get(key) or {}
+        if profile.get("isHoldingOnly"):
+            continue
+        row_patterns = {**patterns, **{term: industry_compound_subject_pattern(term)
+                                       for term in row.get("domainTerms") or () if term not in patterns}}
+        sources: dict[str, dict] = {}
+        fact = facts.get(key)
+        proof_term = ""
+        if fact:
+            fact_term = fact.get("matchedTerm") or topic
+            pattern = row_patterns.get(fact_term)
+            if pattern and pattern.search(fact["evidence"]["snippet"]):
+                sources[fact["evidence"]["sourceId"]] = fact["evidence"]
+                proof_term = fact_term
+        profile_backed = False
+        for source in [profile.get("evidence"), *(profile.get("detailEvidence") or [])]:
+            if not source:
+                continue
+            if match := next((term for term in profile["matchedTerms"]
+                              if (row_patterns.get(term) or industry_compound_subject_pattern(term)).search(source["snippet"])), ""):
+                sources.setdefault(source["sourceId"], source)
+                proof_term = proof_term or match
+                profile_backed = True
+        # A directory mention or an AI seed alone does not prove a company's activity.
+        # Independent reporting can corroborate the same product and issuer.
+        row_terms = tuple(
+            term for term, pattern in row_patterns.items() if pattern.search(row["products"])
+        )
+        if not sources:
+            for term in row_terms:
+                if hit := find_company_topic_news_evidence(articles, row["name"], row_patterns[term]):
+                    article, quote, _product = hit
+                    source = article_refs[article["id"]]
+                    sources[source["sourceId"]] = {**source, "snippet": quote}
+                    proof_term = term
+                    break
+        if not sources:
+            continue
+        cid = str(len(candidates) + 1)
+        sources = dict(list(sources.items())[:3])
+        verification = {
+            "listingVerified": bool(re.fullmatch(r"\d{6}", str(row.get("ticker") or ""))),
+            "activityVerified": bool(fact and fact["evidence"]["sourceId"] in sources)
+            or bool(profile_backed and profile.get("activityVerified")),
+            "usageVerified": bool(profile_backed and profile.get("usageVerified")),
+            "domainTopic": str(row.get("domainTopic") or topic),
+            "matchedTerm": proof_term,
+        }
+        candidates.append({
+            "id": cid, "company": row["name"], "ticker": row["ticker"], "product": row["products"][:120],
+            "verification": verification,
+            "passages": [{"id": sid, "text": source["snippet"][:350]} for sid, source in sources.items()],
+        })
+        materials[cid] = {"row": row, "sources": sources, "term": proof_term, "fact": fact, "profile": profile,
+                          "verification": verification}
+
+    if not candidates:
+        record_trace_step(
+            stage="grounded_select", module=__name__ + "._run_grounded_discovery_selection",
+            title="공식 근거 기반 기업 선별·설명", status="skipped",
+            summary="사업 근거를 충족한 후보가 없어 모델 선별을 생략",
+            detail={"directoryCount": len(directory), "candidateCount": 0},
+        )
+        return None, {}, [], "no_candidates"
+    limit = min(request.get("limit") or 5, 5)
+    payload = {"topic": topic, "maxSelect": limit, "candidates": candidates,
+               "answerRequirements": extract_answer_requirements(question)}
+    if planned := _planned_domains(request):
+        payload["domains"] = [{"topic": domain["topic"], "purpose": domain["purpose"]} for domain in planned]
+    generated = await generate_response(
+        question, "grounded_discovery_select", False, {"groundedDiscoverySelect": payload},
+    ) or {}
+    raw = generated.get("text") or ""
+    accepted, findings = read_grounded_discovery_selection(raw, payload) if raw else ([], generated.get("validationErrors") or [])
+    recovered = []
+    accepted_ids = {item["id"] for item in accepted}
+    for finding in findings:
+        prefix, _, cid = finding.rpartition(":")
+        if (len(accepted) + len(recovered) >= limit or f"{prefix}:" not in _RECOVERABLE_GROUNDED_REASONS
+                or cid in accepted_ids or cid not in materials):
+            continue
+        if item := _factual_grounded_item(materials[cid]):
+            accepted_ids.add(cid)
+            recovered.append(item)
+    fallback = not raw or (not accepted and not recovered and bool(findings))
+    status = ("generation_failed" if not raw else "validation_rejected" if fallback
+              else "selected" if accepted or recovered else "empty_selection")
+    if fallback:
+        # Prefer proof for the exact requested topic. Show confirmed related products
+        # as related evidence when exact business statements were unavailable.
+        matches = [(cid, next(iter(entry["sources"]))) for cid, entry in materials.items() if entry["term"] == topic]
+        if not matches:
+            matches = [(cid, next(iter(entry["sources"]))) for cid, entry in materials.items()]
+        accepted = [{"id": cid, "source": sid, "text": materials[cid]["sources"][sid]["snippet"], "quote": ""}
+                    for cid, sid in matches[:limit]]
+    selected = []
+    for item in accepted:
+        entry = materials[item["id"]]
+        term, source = entry["term"], entry["sources"][item["source"]]
+        selected.append({
+            "name": entry["row"]["name"], "ticker": entry["row"]["ticker"],
+            "role": "product_context" if fallback and term != topic else "business",
+            "product": term,
+            "matchedTerm": term,
+            "evidence": source,
+            "detailEvidence": [other for sid, other in entry["sources"].items() if sid != item["source"]],
+            "requiredSourceIds": [item["source"]],
+            "groundedExplanation": item["text"],
+            "domainTopic": entry["verification"]["domainTopic"],
+            "verification": entry["verification"],
+            **({"quote": item["quote"]} if item["quote"] else {}),
+        })
+    selected.extend(recovered)
+    record_trace_step(
+        stage="grounded_select", module=__name__ + "._run_grounded_discovery_selection",
+        title="공식 근거 기반 기업 선별·설명", status="warning" if fallback or not selected else "ok",
+        summary=f"근거 확인 {len(candidates)}곳 중 {len(selected)}곳 표시" + (" · 검증 자료로 대체" if fallback else "")
+        + (f" · 공시 사실문 {len(recovered)}건" if recovered else ""),
+        detail={"candidateCount": len(candidates), "selectedTickers": [item["ticker"] for item in selected],
+                "findings": findings[:8], "fallback": fallback, "selectionStatus": status,
+                "factualRecoveredTickers": [item["ticker"] for item in recovered]},
+    )
+    return selected, {**generated, "groundedFallback": fallback}, findings, status
 
 
 async def _parent_category_corroborated_candidates(
@@ -646,7 +1081,15 @@ async def _product_news_details(companies: list[dict], topic: str, now: datetime
 
 
 def _focus(request: dict, companies: list[dict], prior: dict) -> dict:
-    saved = {key: value for key, value in request.items() if key not in {"action", "altAxes", "acceptedAxis"}}
+    saved = {key: value for key, value in request.items()
+             if key not in {"action", "altAxes", "acceptedAxis", "filterTopic", "routingFailed"}}
+    # Remember every domain searched in this discovery so follow-up axes do not repeat them.
+    searched = [*((prior.get("request") or {}).get("searchedDomains") or ()), *(request.get("searchedDomains") or ()),
+                request.get("topic") or "",
+                *(domain.get("topic") or "" for domain in request.get("domains") or () if isinstance(domain, dict))]
+    unique = {domain_key(str(name)): str(name).strip() for name in searched if domain_key(str(name))}
+    if unique:
+        saved["searchedDomains"] = list(unique.values())[-12:]
     recent = [_company_key(company["name"]) for company in companies]
     seen = list(dict.fromkeys([*prior.get("seen", []), *recent]))[-60:]
     return {"request": saved, "companies": companies, "seen": seen}
@@ -733,6 +1176,16 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         elif names:
             answer = f"직전 ‘{topic}’ 답변에 나온 기업은 {names}입니다. 어느 기업을 확인할까요?"
         return _reply(request, meta, [], prior, empty=answer)
+    if request.get("routingFailed"):
+        # The question was a descriptive clause and its interpretation failed. Searching the clause
+        # itself would list unrelated companies, so ask for a concrete business instead.
+        diag = DiscoveryDiagnostics(routing_failed=True)
+        answer, _ = format_empty_discovery(request, diag)
+        meta.update(reason="intent_routing_failed", failureCategory=diag.failure_category, diagnostics=diag.to_meta())
+        record_trace_step(stage="filter", module=__name__ + ".discover_industry_companies", title="최종 기업 근거 검증",
+                          status="error", summary="질문 해석 실패로 기업 조회를 생략",
+                          detail={"failureCategory": diag.failure_category}, error="routing_failed")
+        return _reply(request, meta, [], _focus(request, [], {}), empty=answer)
     if request.get("background") and not request.get("relation"):
         return _reply(request, {**meta, "reason": "unresolved_event_scope"}, [], _focus(request, [], prior), empty=(
             f"‘{topic}’ 중 어떤 변화와 기업의 사업을 연결할지 확인하기 어려워요. 궁금한 변화를 짧게 적고 ‘관련 상장사 알려줘’라고 물어봐 주세요."
@@ -744,16 +1197,29 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
                       and (not activity or company.get("serviceActivity") == activity)
                       and (not request.get("ownProduction") or company.get("ownsProduction"))]
         if action == "filter" and role in {"manufacturing", "development", "supply", "release"}:
-            unverified = [c for c in prior.get("companies", []) if c["role"] in {"listed_product", "listed_sector"}]
-            if unverified:
+            # Registry rows and general business cards have not shown the requested role yet.
+            # Recheck their filings for the narrowed subject before keeping them.
+            chosen_keys = {_company_key(company["name"]) for company in candidates}
+            unverified = [c for c in prior.get("companies", [])
+                          if c["role"] in {"listed_product", "listed_sector", "business"} and c.get("ticker")
+                          and _company_key(c["name"]) not in chosen_keys]
+            if unverified and dart_api_key():
                 documents = await load_business_documents(c["ticker"] for c in unverified)
                 for company in unverified:
                     doc = documents.get(company["ticker"])
-                    if doc and _company_key(doc.company_name) == _company_key(company["name"]):
-                        proof = find_official_activity(doc, topic, (role,), buyer=request.get("buyer", ""),
-                                                       service_activity=activity or "", own_production=bool(request.get("ownProduction")))
-                        if proof:
-                            candidates.append(proof)
+                    if not doc or doc.ticker != company["ticker"]:
+                        continue
+                    check_terms = tuple(dict.fromkeys(
+                        term for term in (request.get("filterTopic"), company.get("domainTopic"), topic)
+                        if isinstance(term, str) and term.strip()
+                    ))
+                    proof = next((found for term in check_terms if (found := find_official_activity(
+                        doc, term, (role,), buyer=request.get("buyer", ""), service_activity=activity or "",
+                        own_production=bool(request.get("ownProduction")),
+                    ))), None)
+                    if proof:
+                        candidates.append({**proof, "name": company["name"], "ticker": company["ticker"],
+                                           **({"domainTopic": company["domainTopic"]} if company.get("domainTopic") else {})})
         if role == "release":
             candidates.extend({
                 "name": company["name"], "role": "release", "product": company["releaseProduct"],
@@ -763,6 +1229,7 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         message = (f"앞서 확인한 ‘{topic}’ 기업 중 국내 상장이 확인된 곳은 없어요." if request["listedOnly"]
                    else f"앞서 확인한 ‘{topic}’ 기업 중 요청한 사업 역할이 확인된 곳은 없어요.")
         if action == "filter" or selected:
+            meta["failureCategory"] = "ok" if selected else "valid_empty"
             return _reply(request, meta, selected, _focus(request, selected, prior), empty=message)
     exclude = set(prior.get("seen", [])) if action == "more" else set()
     expected_count = min(request.get("limit") or 2, 6)
@@ -772,11 +1239,45 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
     all_directory = []
     event = role == "direct" and request.get("relation") == "event"
     broad_listing = request["listedOnly"] and role == "direct" and not request.get("explicitRole") and not event
+    two_track = broad_listing and bool(request.get("inferredByLlm")) and not accepted_axis and not any(
+        request.get(key) for key in ("buyer", "onlyMatching", "ownProduction")
+    ) and not has_region_constraint(request)
     listed_manufacturing = request["listedOnly"] and role == "manufacturing" and not request.get("ownProduction")
     hints = () if request.get("ownProduction") else clean_search_terms(request.get("searchHints"), topic)
     evidence_terms = hints
     expanded_terms = tuple(dict.fromkeys((*hints, *(compound_search_terms(topic) if listed_manufacturing else ()))))
-    if broad_listing or listed_manufacturing:
+    verified_seeds = []
+    usage_terms = _usage_terms(question, request)
+    planned_domains = _planned_domains(request) if two_track else []
+    domain_buckets: list[dict] = []
+    if planned_domains:
+        # Several concrete domains share one filing budget instead of searching only the first.
+        t_krx_start = time.monotonic()
+        all_domain_terms: list[str] = []
+        for domain in planned_domains:
+            domain_terms = tuple(dict.fromkeys((domain["topic"], *clean_search_terms(domain["searchHints"], domain["topic"]))))
+            all_domain_terms.extend(domain_terms)
+            rows = await _directory_rows(domain["topic"], meta, exclude, expanded_terms=domain_terms[1:], limit=None)
+            seeds = _resolve_verified_seed_companies(domain["candidateSeeds"], exclude) if domain["candidateSeeds"] else []
+            tag = {"domainTopic": domain["topic"], "domainTerms": domain_terms}
+            domain_buckets.append({"topic": domain["topic"], "purpose": domain["purpose"],
+                                   "track_a": [{**row, **tag} for row in rows], "track_b": [{**row, **tag} for row in seeds]})
+        all_directory = _merge_directory_matches([], [row for bucket in domain_buckets for row in bucket["track_a"]])
+        directory = _allocate_shared_domain_slots(domain_buckets, exclude)
+        hints = evidence_terms = expanded_terms = tuple(dict.fromkeys(all_domain_terms))[:12]
+        diag.krx_status = str(meta.get("productDirectory") or "not_checked")
+        diag.krx_matched = len(all_directory)
+        record_trace_step(stage="krx", module=__name__ + "._allocate_shared_domain_slots",
+                          title="분야별 거래소 후보 배분",
+                          status="error" if diag.krx_status == "unavailable" else ("ok" if directory else "warning"),
+                          summary=f"분야 {len(planned_domains)}개 · 공시 조회 후보 {len(directory)}곳",
+                          detail={"registryStatus": diag.krx_status, "domains": [
+                              {"topic": bucket["topic"], "krxMatched": len(bucket["track_a"]),
+                               "seedVerified": len(bucket["track_b"]),
+                               "allocated": [row["ticker"] for row in directory if row.get("domainTopic") == bucket["topic"]]}
+                              for bucket in domain_buckets]},
+                          duration_ms=int((time.monotonic() - t_krx_start) * 1000))
+    elif broad_listing or listed_manufacturing:
         t_krx_start = time.monotonic()
         all_directory = await _directory_rows(topic, meta, exclude, limit=None)
         directory = all_directory[:8]
@@ -788,11 +1289,12 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
                           summary=f"원래 검색어와 일치한 후보 {len(all_directory)}곳",
                           detail={"registryStatus": diag.krx_status},
                           duration_ms=int((time.monotonic() - t_krx_start) * 1000))
-        if broad_listing and len(directory) >= expected_count:
+        if broad_listing and not two_track and len(directory) >= expected_count:
             selected = [_registry_fact(row) for row in directory[:min(request.get("limit") or 6, 6)]]
             diag.collection_ms = int((time.monotonic() - t_collect_start) * 1000)
             meta["diagnostics"] = diag.to_meta()
             meta["reason"] = "verified_registry_matches"
+            meta["failureCategory"] = "ok"
             selected_keys = {_company_key(company["name"]) for company in selected}
             record_trace_step(stage="filter", module=__name__ + ".discover_industry_companies",
                               title="최종 기업 근거 검증", summary=f"선정 기업 {len(selected)}곳",
@@ -803,8 +1305,10 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
                                   for row in directory
                               ], "llmRejectedCandidates": []})
             return _reply(request, meta, selected, _focus(request, selected, prior if action == "more" else {}))
+        if two_track and request.get("candidateSeeds"):
+            verified_seeds = _resolve_verified_seed_companies(request["candidateSeeds"], exclude)
         direct_by_key = {_company_key(row["name"]): row for row in all_directory}
-        if len(all_directory) < expected_count:
+        if len(all_directory) < expected_count or two_track:
             if expanded_terms:
                 all_directory = await _directory_rows(topic, meta, exclude, expanded_terms=expanded_terms, limit=None)
             split_hints = decompose_hint_terms(hints, topic) if len(all_directory) < expected_count else ()
@@ -812,13 +1316,13 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
                 expanded_terms = tuple(dict.fromkeys((*expanded_terms, *split_hints)))
                 extra_rows = await _directory_rows(topic, meta, exclude, expanded_terms=expanded_terms, limit=None)
                 all_directory = _merge_directory_matches(all_directory, extra_rows)
-            if len(all_directory) < expected_count:
+            if len(all_directory) < expected_count and not verified_seeds:
                 if accepted_axis:
                     record_trace_step(stage="topic", module=__name__ + ".discover_industry_companies",
                                       title="검색어 확장", status="skipped", summary="저장된 후속 검색어 재사용",
                                       detail={"hintCount": len(hints), "acceptedAxis": accepted_axis})
                 else:
-                    dynamic_terms = await expand_topic_terms(topic)
+                    dynamic_terms = await expand_topic_terms(topic, allow_model=not two_track)
                     evidence_terms = tuple(dict.fromkeys((*hints, *dynamic_terms)))[:6]
                     new_terms = (*dynamic_terms, *decompose_hint_terms(dynamic_terms, topic))
                     merged_terms = tuple(dict.fromkeys((*evidence_terms, *expanded_terms, *new_terms)))[:10]
@@ -912,9 +1416,12 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         if len(articles) == 30:
             break
 
-    if all_directory:
-        all_directory = rank_directory_by_article_mentions(all_directory, articles, subject)
-        directory = all_directory[:8]
+    if (all_directory or verified_seeds) and not planned_domains:
+        all_directory = rank_directory_by_article_mentions(all_directory, articles, expanded_subject if two_track else subject)
+        directory = (
+            _merge_two_track_directory(all_directory, verified_seeds, exclude)
+            if two_track else all_directory[:8]
+        )
     record_trace_step(stage="news", module="backend.adapters.world_market.fetch_market_news", title="뉴스 수집과 후보 정렬",
                       status="error" if diag.queries_failed == diag.queries_total else
                       ("warning" if diag.queries_failed or not articles else "ok"),
@@ -922,7 +1429,7 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
                       detail={"requestedQueries": diag.queries_total, "failedQueries": diag.queries_failed,
                               "rankedTickers": [row["ticker"] for row in directory or []]},
                       duration_ms=int((time.monotonic() - t_news_start) * 1000))
-    known_companies = tuple(row["name"] for row in (all_directory[:20] or directory or ()))
+    known_companies = tuple(dict.fromkeys(row["name"] for row in (*(directory or ()), *all_directory[:20])))
     roster = _manufacturer_rosters(articles, subject) if not event and role in {"direct", "manufacturing"} else []
     roles = allowed_discovery_roles(request)
     service_activity = request.get("serviceActivity", "")
@@ -946,11 +1453,13 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
     ]))
     roster_names = {_company_key(company["name"]) for company in roster} - exclude
     covered_stock_lookup = request["listedOnly"] and role == "direct" and len(roster_names) >= expected_count
-    check_web = not accepted_axis and not event and not covered_stock_lookup and (
+    use_grounded = two_track and bool(directory)
+    check_web = not use_grounded and not accepted_axis and not event and not covered_stock_lookup and (
         len(attributed) < expected_count or any(not company["product"] for company in identified)
     )
     declarations = []
     additional_manufacturers = []
+    profiles = {} if use_grounded else None
     if check_web:
         # Outside domestic listings, check the exact model independently of the language model.
         release_seeds = [company for company in releases if _company_key(company["name"]) not in attributed | exclude]
@@ -974,7 +1483,10 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
     elif event:
         official, contracts, document_details, pages = [], [], {}, []
     else:
-        official, contracts, document_details = await _official_candidates(articles, identified, request, meta, exclude, directory, expanded_terms=evidence_terms)
+        official, contracts, document_details = await _official_candidates(
+            articles, identified, request, meta, exclude, directory,
+            expanded_terms=evidence_terms, profiles_out=profiles, usage_terms=usage_terms,
+        )
         pages = []
     secondary_articles, secondary_refs = _web_articles(pages, subject)
     articles.extend(secondary_articles)
@@ -986,6 +1498,11 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
                           "manufacturerNames": list(dict.fromkeys(
         company["name"] for company in roster if allow_roster
     ))}
+    grounded_selected, grounded_meta, grounded_findings, grounded_status = (None, {}, [], "")
+    if use_grounded:
+        grounded_selected, grounded_meta, grounded_findings, grounded_status = await _run_grounded_discovery_selection(
+            question, request, directory, profiles, official, articles, article_refs, evidence_terms, exclude,
+        )
     generated = None
     open_list_has_evidence = (
         role == "direct" and not request.get("limit") and action != "more"
@@ -999,7 +1516,7 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         and (company.get("ticker") or _company_key(company["name"]) in listed_keys)
     }
     enough_verified_manufacturers = listed_manufacturing and len(verified_keys) >= expected_count
-    if articles and not (accepted_axis or covered_stock_lookup or open_list_has_evidence or enough_verified_manufacturers):
+    if articles and not (use_grounded or accepted_axis or covered_stock_lookup or open_list_has_evidence or enough_verified_manufacturers):
         compacted = _compact_articles_for_llm(articles, subject)
         record_trace_step(stage="llm_input", module=__name__ + "._compact_articles_for_llm", title="기업 추출용 뉴스 입력",
                           summary=f"뉴스 {len(articles)}건 중 {len(compacted)}건 전달",
@@ -1008,7 +1525,7 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         generated = await generate_response(
             question, "industry_discovery", False, {"industryDiscovery": {**generation_request, "articles": compacted}},
         )
-    elif articles:
+    elif articles and not use_grounded:
         record_trace_step(stage="llm", module=__name__ + ".discover_industry_companies", title="기사 기반 기업 추출",
                           status="skipped", summary="확보한 근거로 처리")
     model_candidates, findings, rejected = read_industry_companies_detailed(
@@ -1063,9 +1580,9 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
     if request["listedOnly"]:
         shortlist.extend(company for company in scoped_pool[12:] if company.get("ticker"))
     selection_audit: dict[str, str] = {}
-    selected = await _select_candidates(shortlist, request, selection_audit)
+    selected = grounded_selected if grounded_selected is not None else await _select_candidates(shortlist, request, selection_audit)
     partial = ""
-    accept_partial = not request.get("onlyMatching")
+    accept_partial = grounded_selected is None and not request.get("onlyMatching")
     if not selected and accept_partial and request.get("ownProduction"):
         selected = await _select_candidates([company for company in pool[:12] if company["role"] == "manufacturing"], request)
         if selected:
@@ -1139,6 +1656,8 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
                            "각 기업의 설명에는 자료로 확인한 사업 범위를 적었어요.")
     if selected and role == "direct" and request.get("explicitRole") and all(company["role"] == "release" for company in selected):
         partial = f"‘{topic}’의 직접 제조·개발은 확인하지 못했어요. 제품 출시가 확인된 사례입니다."
+    if grounded_selected and not planned_domains and all(company["matchedTerm"] != topic for company in grounded_selected):
+        partial = "이번 조회에서 확인한 관련 사업을 회사별로 정리했어요."
     by_provider = {_company_key(company["name"]): company["evidence"] for company in app_candidates}
     for company in selected:
         key = _company_key(company["name"])
@@ -1172,6 +1691,14 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
             meta["providerMode"] = generated["mode"]
         if findings or generated.get("validationErrors"):
             meta["validationErrors"] = findings or generated["validationErrors"]
+    if use_grounded:
+        meta["groundedAttempted"] = True
+    if grounded_meta:
+        meta.update({key: grounded_meta[key] for key in ("provider", "model", "fallbackFrom", "fallbackReason") if key in grounded_meta})
+        if grounded_findings:
+            meta["validationErrors"] = grounded_findings
+        if not grounded_meta.get("groundedFallback") and grounded_meta.get("mode"):
+            meta["mode"] = grounded_meta["mode"]
 
     diag.krx_status = str(meta.get("productDirectory") or diag.krx_status)
     diag.filings_requested = int(meta.get("filingsRequested") or 0)
@@ -1201,6 +1728,10 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
         item.setdefault("matchedTerm", "")
         if company := chosen.get(key):
             item.update(finalOutcome="selected", finalRole=company["role"])
+        elif grounded_selected is not None and (
+            item["dartStatus"] in {"matched_topic", "matched_expanded_term"} or item.get("profileMatchedTerms")
+        ):
+            item["finalOutcome"] = "dropped_grounded_selection"
         elif key in selection_audit:
             item["finalOutcome"] = selection_audit[key]
         elif key in pool_keys and key not in scoped_keys:
@@ -1215,22 +1746,47 @@ async def discover_industry_companies(question: str, request: dict, *, prior: di
             item["finalOutcome"] = "dropped_no_verified_evidence"
     candidate_audit = sorted(audit.values(), key=lambda item: item["finalOutcome"] != "selected")[:12]
     diag.verify_ms = int((time.monotonic() - t_verify_start) * 1000)
+    if domain_buckets:
+        meta["domainAudit"] = [{
+            "topic": bucket["topic"], "purpose": bucket["purpose"],
+            "krxMatched": len(bucket["track_a"]), "seedVerified": len(bucket["track_b"]),
+            "dartRequested": sum(1 for item in audit.values() if item.get("domainTopic") == bucket["topic"]
+                                 and item["dartStatus"] not in {"not_checked", "dart_not_configured", "listing_unverified"}),
+            "dartRead": sum(1 for item in audit.values() if item.get("domainTopic") == bucket["topic"]
+                            and item["dartStatus"] not in {"not_checked", "dart_not_configured", "listing_unverified",
+                                                           "filing_missing", "company_name_mismatch"}),
+            "evidenceReady": sum(1 for item in audit.values()
+                                 if item.get("domainTopic") == bucket["topic"] and item.get("activityVerified")),
+            "selected": [f"{company['name']}({company.get('ticker') or ''})" for company in selected
+                         if domain_key(str(company.get("domainTopic") or "")) == domain_key(bucket["topic"])],
+        } for bucket in domain_buckets]
+    if selected:
+        diag.failure_category = "ok"
+    elif grounded_status == "generation_failed":
+        diag.failure_category = "generation_failed"
+    if not selected:
+        # Classify the empty result first so the trace step records the same failure category.
+        answer, empty_suggestions = format_empty_discovery(
+            request, diag, action=action, event=event, queried_terms=article_terms if articles else (),
+        )
     meta["diagnostics"] = diag.to_meta()
     record_trace_step(stage="filter", module=__name__ + ".discover_industry_companies", title="최종 기업 근거 검증",
                       status="ok" if selected and not partial else "warning", summary=f"선정 기업 {len(selected)}곳",
                       detail={"requestedRole": role, "candidateCount": len(pool), "selectedRoles": [company["role"] for company in selected],
-                              "partialMatch": bool(partial), "llmValidationErrorCount": len(findings),
-                              "candidateAudit": candidate_audit, "llmRejectedCandidates": llm_rejected[:10]},
+                              "partialMatch": bool(partial), "llmValidationErrorCount": len(findings) + len(grounded_findings),
+                              "candidateAudit": candidate_audit, "llmRejectedCandidates": llm_rejected[:10],
+                              "failureCategory": diag.failure_category,
+                              "domains": [domain["topic"] for domain in planned_domains],
+                              "domainAudit": meta.get("domainAudit", [])},
                       duration_ms=diag.verify_ms)
 
     if not selected:
-        answer, empty_suggestions = format_empty_discovery(
-            request, diag, action=action, event=event, queried_terms=article_terms if articles else (),
-        )
+        meta.update(diagnostics=diag.to_meta(), failureCategory=diag.failure_category)
         focus = prior if action == "more" else _focus(request, [], {})
         reply = _reply(request, meta, [], focus, empty=answer)
         if empty_suggestions and not reply.get("industrySuggestions"):
             reply["industrySuggestions"] = empty_suggestions
         return reply
 
+    meta["failureCategory"] = diag.failure_category
     return _reply(request, meta, selected, _focus(request, selected, prior if action == "more" else {}), partial=partial)

@@ -21,6 +21,7 @@ from frontend.styles import CUSTOM_CSS
 def register_chat_page(report_store: DailyReportStore) -> None:
     @ui.page("/")
     def index_page() -> None:
+        ui.colors(primary="#008e96", secondary="#0f766e", accent="#14b8a6")
         ui.add_head_html(CUSTOM_CSS)
         db_manager.initialize()
 
@@ -112,12 +113,12 @@ def register_chat_page(report_store: DailyReportStore) -> None:
         )
 
         # Split-Screen Main Workspace (Responsive: full-width overlay on <1024px mobile, side-by-side on >=1024px desktop)
-        with ui.row().classes("relative w-full h-[calc(100dvh-60px)] no-wrap overflow-hidden bg-slate-50"):
+        with ui.row().classes("relative w-full h-[calc(100dvh-60px)] no-wrap overflow-hidden bg-[#eef3f6]"):
             # Left Column: Chat Stream + Input Bar + Floating Bottom-Left (i) Flow Inspector
             with ui.column().classes("relative flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden"):
                 trace_modal.render_floating_trigger()
                 context_bar = ui.row().classes(
-                    "w-full px-4 sm:px-6 py-2 bg-teal-50/70 border-b border-teal-100 items-center gap-2 shrink-0 flex-wrap"
+                    "w-full px-4 sm:px-6 py-2 bg-[#e7f3f5] border-b border-[#cbe2e6] items-center gap-2 shrink-0 flex-wrap"
                 )
                 context_bar.set_visibility(False)
 

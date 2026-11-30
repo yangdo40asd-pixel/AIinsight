@@ -11,9 +11,14 @@ CUSTOM_CSS = """
     overflow: hidden;
     overscroll-behavior: none;
   }
+  :root {
+    --q-primary: #008e96;
+    --q-secondary: #0f766e;
+    --q-accent: #14b8a6;
+  }
   body, .q-page, .nicegui-content {
     font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
-    background-color: #f8fafc;
+    background-color: #eef3f6;
     color: #0f172a;
     margin: 0;
     padding: 0;
@@ -33,12 +38,23 @@ CUSTOM_CSS = """
     -webkit-overflow-scrolling: touch;
   }
   .answer-body {
-    font-size: 16px !important;
+    font-size: 14.5px !important;
     line-height: 1.8 !important;
-    overflow-wrap: anywhere;
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
   .answer-reading {
-    max-width: 76ch;
+    max-width: 72ch;
+  }
+  .discovery-source-btn .q-icon {
+    font-size: 14px !important;
+    margin-right: 4px !important;
+    opacity: 0.7;
+  }
+  .followup-action-btn .q-icon {
+    font-size: 14px !important;
+    margin-right: 5px !important;
+    opacity: 0.75;
   }
   .chat-scroll-area::-webkit-scrollbar,
   .canvas-scroll-body::-webkit-scrollbar {

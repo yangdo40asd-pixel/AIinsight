@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 import re
 from typing import Any, Iterable
 from backend.llm.causal_evidence import review_operating_causes
-from backend.llm.industry_narrative import read_industry_narrative
+from backend.llm.industry_narrative import read_grounded_discovery_selection, read_industry_narrative
 from backend.llm.valuation_evidence import review_valuation_claims
 from backend.llm.ratio_evidence import comparison_ratio_value
 from backend.services.chat.concept_response import approved_valuation_examples
@@ -494,6 +494,12 @@ def validate_generated_answer(text: str, evidence: dict[str, Any], *, decisions:
         return validate_topic_plan(text)
     if request := evidence.get("turnPlanning"):
         return validate_turn_plan(text, request)
+    if request := evidence.get("groundedDiscoverySelect"):
+        accepted, findings = read_grounded_discovery_selection(text, request)
+        # Accept valid selections (Partial Acceptance) and intentional empty {"items": []}.
+        if accepted or not findings:
+            return []
+        return findings
     if request := evidence.get("industryNarrative"):
         return read_industry_narrative(text, request)[1]
     if request := evidence.get("industryDiscovery"):

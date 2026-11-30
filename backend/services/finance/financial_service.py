@@ -271,11 +271,39 @@ def _generate_mock_price_history(company_id: str) -> List[Dict[str, Any]]:
     return points
 
 
-async def _load_company_bundle(company_id: str, *, refresh: bool = False) -> Dict[str, Any]:
+async def _load_company_bundle(
+    company_id: str,
+    *,
+    refresh: bool = False,
+    company_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     company = COMPANIES.get(company_id) or next(
         (c for c in COMPANIES_LIST if c["id"] == company_id),
         None,
     )
+    if company is None and isinstance(company_override, dict) and company_override.get("ticker"):
+        company = {
+            "id": str(company_override.get("id") or company_id),
+            "name": str(company_override.get("name") or company_override["ticker"]),
+            "ticker": str(company_override["ticker"]),
+            "themeId": company_override.get("themeId"),
+            "isVirtual": False,
+            "roleTag": str(company_override.get("roleTag") or "상장사"),
+            "summary": str(company_override.get("summary") or ""),
+        }
+    elif company is None:
+        resolved_ticker = get_ticker_for_company(company_id)
+        if resolved_ticker:
+            from backend.adapters.market_client import COMPANY_NAME_MAP
+            company = {
+                "id": company_id if company_id.startswith("krx-") else f"krx-{resolved_ticker}",
+                "name": COMPANY_NAME_MAP.get(f"krx-{resolved_ticker}") or COMPANY_NAME_MAP.get(company_id) or resolved_ticker,
+                "ticker": resolved_ticker,
+                "themeId": None,
+                "isVirtual": False,
+                "roleTag": "상장사",
+                "summary": "",
+            }
     if company is None:
         return {
             "company": {"id": company_id, "name": company_id, "ticker": "-", "isVirtual": False},
@@ -291,17 +319,22 @@ async def _load_company_bundle(company_id: str, *, refresh: bool = False) -> Dic
         }
 
     live = None
-    if not company.get("isVirtual") and (is_real_stock(company["id"]) or is_real_stock(company["name"])):
+    if not company.get("isVirtual") and (
+        is_real_stock(company["id"]) or is_real_stock(company["name"]) or is_real_stock(str(company.get("ticker") or ""))
+    ):
+        lookup_key = company["id"] if is_real_stock(company["id"]) else str(company.get("ticker") or company["id"])
         if refresh:
-            live = await fetch_live_market_data(company["id"], company["name"], refresh=True)
+            live = await fetch_live_market_data(lookup_key, company["name"], refresh=True)
         else:
-            live = await fetch_live_market_data(company["id"], company["name"])
+            live = await fetch_live_market_data(lookup_key, company["name"])
 
     if live is not None:
         enriched_comp = dict(company)
-        if live.get("corporationSummary") and company["id"].startswith("krx-"):
+        if live.get("companyName") and (not enriched_comp.get("name") or enriched_comp["name"] == enriched_comp.get("ticker")):
+            enriched_comp["name"] = str(live["companyName"])
+        if live.get("corporationSummary") and (company["id"].startswith("krx-") or not enriched_comp.get("summary")):
             enriched_comp["summary"] = live["corporationSummary"]
-            enriched_comp["SelectReason"] = f"{live['companyName']}({live['ticker']}) — {live['corporationSummary'][:60]}..."
+            enriched_comp["SelectReason"] = f"{live['companyName']}({live['ticker']}) — {live['corporationSummary'][:80]}"
         latest_f = _get_latest_confirmed_row(live.get("financials") or [])
         if latest_f:
             quote_text = (
@@ -980,8 +1013,13 @@ async def plan_evidence(
     }
 
 
-async def analyze_company_financials(company_id: str) -> Dict[str, Any]:
-    bundle = await _load_company_bundle(company_id)
+async def analyze_company_financials(
+    company_id: str,
+    *,
+    company_override: Optional[Dict[str, Any]] = None,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    bundle = await _load_company_bundle(company_id, refresh=refresh, company_override=company_override)
     summary = calculate_financial_summary(bundle["financials"])
     return {
         "company": bundle["company"],
@@ -997,4 +1035,60 @@ async def analyze_company_financials(company_id: str) -> Dict[str, Any]:
         "fetchFailed": bool(bundle.get("fetchFailed")),
         "collectionIssues": bundle.get("collectionIssues") or [],
         "missingSections": bundle.get("missingSections") or [],
+    }
+
+
+async def compare_two_companies(
+    company1: Dict[str, Any],
+    company2: Dict[str, Any],
+    *,
+    request_message: str = "",
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    """Compare any two listed KRX companies (catalog or dynamic) with full canvas/export payload."""
+    b1, b2 = await asyncio.gather(
+        _load_company_bundle(str(company1["id"]), refresh=refresh, company_override=company1),
+        _load_company_bundle(str(company2["id"]), refresh=refresh, company_override=company2),
+    )
+    sum1 = calculate_financial_summary(b1["financials"])
+    sum2 = calculate_financial_summary(b2["financials"])
+    comp_theme = next((t for t in THEMES if t["id"] == b1["company"].get("themeId")), None)
+    theme_name = comp_theme["name"] if comp_theme else "국내 상장사"
+    comparison = _build_dynamic_comparison(b1, b2, sum1, sum2, theme_name, request_message=request_message)
+
+    seen_src: set[str] = set()
+    merged_sources: List[Dict[str, Any]] = []
+    for s in b1["sources"] + b2["sources"]:
+        sid = s.get("sourceId")
+        if sid and sid not in seen_src:
+            seen_src.add(sid)
+            merged_sources.append(s)
+
+    return {
+        "theme": comp_theme,
+        "companies": [b1["company"], b2["company"]],
+        "financials": b1["financials"],
+        "annualFinancials": b1["annualFinancials"],
+        "quarterlyFinancials": b1["quarterlyFinancials"],
+        "priceHistory": b1["priceHistory"],
+        "financialSummary": sum1,
+        "peerFinancials": b2["financials"],
+        "peerAnnualFinancials": b2["annualFinancials"],
+        "peerQuarterlyFinancials": b2["quarterlyFinancials"],
+        "peerFinancialSummary": sum2,
+        "peerPriceHistory": b2["priceHistory"],
+        "primaryNews": b1["news"],
+        "peerNews": b2["news"],
+        "news": b1["news"] + b2["news"],
+        "comparison": comparison,
+        "sources": merged_sources,
+        "liveQuotes": {
+            k: v
+            for k, v in [(b1["company"]["id"], b1["liveSnapshot"]), (b2["company"]["id"], b2["liveSnapshot"])]
+            if v
+        },
+        "isLive": bool(b1.get("isLive") or b2.get("isLive")),
+        "fetchFailed": bool(b1.get("fetchFailed") and b2.get("fetchFailed")),
+        "collectionIssues": [c["company"]["id"] for c in (b1, b2) if c.get("fetchFailed") or c.get("collectionIssues")],
+        "missingSections": list(dict.fromkeys((b1.get("missingSections") or []) + (b2.get("missingSections") or []))),
     }

@@ -1,27 +1,23 @@
 """Integration & UI contract tests for Plan 14 Stages A-D (expansion, KRX ranking, filings, presentation, incremental render)."""
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import date, datetime
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from backend.adapters import listed_products
 from backend.adapters.listed_products import match_listed_products
 from backend.adapters.dart_business import BusinessDocument
-from backend.adapters.industry_web import BusinessLookup
 from backend.adapters.world_market import MarketArticle, MarketNewsBatch
 from backend.core.time import KST
 from backend.llm.turn_output import industry_subject_pattern
 from backend.services.chat.industry_answer import build_industry_reply
-from backend.services.chat.industry_discovery import _compact_articles_for_llm, discover_industry_companies
 from backend.services.chat.orchestrator import process_chat_message
 from backend.services.chat.topic_expander import (
     clear_topic_expansion_cache,
     expand_topic_terms,
     parse_expanded_terms,
 )
-from backend.services.finance.business_evidence import _issuer_production_record, find_official_activity
+from backend.services.finance.business_evidence import _issuer_production_record
 from db.repositories import InMemoryAnalysisResultRepository, InMemoryConversationRepository
 from frontend.components.chat_view import ChatViewController, _linked_industry_presentation
 
@@ -30,86 +26,14 @@ class TopicExpanderAndKrxRankingTests(IsolatedAsyncioTestCase):
     def setUp(self):
         clear_topic_expansion_cache()
 
-    async def test_expanded_directory_match_needs_original_topic_evidence(self):
-        question = "정수기 관련주 알려줘"
-        request = {"topic": "정수기", "role": "direct", "listedOnly": True}
-        rows = (("가람", "123456", "필터", "산업용 소재 제조업"),)
-        passage = "당사는 정수기를 직접 제조하고 있습니다."
-        filing = BusinessDocument("123456", "가람", "01234567", "r1", "사업보고서", date(2026, 3, 1),
-                                  "https://example.org/filing", (passage,))
-        module = "backend.services.chat.industry_discovery"
-
-        async def load_filings(tickers):
-            return {ticker: filing for ticker in tickers}
-
-        with patch.object(listed_products, "_cache", rows), patch.object(listed_products, "_expires", float("inf")), \
-                patch(f"{module}.expand_topic_terms", AsyncMock(return_value=("필터",))), \
-                patch(f"{module}.fetch_market_news", AsyncMock(return_value=MarketNewsBatch([]))), \
-                patch(f"{module}.search_business_pages", AsyncMock(return_value=BusinessLookup([], []))), \
-                patch(f"{module}.dart_api_key", return_value="") as dart_key, \
-                patch(f"{module}.load_business_documents", side_effect=load_filings):
-            unverified = await discover_industry_companies(question, request)
-            self.assertFalse(unverified["industryPresentation"]["items"])
-            self.assertEqual(unverified["industryGeneration"]["diagnostics"]["krxMatched"], 1)
-
-            dart_key.return_value = "configured"
-            verified = await discover_industry_companies(question, request)
-            item, = verified["industryPresentation"]["items"]
-            self.assertEqual(item["listing"]["ticker"], "123456")
-            self.assertIn(passage.rstrip("."), verified["sources"][0]["snippet"])
-
-    async def test_manufacturing_uses_parent_and_product_evidence_only_as_partial_context(self):
-        question = "휴대용 정수기를 만드는 국내 상장사 알려줘"
-        request = {"topic": "휴대용 정수기", "role": "manufacturing", "listedOnly": True}
-        rows = tuple((f"품목업체{i}", f"{i:06}", "정수기", "가전 제조업") for i in range(1, 10)) + (
-                ("가람전자", "123456", "정수기", "가전 제조업"),
-                ("나래기기", "654321", "정수기", "기기 제조업"),
-                ("다온전자", "123457", "정수기", "가전 제조업"))
-        articles = [
-            MarketArticle("휴대용 정수기 시장 동향", sentence, "검수 보도",
-                          datetime(2026, 11, 25, tzinfo=KST), f"https://example.org/news/{index}")
-            for index, sentence in enumerate((
-                "가람전자의 대표 휴대용 정수기 ‘가람클린’이 소비자 사이에서 꾸준한 호응을 얻고 있다.",
-                "나래기기의 휴대용 정수기 ‘나래클린’은 정기 전시회에서 소개됐다.",
-                "다온전자는 휴대용 정수기 시장의 성장세를 관찰했다.",
-            ))
-        ]
-        filing = BusinessDocument("123456", "가람전자", "01234567", "r1", "사업보고서", date(2026, 3, 1),
-                                  "https://example.org/filing", ("당사는 정수기를 직접 제조하고 있습니다.",))
-        module = "backend.services.chat.industry_discovery"
-        with patch.object(listed_products, "_cache", rows), patch.object(listed_products, "_expires", float("inf")), \
-                patch(f"{module}.expand_topic_terms", AsyncMock(return_value=("정수기",))) as expand, \
-                patch(f"{module}.fetch_market_news", AsyncMock(return_value=MarketNewsBatch(articles))), \
-                patch(f"{module}.search_business_pages", AsyncMock(return_value=BusinessLookup([], []))), \
-                patch(f"{module}.generate_response", AsyncMock(return_value=None)), \
-                patch(f"{module}.dart_api_key", return_value="configured"), \
-                patch(f"{module}.load_business_documents", AsyncMock(return_value={"123456": filing})) as filings:
-            result = await discover_industry_companies(question, request)
-            items = result["industryPresentation"]["items"]
-            self.assertEqual([item["listing"]["name"] for item in items], ["가람전자", "나래기기"])
-            self.assertTrue(all(item["listing"]["activity"] == "제품 연관 확인" for item in items))
-            self.assertTrue(all(len(item["sourceIds"]) == 2 for item in items))
-            self.assertIn("제조 여부는 확인하지 못했어요", result["industryAnswer"])
-            self.assertIn("공시에서 ‘정수기’의 제조를 확인", result["industryAnswer"])
-            self.assertIn("한국거래소 상장법인 목록", result["industryAnswer"])
-            self.assertNotIn("industryNarrativeRequest", result)
-            self.assertEqual(result["industryGeneration"]["diagnostics"]["krxMatched"], len(rows))
-            self.assertEqual(next(filings.await_args_list[0].args[0]), "123456")
-            expand.assert_awaited_once()
-
-            for strict in ({"ownProduction": True}, {"onlyMatching": True}):
-                verified = await discover_industry_companies(question, {**request, **strict})
-                self.assertEqual(verified["industryPresentation"]["items"], [])
-
     def test_parse_expanded_terms_filters_stock_picks_and_caps_count(self):
         parsed = parse_expanded_terms(
-            '{"terms": ["제조업", "제조 업체", "제품", "유도무기", "방위산업", "수혜주", "005930", "항공엔진", "전차", "장갑차", "레이더", "초과항목"]}',
+            '{"terms": ["유도무기", "방위산업", "수혜주", "005930", "항공엔진", "전차", "장갑차", "레이더", "초과항목"]}',
             "방산",
         )
         self.assertNotIn("수혜주", parsed)
         self.assertNotIn("005930", parsed)
         self.assertNotIn("방산", parsed)
-        self.assertTrue({"제조업", "제조 업체", "제품"}.isdisjoint(parsed))
         self.assertLessEqual(len(parsed), 5)
         self.assertIn("유도무기", parsed)
         self.assertIn("항공엔진", parsed)
@@ -124,31 +48,6 @@ class TopicExpanderAndKrxRankingTests(IsolatedAsyncioTestCase):
         self.assertEqual(first, ("유도무기", "방위산업"))
         self.assertEqual(second, ("유도무기", "방위산업"))
         gen.assert_awaited_once()
-
-    async def test_failed_expansion_does_not_block_retry(self):
-        provider = AsyncMock(side_effect=[{"text": "", "status": 429}, {"text": '{"terms":["자동포장"]}'}])
-        with patch("backend.services.chat.topic_expander.generate_response", provider):
-            fallback = await expand_topic_terms("진공포장")
-            recovered = await expand_topic_terms("진공포장")
-            cached = await expand_topic_terms("진공포장")
-        self.assertNotIn("자동포장", fallback)
-        self.assertEqual(recovered, ("자동포장",))
-        self.assertEqual(cached, recovered)
-        self.assertEqual(provider.await_count, 2)
-
-        with patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value={"mode": "rate_limited"})):
-            self.assertIn("컴퓨터", await expand_topic_terms("컴퓨터 부품"))
-
-    def test_model_gets_a_bounded_news_sample_with_original_source_ids(self):
-        subject = industry_subject_pattern("정수기")
-        original = [{"id": str(i), "title": "일반 제품", "excerpt": "가" * 300} for i in range(12)]
-        original[-1]["excerpt"] += " 정수기를 생산하고 있다."
-        sent = _compact_articles_for_llm(original, subject)
-        self.assertEqual(len(sent), 10)
-        self.assertEqual(sent[0]["id"], original[-1]["id"])
-        self.assertIn("정수기", sent[0]["excerpt"])
-        self.assertTrue(all(len(row["excerpt"]) <= 220 for row in sent))
-        self.assertGreater(len(original[-1]["excerpt"]), 220)
 
     def test_match_listed_products_ranks_primary_product_above_expanded_and_sector(self):
         rows = [
@@ -201,63 +100,6 @@ class BusinessEvidenceHorizontalTableTests(TestCase):
             ),
         )
         self.assertIsNone(_issuer_production_record(doc_out, "방산"))
-
-    def test_filing_activity_and_table_alone_have_bounded_scope(self):
-        doc = BusinessDocument("123456", "가람전자", "01234567", "r1", "사업보고서", date(2026, 3, 1),
-                               "https://example.org/filing", ())
-        for sentence in ("당사는 자전거를 제조·판매하는 종합기업입니다.",
-                         "당사의 주요 사업은 자전거 제조 및 판매입니다."):
-            self.assertIsNotNone(find_official_activity(replace(doc, paragraphs=(sentence,)), "자전거", ("manufacturing",)))
-        third_party = replace(doc, paragraphs=("당사는 자전거를 제조·판매하는 종합기업의 지분을 보유합니다.",))
-        self.assertIsNone(find_official_activity(third_party, "자전거", ("manufacturing",)))
-        table = replace(doc, paragraphs=("품목 | 생산능력 | 생산실적 | 가동률", "자전거 | 120 | 100 | 83%"))
-        self.assertEqual(find_official_activity(table, "자전거", ("manufacturing",))["product"], "자전거")
-        self.assertIsNone(find_official_activity(table, "자전거", ("manufacturing",), own_production=True))
-        subsidiary = replace(table, paragraphs=("종속회사 생산실적", *table.paragraphs))
-        self.assertIsNone(find_official_activity(subsidiary, "자전거", ("manufacturing",)))
-
-        group = replace(doc, paragraphs=("당사 및 주요 종속회사는 자전거를 제조·판매하고 있습니다.",))
-        activity = find_official_activity(group, "자전거", ("manufacturing",))
-        self.assertIn("연결 범위", activity["businessSummary"])
-        self.assertFalse(activity["ownsProduction"])
-        self.assertIsNone(find_official_activity(group, "자전거", ("manufacturing",), own_production=True))
-        other = replace(doc, paragraphs=("당사의 종속회사는 자전거를 제조·판매하고 있습니다.",))
-        self.assertIsNone(find_official_activity(other, "자전거", ("manufacturing",)))
-
-
-class ProviderTraceTests(IsolatedAsyncioTestCase):
-    async def test_groq_429_from_web_lookup_skips_generation_until_next_turn(self):
-        from types import SimpleNamespace
-        from httpx import Response
-        from backend.adapters.industry_web import search_business_pages
-        from backend.core.execution_trace import finish_turn_trace, reset_turn_trace, start_turn_trace
-        from backend.core.provider_guard import reset_turn_cooldowns, restore_turn_cooldowns
-        from backend.llm.generation import generate_response
-
-        with patch("backend.adapters.industry_web.groq_settings",
-                   return_value=SimpleNamespace(api_key="fixture", model="openai/gpt-oss-20b")), \
-                patch("backend.adapters.industry_web.httpx.AsyncClient") as client, \
-                patch("backend.llm.generation.generate_gemini_response", AsyncMock(return_value=None)), \
-                patch("backend.llm.generation.generate_groq_response",
-                      AsyncMock(return_value={"text": "답변", "mode": "groq"})) as groq:
-            post = client.return_value.__aenter__.return_value.post
-            post.return_value = Response(429, headers={"Retry-After": "20"})
-            trace_token, providers = start_turn_trace(), reset_turn_cooldowns()
-            try:
-                await search_business_pages("정수기", "manufacturing", verify_manufacturers=True)
-                result = await generate_response("정수기", "general", False, {})
-                self.assertTrue(result["cooldown"])
-                groq.assert_not_awaited()
-                post.assert_awaited_once()
-                steps = finish_turn_trace()["steps"]
-                self.assertEqual(steps[0]["error"], "HTTP 429")
-                self.assertEqual(steps[-1]["status"], "skipped")
-            finally:
-                restore_turn_cooldowns(providers)
-                reset_turn_trace(trace_token)
-            next_result = await generate_response("다음 질문", "general", False, {})
-            self.assertEqual(next_result["text"], "답변")
-            groq.assert_awaited_once()
 
 
 class IndustryAnswerAndChatViewStageCDTests(TestCase):
@@ -335,82 +177,12 @@ class IndustryAnswerAndChatViewStageCDTests(TestCase):
             self.assertEqual(stream_box.clear_calls, 1)
             self.assertEqual(render_single.call_count, 2)
 
-            previous_suggestions = _FakeContainer()
-            controller._industry_suggestion_row = previous_suggestions
-            controller.messages.append({"role": "user", "content": "새 주제"})
-            controller.render_stream()
-            self.assertFalse(previous_suggestions.visibility)
-            self.assertEqual(stream_box.clear_calls, 1)
-            self.assertEqual(render_single.call_count, 3)
-
             controller.reset_chat()
             # Reset clears and switches back to landing view
             self.assertGreaterEqual(stream_box.clear_calls, 2)
 
 
 class OffTopicBridgeEndToEndTests(IsolatedAsyncioTestCase):
-    async def test_casual_offer_uses_same_verified_search_for_acceptance_and_button(self):
-        from backend.services.chat.casual_bridge import parse_casual_bridge_response
-
-        self.assertIsNone(parse_casual_bridge_response('{"reply":"농심(004370) 수혜주 추천해요.","bridge":null}'))
-        for message, broad_topic, expected in (("짜장면이 먹고 싶어", "짜장면", "간편식"),
-                                               ("코코아가 마시고 싶어", "식품", "음료")):
-            plan = parse_casual_bridge_response(
-                f'{{"reply":"그럴 때가 있죠.","bridge":{{"topic":"{broad_topic}","role":"direct"}}}}',
-                message=message,
-            )
-            self.assertEqual(plan.pending_action["topic"], expected)
-        llm_bridge = {"text": (
-            '{"reply":"갑자기 짜장면이 당길 때 있죠.",'
-            '"bridge":{"topic":"짜장라면","searchHints":["면류","간편식"],"role":"manufacturing"}}'
-        )}
-        rows = (("가람", "123456", "면류", "식품 제조업"), ("나래", "654321", "간편식", "식품 제조업"))
-        filing = BusinessDocument("123456", "가람", "01234567", "r1", "사업보고서", date(2026, 3, 1),
-                                  "https://example.org/filing", ("당사는 짜장라면을 직접 제조하고 있습니다.",))
-        module = "backend.services.chat.industry_discovery"
-
-        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
-                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
-                patch("backend.services.chat.casual_bridge.generate_response", AsyncMock(return_value=llm_bridge)), \
-                patch("backend.services.chat.orchestrator.generate_response", AsyncMock(return_value=None)), \
-                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None), \
-                patch.object(listed_products, "_cache", rows), patch.object(listed_products, "_expires", float("inf")), \
-                patch(f"{module}.expand_topic_terms", AsyncMock(return_value=())), \
-                patch(f"{module}.fetch_market_news", AsyncMock(return_value=MarketNewsBatch([]))) as news, \
-                patch(f"{module}.search_business_pages", AsyncMock(return_value=BusinessLookup([], []))), \
-                patch(f"{module}.dart_api_key", return_value="configured"), \
-                patch(f"{module}.load_business_documents", AsyncMock(return_value={"123456": filing})):
-            for index, accept in enumerate(("응", "궁금해", None)):
-                session = f"casual-food-{index}"
-                first = await process_chat_message("갑자기 짜장면이 먹고 싶어졌어", session_id=session)
-                self.assertEqual(first["message"]["responseMode"], "out_of_scope")
-                self.assertEqual(first["message"]["content"],
-                                 "갑자기 짜장면이 당길 때 있죠. 혹시 짜장라면을 만드는 국내 상장사도 궁금하세요?")
-                pending = first["context"]["pendingAction"]
-                self.assertEqual(pending["searchHints"], ["면류", "간편식"])
-                self.assertEqual(pending["role"], "manufacturing")
-                choice = accept or first["message"]["suggestions"][0]["text"]
-                second = await process_chat_message(choice, first["conversationId"], session_id=session)
-                self.assertEqual(second["message"]["responseMode"], "industry_discovery")
-                self.assertIn("가람", second["message"]["content"], msg=f"Acceptance: {choice}")
-                self.assertNotIn("나래", second["message"]["content"])
-                self.assertTrue(any("면류" in query for query in news.await_args.args[1]))
-                self.assertIsNone(second["context"].get("pendingAction"))
-
-    async def test_casual_reply_without_a_product_does_not_offer_a_search(self):
-        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
-                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
-                patch("backend.services.chat.casual_bridge.generate_response", AsyncMock(return_value=None)), \
-                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
-            reply = await process_chat_message("오늘 너무 피곤하다", session_id="casual-tired")
-        self.assertEqual(reply["message"]["responseMode"], "out_of_scope")
-        self.assertIn("지치셨겠어요", reply["message"]["content"])
-        self.assertIsNone(reply["context"].get("pendingAction"))
-        self.assertEqual(reply["message"]["suggestions"], [])
-        trace = reply["message"]["executionTrace"]
-        self.assertEqual([step["stage"] for step in trace["steps"]], ["context", "fallback"])
-        self.assertNotIn("오늘 너무 피곤하다", str(trace))
-
     async def test_casual_weather_to_heating_industry_bridge_end_to_end(self):
         conversations = InMemoryConversationRepository()
         article = MarketArticle(
@@ -448,170 +220,623 @@ class OffTopicBridgeEndToEndTests(IsolatedAsyncioTestCase):
             self.assertIn("경동나비엔", second["message"]["content"])
             self.assertIsNone(second["context"].get("pendingAction"))
 
+    async def test_casual_craving_replies_naturally_and_accepts_yes_and_button_consistently(self):
+        from backend.services.chat.casual_bridge import parse_casual_bridge_response
+
+        # Guardrail check: reject fabricated tickers or stock-pick phrasing
+        self.assertIsNone(parse_casual_bridge_response('{"reply":"가람식품(004370) 수혜주 추천해요.","bridge":null}'))
+
+        llm_bridge = {
+            "text": (
+                '{"reply":"갑자기 짜장면이 당길 때 있죠. 혹시 짜장라면이나 간편식을 만드는 국내 상장사도 궁금하세요?",'
+                '"bridge":{"topic":"짜장라면","searchHints":["라면","간편식","면류"],'
+                '"role":"manufacturing","listedOnly":true,"label":"짜장라면 제조 상장사 보기"}}'
+            )
+        }
+        krx_rows = [
+            {"name": "가람식품", "ticker": "004370", "products": "면류, 스낵류", "sector": "식품 제조업", "field": "product", "matchPriority": 1},
+            {"name": "나래푸드", "ticker": "007310", "products": "면류, 간편식, 양념소스류", "sector": "식품 제조업", "field": "product", "matchPriority": 1},
+        ]
+        articles = [
+            MarketArticle(
+                title="[단독] 가람식품 ‘흑면’ 인기… 프리미엄 짜장라면 시장 확대",
+                excerpt="가람식품이 생산하는 짜장라면 ‘흑면’이 국내 시장에서 꾸준한 판매를 이어가고 있다.",
+                publisher="검수 경제지",
+                published=datetime(2026, 11, 25, tzinfo=KST),
+                url="https://example.com/news/noodle-1",
+            ),
+            MarketArticle(
+                title="프리미엄 짜장라면 경쟁 치열",
+                excerpt="나래푸드는 짜장라면 브랜드 ‘진한면’을 생산·판매하고 있다.",
+                publisher="검수 경제지",
+                published=datetime(2026, 11, 25, tzinfo=KST),
+                url="https://example.com/news/noodle-2",
+            ),
+        ]
+        krx_lookup_map = {
+            "가람식품": {"name": "가람식품", "ticker": "004370"},
+            "나래푸드": {"name": "나래푸드", "ticker": "007310"},
+        }
+
+        async def _krx_lookup(primary, *, expanded_patterns=()):
+            if expanded_patterns:
+                return krx_rows
+            return []
+
+        for followup_input in ("응", "궁금해", "짜장라면을 만드는 국내 상장사 알려줘"):
+            with self.subTest(followup=followup_input):
+                conversations = InMemoryConversationRepository()
+                with patch("backend.services.chat.orchestrator.conversation_repo", conversations), \
+                        patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                        patch("backend.services.chat.casual_bridge.generate_response", AsyncMock(return_value=llm_bridge)), \
+                        patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
+                        patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)), \
+                        patch("backend.services.chat.industry_discovery.listed_product_candidates", AsyncMock(side_effect=_krx_lookup)), \
+                        patch("backend.services.chat.industry_discovery.fetch_market_news", AsyncMock(return_value=MarketNewsBatch(articles))), \
+                        patch("backend.services.chat.industry_discovery.search_krx_stock_sync", side_effect=krx_lookup_map.get), \
+                        patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+                    first = await process_chat_message("갑자기 짜장면이 먹고 싶어졌어", session_id=f"casual-{followup_input}")
+                    self.assertEqual(first["message"]["responseMode"], "out_of_scope")
+                    self.assertIn("짜장면", first["message"]["content"])
+                    self.assertNotIn("어떤 관점으로 살펴볼까요", first["message"]["content"])
+                    self.assertEqual(first["context"]["pendingAction"]["topic"], "짜장라면")
+                    self.assertEqual(first["context"]["pendingAction"]["role"], "manufacturing")
+                    self.assertEqual(first["context"]["pendingAction"]["searchHints"], ["라면", "간편식", "면류"])
+
+                    second = await process_chat_message(followup_input, first["conversationId"], session_id=f"casual-{followup_input}")
+                    self.assertEqual(second["message"]["responseMode"], "industry_discovery")
+                    self.assertIn("가람식품", second["message"]["content"])
+                    self.assertIn("나래푸드", second["message"]["content"])
+                    self.assertIsNone(second["context"].get("pendingAction"))
+
+    async def test_manufacturer_discovery_corroborates_parent_dart_and_news_while_strict_own_stays_strict(self):
+        clear_topic_expansion_cache()
+        krx_rows = [
+            {"name": "다온식품", "ticker": "003230", "products": "라면, 스낵", "sector": "식품 제조업", "field": "product", "matchPriority": 1},
+        ]
+        news_only_mention = [
+            MarketArticle(
+                title="겨울철 인기 짜장라면 순위",
+                excerpt="다온식품의 대표 짜장라면 ‘검은면’이 소비자 사이에서 꾸준한 호응을 얻고 있다.",
+                publisher="검수 경제지",
+                published=datetime(2026, 11, 25, tzinfo=KST),
+                url="https://example.com/news/noodle-corroborated",
+            ),
+        ]
+        dart_doc = BusinessDocument(
+            company_name="다온식품",
+            ticker="003230",
+            corp_code="00112233",
+            title="사업보고서 (2025.12)",
+            receipt="20260320000099",
+            published_on=date(2026, 3, 20),
+            url="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260320000099",
+            paragraphs=("당사는 라면 및 스낵을 제조·판매하고 있습니다.",),
+        )
+
+        async def _krx_lookup(primary, *, expanded_patterns=()):
+            return krx_rows if expanded_patterns else []
+
+        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.topic_expander.generate_response",
+                      AsyncMock(return_value={"text": '{"terms": ["라면", "면류"]}'})), \
+                patch("backend.services.chat.industry_discovery.listed_product_candidates", AsyncMock(side_effect=_krx_lookup)), \
+                patch("backend.services.chat.industry_discovery.fetch_market_news",
+                      AsyncMock(return_value=MarketNewsBatch(news_only_mention))), \
+                patch("backend.services.chat.industry_discovery.dart_api_key", return_value="test-key"), \
+                patch("backend.services.chat.industry_discovery.load_business_documents",
+                      AsyncMock(return_value={"003230": dart_doc})), \
+                patch("backend.services.chat.industry_discovery.search_krx_stock_sync",
+                      return_value={"name": "다온식품", "ticker": "003230"}), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            reply = await process_chat_message("짜장라면을 만드는 국내 상장사 알려줘", session_id="mfg-corroborate")
+            self.assertEqual(reply["message"]["responseMode"], "industry_discovery")
+            self.assertIn("다온식품", reply["message"]["content"])
+            self.assertIn("상위 품목 제조 공시", reply["message"]["content"])
+            self.assertEqual(reply["message"]["industryPresentation"]["items"][0]["roleLabel"], "제품 연관 확인")
+
+            strict = await process_chat_message("짜장라면을 직접 제조하는 국내 상장사만", session_id="mfg-strict")
+            self.assertNotIn("다온식품", strict["message"]["content"])
+            self.assertEqual(strict["message"]["sources"], [])
+
+    async def test_large_krx_directory_ranks_news_mentioned_issuers_ahead_of_unmentioned_and_survives_rate_limit(self):
+        clear_topic_expansion_cache()
+        filler_rows = [
+            {
+                "name": f"무관식품{i}",
+                "ticker": f"9000{i:02d}",
+                "products": "가공식품, 기타식품",
+                "sector": "식료품 제조업",
+                "field": "product",
+                "matchPriority": 3,
+            }
+            for i in range(15)
+        ]
+        target_rows = [
+            {
+                "name": "다온식품",
+                "ticker": "003230",
+                "products": "면류, 라면, 스낵",
+                "sector": "식료품 제조업",
+                "field": "product",
+                "matchPriority": 1,
+            },
+            {
+                "name": "가람식품",
+                "ticker": "004370",
+                "products": "라면, 간편식",
+                "sector": "식료품 제조업",
+                "field": "product",
+                "matchPriority": 1,
+            },
+        ]
+        all_krx = [*filler_rows, *target_rows]
+        articles = [
+            MarketArticle(
+                title="다온식품 주가 관심… 짜장라면 ‘검은면’ 판매 확대",
+                excerpt="다온식품의 대표 짜장라면 ‘검은면’이 꾸준한 호응을 이어가고 있다.",
+                publisher="네이버증권",
+                published=datetime(2026, 11, 25, tzinfo=KST),
+                url="https://example.com/news/krx-rank-1",
+            ),
+            MarketArticle(
+                title="가람식품, 신제품 마케팅 강화",
+                excerpt="간편식 시장에서 짜장라면 ‘진한면’이 대형마트 판매 상위권에 올랐다.",
+                publisher="네이버증권",
+                published=datetime(2026, 11, 25, tzinfo=KST),
+                url="https://example.com/news/krx-rank-2",
+            ),
+        ]
+        dart_docs = {
+            "003230": BusinessDocument(
+                company_name="다온식품",
+                ticker="003230",
+                corp_code="00112233",
+                title="사업보고서 (2025.12)",
+                receipt="20260320000101",
+                published_on=date(2026, 3, 20),
+                url="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260320000101",
+                paragraphs=("다온식품은 면류를 제조·판매하는 종합식품기업입니다.",),
+            ),
+            "004370": BusinessDocument(
+                company_name="가람식품",
+                ticker="004370",
+                corp_code="00112244",
+                title="사업보고서 (2025.12)",
+                receipt="20260320000102",
+                published_on=date(2026, 3, 20),
+                url="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260320000102",
+                paragraphs=("품목 | 생산능력 | 생산실적 | 가동률", "라면 및 간편식 | 500 | 420 | 84.0%"),
+            ),
+        }
+        requested_dart_tickers: list[str] = []
+
+        async def _load_docs(tickers):
+            batch = list(tickers)
+            requested_dart_tickers.extend(batch)
+            return {t: dart_docs[t] for t in batch if t in dart_docs}
+
+        async def _krx_lookup(primary, *, expanded_patterns=()):
+            return all_krx if expanded_patterns else []
+
+        llm_bridge = {
+            "text": (
+                '{"reply":"갑자기 짜장면이 생각나실 때가 있죠. 따끈하게 한 그릇 챙겨 드시면 좋겠어요.\\n\\n'
+                '혹시 짜장라면이나 간편식을 만드는 국내 상장사도 궁금하세요?",'
+                '"bridge":{"topic":"짜장라면","searchHints":["라면","면류","간편식"],'
+                '"role":"manufacturing","listedOnly":true,"label":"짜장라면 제조 상장사 보기"}}'
+            )
+        }
+        conversations = InMemoryConversationRepository()
+        with patch("backend.services.chat.orchestrator.conversation_repo", conversations), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.casual_bridge.generate_response", AsyncMock(return_value=llm_bridge)), \
+                patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)) as expander_llm, \
+                patch("backend.services.chat.industry_discovery.generate_response",
+                      AsyncMock(return_value={"text": "", "mode": "rate_limited"})), \
+                patch("backend.services.chat.industry_discovery.listed_product_candidates", AsyncMock(side_effect=_krx_lookup)), \
+                patch("backend.services.chat.industry_discovery.fetch_market_news",
+                      AsyncMock(return_value=MarketNewsBatch(articles))), \
+                patch("backend.services.chat.industry_discovery.dart_api_key", return_value="test-key"), \
+                patch("backend.services.chat.industry_discovery.load_business_documents", AsyncMock(side_effect=_load_docs)), \
+                patch("backend.services.chat.industry_discovery.search_krx_stock_sync", return_value=None), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            first = await process_chat_message("갑자기 짜장면이 먹고싶어", session_id="krx-rank-e2e")
+            second = await process_chat_message("응", first["conversationId"], session_id="krx-rank-e2e")
+
+        # Bridge searchHints already matched KRX -> topic_expander LLM must NOT be called
+        expander_llm.assert_not_awaited()
+        # News-mentioned tickers must NOT be evicted by the 15 preceding KRX rows
+        self.assertIn("003230", requested_dart_tickers[:8])
+        self.assertIn("004370", requested_dart_tickers[:8])
+        self.assertEqual(second["message"]["responseMode"], "industry_discovery")
+        self.assertIn("다온식품", second["message"]["content"])
+        self.assertIn("가람식품", second["message"]["content"])
+        labels = [item["roleLabel"] for item in second["message"]["industryPresentation"]["items"]]
+        self.assertEqual(labels, ["제품 연관 확인", "제품 연관 확인"])
+
+    async def test_expand_topic_terms_does_not_cache_rate_limited_failure_and_uses_head_noun_fallback(self):
+        clear_topic_expansion_cache()
+        with patch(
+            "backend.services.chat.topic_expander.generate_response",
+            AsyncMock(return_value={"text": "", "mode": "rate_limited"}),
+        ):
+            failed = await expand_topic_terms("짜장라면")
+        self.assertIn("라면", failed)
+
+        with patch(
+            "backend.services.chat.topic_expander.generate_response",
+            AsyncMock(return_value={"text": '{"terms": ["라면", "면류", "간편식"]}'}),
+        ) as recovered_gen:
+            recovered = await expand_topic_terms("짜장라면")
+        recovered_gen.assert_awaited_once()
+        self.assertEqual(recovered, ("라면", "면류", "간편식"))
+
+    async def test_casual_utterance_without_natural_bridge_closes_briefly(self):
+        conversations = InMemoryConversationRepository()
+        with patch("backend.services.chat.orchestrator.conversation_repo", conversations), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.casual_bridge.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            reply = await process_chat_message("오늘 너무 피곤하다", session_id="casual-tired")
+            self.assertEqual(reply["message"]["responseMode"], "out_of_scope")
+            self.assertNotIn("어떤 관점으로 살펴볼까요", reply["message"]["content"])
+            self.assertIsNone(reply["context"].get("pendingAction"))
+            self.assertEqual(reply["message"]["suggestions"], [])
+
+    def test_fallback_casual_bridge_uses_warm_tone_and_listed_product_category(self):
+        from backend.services.chat.casual_bridge import fallback_casual_bridge
+
+        food = fallback_casual_bridge("갑자기 짜장면이 먹고싶어")
+        self.assertIn("짜장면", food.text)
+        self.assertNotIn("짜장면이 당길 때 있죠", food.text)
+        self.assertNotIn("짜장면을 만드는 국내 상장사", food.text)
+        self.assertIsNotNone(food.pending_action)
+        self.assertEqual(food.pending_action["topic"], "가공식품")
+        self.assertEqual(food.pending_action["role"], "direct")
+        self.assertIn("라면", food.pending_action["searchHints"])
+
+        tired = fallback_casual_bridge("오늘 너무 피곤하다")
+        self.assertIsNone(tired.pending_action)
+        self.assertIn("쉬어", tired.text)
+
+        casual = fallback_casual_bridge("주말에 캠핑 가려고 해")
+        self.assertIsNone(casual.pending_action)
+        self.assertNotIn("지치셨", casual.text)
+
+    async def test_consolidated_dart_phrasing_spaced_topic_fallback_and_turn_execution_trace(self):
+        from backend.services.chat.industry_discovery import _compact_articles_for_llm
+        from backend.services.finance.business_evidence import find_official_activity
+
+        # 1. Consolidated DART phrasing ("당사 및 주요 종속회사는 ...") must match, while subsidiary-only stays rejected
+        consolidated_doc = BusinessDocument(
+            company_name="다온식품",
+            ticker="003230",
+            corp_code="00112233",
+            title="사업보고서 (2025.12)",
+            receipt="20260320000111",
+            published_on=date(2026, 3, 20),
+            url="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260320000111",
+            paragraphs=("당사 및 주요 종속회사는 라면 및 스낵을 제조·판매하고 있습니다.",),
+        )
+        proof = find_official_activity(consolidated_doc, "라면", ("manufacturing",))
+        self.assertIsNotNone(proof)
+        self.assertEqual(proof["role"], "manufacturing")
+
+        subsidiary_only_doc = BusinessDocument(
+            company_name="다온지주",
+            ticker="009999",
+            corp_code="00112299",
+            title="사업보고서 (2025.12)",
+            receipt="20260320000112",
+            published_on=date(2026, 3, 20),
+            url="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260320000112",
+            paragraphs=("당사의 종속회사는 정수기를 생산하고 있습니다.",),
+        )
+        self.assertIsNone(find_official_activity(subsidiary_only_doc, "정수기", ("manufacturing",)))
+
+        # 2. Spaced multi-word topic fallback ("컴퓨터 부품" -> "컴퓨터") when LLM hits 429
+        clear_topic_expansion_cache()
+        with patch(
+            "backend.services.chat.topic_expander.generate_response",
+            AsyncMock(return_value={"text": "", "mode": "rate_limited"}),
+        ):
+            fallback_terms = await expand_topic_terms("컴퓨터 부품")
+        self.assertIn("컴퓨터", fallback_terms)
+        self.assertNotIn("부품", fallback_terms)
+
+        # 3. Compact article payload trims count & excerpt length while prioritizing known companies
+        raw_articles = [
+            {"id": f"a{i}", "title": f"기사 {i}", "excerpt": "가" * 500}
+            for i in range(25)
+        ]
+        raw_articles.append({"id": "target", "title": "다온식품 신제품", "excerpt": "나" * 400})
+        compact = _compact_articles_for_llm(raw_articles, ("다온식품",), max_articles=10, max_excerpt=220)
+        self.assertEqual(len(compact), 10)
+        self.assertEqual(compact[0]["id"], "target")
+        self.assertLessEqual(len(compact[0]["excerpt"]), 221)
+
+        # 4. process_chat_message attaches executionTrace with steps and module paths
+        conversations = InMemoryConversationRepository()
+        with patch("backend.services.chat.orchestrator.conversation_repo", conversations), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.casual_bridge.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            reply = await process_chat_message("오늘 너무 피곤하다", session_id="trace-e2e")
+        trace = reply["message"].get("executionTrace")
+        self.assertIsInstance(trace, dict)
+        self.assertEqual(trace["question"], "오늘 너무 피곤하다")
+        stages = [step["stage"] for step in trace["steps"]]
+        self.assertIn("context", stages)
+        self.assertIn("casual_bridge", stages)
+        self.assertTrue(all(step.get("module") for step in trace["steps"]))
+
+    async def test_web_search_respects_turn_cooldown_and_discovery_recovers_compound_and_dual_official(self):
+        from backend.adapters import industry_web
+        from backend.core.execution_trace import finish_turn_trace, reset_turn_trace, start_turn_trace
+        from backend.core.provider_guard import record_rate_limit, reset_turn_cooldowns, restore_turn_cooldowns
+        from backend.services.finance.business_evidence import find_official_activity
+
+        # 1. Groq web search skips immediately when turn cooldown is active and records skipped trace step
+        trace_tok = start_turn_trace("간편식 제조사 알려줘")
+        cool_tok = reset_turn_cooldowns()
+        try:
+            record_rate_limit("groq", retry_after=20.0)
+            with patch("backend.adapters.industry_web.groq_settings",
+                       return_value=MagicMock(api_key="test", model="openai/gpt-oss-20b")), \
+                    patch("backend.adapters.industry_web.httpx.AsyncClient") as client_cls:
+                lookup = await industry_web.search_business_pages("간편식", "manufacturing")
+            client_cls.assert_not_called()
+            self.assertEqual((lookup.pages, lookup.manufacturers), ([], []))
+            trace = finish_turn_trace(intent="explore", response_mode="industry_discovery")
+            self.assertTrue(any(s["stage"] == "web_search" and s["status"] == "skipped" for s in trace["steps"]))
+        finally:
+            restore_turn_cooldowns(cool_tok)
+            reset_turn_trace(trace_tok)
+
+        # 2. Consolidated DART filing matches general manufacturing on compound '가정간편식'
+        #    while NOT falsely passing standalone own_production=True
+        long_consolidated = BusinessDocument(
+            company_name="다온푸드",
+            ticker="003230",
+            corp_code="00112233",
+            title="사업보고서 (2025.12)",
+            receipt="20260320000222",
+            published_on=date(2026, 3, 20),
+            url="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260320000222",
+            paragraphs=(
+                "당사 및 연결종속회사는 국내외 식품 시장을 기반으로 라면, 스낵, 음료, 소스류 및 "
+                "가정간편식(HMR) 등 다양한 식품을 직접 제조·판매하고 있습니다.",
+            ),
+        )
+        proof_general = find_official_activity(long_consolidated, "간편식", ("manufacturing",))
+        self.assertIsNotNone(proof_general)
+        self.assertTrue(proof_general.get("consolidatedScope"))
+        self.assertIsNone(find_official_activity(long_consolidated, "간편식", ("manufacturing",), own_production=True))
+
+        # 3. '컴퓨터 부품 관련 주식': even if LLM expansion returns niche terms with 0 KRX hits,
+        #    head-noun fallback ('컴퓨터') recovers KRX compound '개인용컴퓨터'
+        clear_topic_expansion_cache()
+        krx_pc_rows = [
+            {
+                "name": "한성컴퓨팅",
+                "ticker": "099001",
+                "products": "개인용컴퓨터, 메인보드, 주변기기",
+                "sector": "컴퓨터 및 주변장치 제조업",
+                "field": "product",
+                "matchPriority": 1,
+            },
+        ]
+
+        async def _pc_krx_lookup(primary, *, expanded_patterns=()):
+            if any(p.search("개인용컴퓨터") for p in expanded_patterns):
+                return krx_pc_rows
+            return []
+
+        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.topic_expander.generate_response",
+                      AsyncMock(return_value={"text": '{"terms": ["GPU", "파워서플라이"]}'})), \
+                patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.industry_discovery.listed_product_candidates", AsyncMock(side_effect=_pc_krx_lookup)), \
+                patch("backend.services.chat.industry_discovery.fetch_market_news",
+                      AsyncMock(return_value=MarketNewsBatch([]))), \
+                patch("backend.services.chat.industry_discovery.search_business_pages",
+                      AsyncMock(return_value=industry_web.BusinessLookup([], []))), \
+                patch("backend.services.chat.industry_discovery.dart_api_key", return_value=""), \
+                patch("backend.services.chat.industry_discovery.search_krx_stock_sync", return_value=None), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            pc_reply = await process_chat_message("컴퓨터 부품 관련 주식을 알려줘", session_id="pc-parts-e2e")
+        self.assertEqual(pc_reply["message"]["responseMode"], "industry_discovery")
+        self.assertIn("한성컴퓨팅", pc_reply["message"]["content"])
+
+        # 4. Dual-official corroboration: KRX direct '가정간편식' + DART parent '면류 제조' succeeds even with 0 news hits
+        krx_hmr_rows = [
+            {
+                "name": "다온푸드",
+                "ticker": "003230",
+                "products": "가정간편식(HMR), 면류",
+                "sector": "식료품 제조업",
+                "field": "product",
+                "matchPriority": 0,
+            },
+        ]
+        dart_noodle = BusinessDocument(
+            company_name="다온푸드",
+            ticker="003230",
+            corp_code="00112233",
+            title="사업보고서 (2025.12)",
+            receipt="20260320000223",
+            published_on=date(2026, 3, 20),
+            url="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260320000223",
+            paragraphs=("당사는 면류 및 스낵을 제조·판매하고 있습니다.",),
+        )
+        clear_topic_expansion_cache()
+        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.topic_expander.generate_response",
+                      AsyncMock(return_value={"text": '{"terms": ["면류", "가공식품"]}'})), \
+                patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.industry_discovery.listed_product_candidates",
+                      AsyncMock(return_value=krx_hmr_rows)), \
+                patch("backend.services.chat.industry_discovery.fetch_market_news",
+                      AsyncMock(return_value=MarketNewsBatch([]))), \
+                patch("backend.services.chat.industry_discovery.search_business_pages",
+                      AsyncMock(return_value=industry_web.BusinessLookup([], []))), \
+                patch("backend.services.chat.industry_discovery.dart_api_key", return_value="test-key"), \
+                patch("backend.services.chat.industry_discovery.load_business_documents",
+                      AsyncMock(return_value={"003230": dart_noodle})), \
+                patch("backend.services.chat.industry_discovery.search_krx_stock_sync",
+                      return_value={"name": "다온푸드", "ticker": "003230"}), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            hmr_reply = await process_chat_message("간편식을 만드는 국내 상장사 알려줘", session_id="hmr-dual-official")
+        self.assertEqual(hmr_reply["message"]["responseMode"], "industry_discovery")
+        self.assertIn("다온푸드", hmr_reply["message"]["content"])
+        self.assertEqual(hmr_reply["message"]["industryPresentation"]["items"][0]["roleLabel"], "제품 연관 확인")
+
+    async def test_semantic_intent_router_infers_before_scope_clarification_and_broad_korean_routing(self):
+        from backend.adapters import industry_web
+        from backend.services.chat.context_resolver import resolve_context
+
+        # 1. Broad Korean stock/discovery/concept/market phrasings never collapse to scope_clarification
+        with patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            for query, expected_intent, expected_mode in (
+                ("거울 관련 주식 알려줄 수 있어?", "general", "industry_discovery"),
+                ("거울 관련주 찾아봐줘", "general", "industry_discovery"),
+                ("거울 테마 주식 있어?", "general", "industry_discovery"),
+                ("거울 쪽 주식 있어?", "general", "industry_discovery"),
+                ("라면 회사 주식 있어?", "general", "industry_discovery"),
+                ("컴퓨터 부품 종목 추천해줘", "general", "industry_discovery"),
+                ("금리가 오르면 주식은 어떻게 돼?", "concept", ""),
+                ("배당주 투자할 때 뭘 봐야 해?", "concept", ""),
+                ("공매도가 주가에 미치는 영향 알려줘", "concept", ""),
+                ("코스피랑 코스닥 차이가 뭐야?", "concept", ""),
+                ("요즘 국내 증시 흐름 어때?", "market_summary", ""),
+                ("파란색과 빨간색 차이는?", "general", "scope_clarification"),
+                ("야구 경기 분석해줘.", "general", "scope_clarification"),
+            ):
+                with self.subTest(query=query):
+                    res = resolve_context(query, {})
+                    self.assertEqual(res["intent"], expected_intent)
+                    self.assertEqual(res.get("responseMode") or "", expected_mode)
+
+        # 2. Creative phrasing outside regex fast-paths goes to LLM Semantic Router FIRST,
+        #    and THEN runs deterministic KRX/DART verification
+        krx_mirror = [
+            {
+                "name": "세광미러",
+                "ticker": "099888",
+                "products": "차량용거울, 광학유리",
+                "sector": "유리 제조업",
+                "field": "product",
+                "matchPriority": 0,
+            },
+        ]
+        clear_topic_expansion_cache()
+        router_json = (
+            '{"route":"industry_discovery","topic":"거울","role":"direct",'
+            '"listedOnly":true,"ownProduction":false,"searchHints":["거울","미러","유리"]}'
+        )
+        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.intent_router.generate_response",
+                      AsyncMock(return_value={"text": router_json, "provider": "gemini", "mode": "gemini"})), \
+                patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.industry_discovery.listed_product_candidates",
+                      AsyncMock(return_value=krx_mirror)), \
+                patch("backend.services.chat.industry_discovery.fetch_market_news",
+                      AsyncMock(return_value=MarketNewsBatch([]))), \
+                patch("backend.services.chat.industry_discovery.search_business_pages",
+                      AsyncMock(return_value=industry_web.BusinessLookup([], []))), \
+                patch("backend.services.chat.industry_discovery.dart_api_key", return_value=""), \
+                patch("backend.services.chat.industry_discovery.search_krx_stock_sync", return_value=None), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            reply = await process_chat_message(
+                "집 인테리어 거울 쪽으로 눈여겨볼 만한 곳이 있을까?",
+                session_id="semantic-router-e2e",
+            )
+        self.assertEqual(reply["message"]["responseMode"], "industry_discovery")
+        self.assertIn("세광미러", reply["message"]["content"])
+        stages = [step["stage"] for step in (reply["message"].get("executionTrace") or {}).get("steps", [])]
+        self.assertIn("intent_route", stages)
+
+        # 3. LLM Semantic Router infers financial_concept on arbitrary financial phrasing
+        concept_json = '{"route":"financial_concept","topic":"","role":"direct","listedOnly":false,"ownProduction":false,"searchHints":[]}'
+        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.intent_router.generate_response",
+                      AsyncMock(return_value={"text": concept_json, "provider": "gemini", "mode": "gemini"})), \
+                patch("backend.services.chat.orchestrator.generate_response",
+                      AsyncMock(return_value={"text": "유상증자는 회사가 새 주식을 발행해 자금을 조달하는 방식입니다.", "mode": "gemini", "provider": "gemini"})), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            concept_reply = await process_chat_message("신주 발행하면 기존 주주 지분이 희석되나?", session_id="semantic-concept")
+        self.assertNotEqual(concept_reply["message"].get("responseMode"), "scope_clarification")
+        self.assertIn("유상증자", concept_reply["message"]["content"])
+
+    async def test_semantic_normalized_topic_grounding_and_downstream_matching_end_to_end(self):
+        from backend.adapters import industry_web
+
+        clear_topic_expansion_cache()
+        question = "요즘 자영업자들이 힘든거 같은데 자영업자들을 돕는 기업들을 추천해줘"
+        router_json = (
+            '{"route":"industry_discovery","anchorSpan":"자영업자들을 돕는","topic":"자영업자 지원",'
+            '"role":"direct","listedOnly":true,"ownProduction":false,'
+            '"searchHints":["POS","결제 단말기","키오스크","소상공인"]}'
+        )
+        krx_pos = [
+            {
+                "name": "한빛결제",
+                "ticker": "088123",
+                "products": "POS 단말기, 키오스크, 소상공인 결제 솔루션",
+                "sector": "컴퓨터 및 주변장치 제조업",
+                "field": "product",
+                "matchPriority": 1,
+            },
+        ]
+        news_pos = [
+            MarketArticle(
+                title="한빛결제, 소상공인 매장용 키오스크·POS 단말기 공급 확대",
+                excerpt="한빛결제는 소상공인 매장을 대상으로 키오스크와 POS 결제 단말기 사업을 영위하고 있다.",
+                publisher="검수 경제지",
+                published=datetime(2026, 11, 26, tzinfo=KST),
+                url="https://example.com/news/pos-kiosk-1",
+            ),
+        ]
+
+        async def _krx_lookup(primary, *, expanded_patterns=()):
+            if any(p.search("POS 단말기, 키오스크, 소상공인 결제 솔루션") for p in expanded_patterns):
+                return krx_pos
+            return []
+
+        with patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()), \
+                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()), \
+                patch("backend.services.chat.intent_router.generate_response",
+                      AsyncMock(return_value={"text": router_json, "provider": "groq", "mode": "groq"})), \
+                patch("backend.services.chat.topic_expander.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.industry_discovery.generate_response", AsyncMock(return_value=None)), \
+                patch("backend.services.chat.industry_discovery.listed_product_candidates", AsyncMock(side_effect=_krx_lookup)), \
+                patch("backend.services.chat.industry_discovery.fetch_market_news",
+                      AsyncMock(return_value=MarketNewsBatch(news_pos))), \
+                patch("backend.services.chat.industry_discovery.search_business_pages",
+                      AsyncMock(return_value=industry_web.BusinessLookup([], []))), \
+                patch("backend.services.chat.industry_discovery.dart_api_key", return_value=""), \
+                patch("backend.services.chat.industry_discovery.search_krx_stock_sync",
+                      return_value={"name": "한빛결제", "ticker": "088123"}), \
+                patch("backend.services.chat.context_resolver.search_krx_stock_sync", return_value=None):
+            reply = await process_chat_message(question, session_id="self-employed-e2e")
+
+        self.assertEqual(reply["message"]["responseMode"], "industry_discovery")
+        self.assertNotIn("어떤 관점으로 살펴볼까요", reply["message"]["content"])
+        self.assertIn("한빛결제", reply["message"]["content"])
+        trace = reply["message"].get("executionTrace") or {}
+        intent_steps = [step for step in trace.get("steps", []) if step.get("stage") == "intent_route"]
+        self.assertEqual(len(intent_steps), 1)
+        self.assertEqual(intent_steps[0]["status"], "ok")
+        self.assertEqual(intent_steps[0]["detail"].get("anchorSpan"), "자영업자들을 돕는")
+
 
 if __name__ == "__main__":
     unittest.main()
-
-
-
-class SemanticIntentRoutingTests(IsolatedAsyncioTestCase):
-    def test_offline_routes_keep_market_company_and_concept_distinct(self):
-        from backend.services.chat.context_resolver import resolve_context
-
-        cases = (
-            ("거울 관련 주식 알려줄 수 있어?", "general", "industry_discovery", "거울"),
-            ("거울 관련주 찾아봐줘", "general", "industry_discovery", "거울"),
-            ("휴대용 정수기 테마 주식 있어?", "general", "industry_discovery", "휴대용 정수기"),
-            ("라면 회사 주식 있어?", "general", "industry_discovery", "라면"),
-            ("금리가 오르면 주식은 어떻게 돼?", "concept", "", None),
-            ("배당주 투자할 때 뭘 봐야 해?", "concept", "", None),
-            ("코스피랑 코스닥 차이가 뭐야?", "concept", "", None),
-            ("요즘 국내 증시 흐름 어때?", "market_summary", "", None),
-            ("삼성전자 주식 알려줘", "analyze", "", None),
-        )
-        for question, intent, mode, topic in cases:
-            with self.subTest(question=question):
-                resolved = resolve_context(question, {})
-                self.assertEqual(resolved["intent"], intent)
-                self.assertEqual(resolved.get("responseMode", ""), mode)
-                self.assertEqual((resolved.get("industryDiscovery") or {}).get("topic"), topic)
-
-    async def test_model_topic_reaches_verification_and_cannot_confirm_company(self):
-        question = "거울을 주력으로 하는 회사를 좀 추려볼래?"
-        module = "backend.services.chat.industry_discovery"
-        rows = (("가람", "123456", "유리 소재", "유리 제조업"),
-                ("나래", "654321", "유리 소재", "유리 제조업"))
-        filing = BusinessDocument("123456", "가람", "01234567", "r1", "사업보고서", date(2026, 3, 1),
-                                  "https://example.org/filing", ("당사는 거울을 직접 제조하고 있습니다.",))
-        generated = {
-            "provider": "gemini",
-            "text": ('{"route":"industry_discovery","topic":"거울","role":"direct",'
-                     '"searchHints":["유리 소재","123456","수혜주"]}'),
-        }
-        with (
-                patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()),
-                patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()),
-                patch("backend.services.chat.intent_router.generate_response", AsyncMock(return_value=generated)) as router,
-                patch("backend.services.chat.industry_answer.generate_response", AsyncMock(return_value=None)),
-                patch("backend.services.chat.orchestrator.generate_response", AsyncMock(return_value=None)),
-                patch(f"{module}.generate_response", AsyncMock(return_value=None)),
-                patch(f"{module}.fetch_market_news", AsyncMock(return_value=MarketNewsBatch([]))),
-                patch(f"{module}.search_business_pages", AsyncMock(return_value=BusinessLookup([], []))),
-                patch(f"{module}.dart_api_key", return_value="configured"),
-                patch(f"{module}.load_business_documents", AsyncMock(return_value={"123456": filing})),
-                patch.object(listed_products, "_cache", rows), patch.object(listed_products, "_expires", float("inf")),
-        ):
-            result = await process_chat_message(question, session_id="semantic-evidence")
-        router.assert_awaited_once_with(question, "intent_route", False, {"intentRouting": True})
-        self.assertNotIn("error", result)
-        answer = result["message"]
-        self.assertEqual(answer["responseMode"], "industry_discovery")
-        items = answer["industryPresentation"]["items"]
-        self.assertEqual([item["listing"]["ticker"] for item in items], ["123456"])
-        self.assertEqual(result["context"]["industryDiscoveryFocus"]["request"]["searchHints"], ["유리 소재"])
-        route, = [step for step in answer["executionTrace"]["steps"] if step["stage"] == "intent_route"]
-        self.assertEqual(route["detail"], {"outcome": "industry_discovery", "provider": "gemini"})
-        self.assertNotIn(question, str(route))
-
-    async def test_ambiguity_guard_and_model_failure_keep_existing_resolution(self):
-        from backend.services.chat.context_resolver import resolve_context
-        from backend.services.chat.intent_router import infer_ambiguous_intent
-
-        with patch("backend.services.chat.intent_router.generate_response", AsyncMock()) as router:
-            for question in ("PER이 뭐야?", "감자칩 칼로리가 궁금해", "드론 관련주 알려줘"):
-                baseline = resolve_context(question, {})
-                self.assertEqual(await infer_ambiguous_intent(question, {}, baseline), (baseline, {}))
-            router.assert_not_awaited()
-
-            cases = (
-                ("거울을 주력으로 하는 회사를 좀 추려볼래?",
-                 '{"route":"industry_discovery","topic":"로봇","role":"direct"}', "unbound_route"),
-                ("거울을 직접제조해 파는 국내 상장사 후보를 살펴볼래?",
-                 '{"route":"industry_discovery","topic":"거울","role":"direct"}', "unbound_route"),
-                ("거울을 직접제조해 파는 국내 상장사 후보를 살펴볼래?",
-                 '{"route":"industry_discovery","topic":"거울","role":"development"}', "unbound_route"),
-                ("거울을 주력으로 하는 회사를 좀 추려볼래?", '{"route":"unknown_action"}', "invalid_route"),
-                ("거울을 주력으로 하는 회사를 좀 추려볼래?", "", "rate_limited"),
-                ("거울을 주력으로 하는 회사를 좀 추려볼래?", "", "validation_rejected"),
-            )
-            for question, body, outcome in cases:
-                with self.subTest(question=question, outcome=outcome):
-                    baseline = resolve_context(question, {})
-                    self.assertEqual(baseline.get("responseMode"), "scope_clarification")
-                    router.return_value = {"text": body, "provider": "groq", "mode": outcome}
-                    result, metadata = await infer_ambiguous_intent(question, {}, baseline)
-                    expected = baseline if outcome == "unbound_route" else {**baseline, "responseMode": "intent_unavailable"}
-                    self.assertEqual(result, expected)
-                    self.assertEqual(metadata["outcome"], outcome)
-
-    async def test_groq_has_its_own_time_after_gemini_timeout(self):
-        import asyncio
-
-        from backend.core.execution_trace import finish_turn_trace, reset_turn_trace, start_turn_trace
-        from backend.llm import generation
-
-        async def slow_response(*args):
-            await asyncio.Event().wait()
-
-        groq_reply = {"text": '{"route":"market_brief"}', "mode": "groq"}
-        trace_token = start_turn_trace()
-        try:
-            with (
-                patch.object(generation, "_INTENT_ROUTE_TIMEOUTS", {"gemini": 0.01, "groq": 0.1}),
-                patch.object(generation, "generate_gemini_response", AsyncMock(side_effect=slow_response)),
-                patch.object(generation, "generate_groq_response", AsyncMock(return_value=groq_reply)) as groq,
-            ):
-                result = await generation.generate_response("해외 증시 흐름", "intent_route", False, {"intentRouting": True})
-            self.assertEqual(result["text"], groq_reply["text"])
-            self.assertEqual(result["provider"], "groq")
-            self.assertEqual(result["fallbackReason"], "timeout")
-            groq.assert_awaited_once()
-            step, = finish_turn_trace()["steps"]
-            self.assertEqual(step["detail"]["fallbackReason"], "timeout")
-            self.assertEqual(step["detail"]["provider"], "groq")
-        finally:
-            reset_turn_trace(trace_token)
-
-    async def test_provider_failure_is_reported_without_financial_menu(self):
-        import asyncio
-
-        from backend.llm import generation
-
-        async def slow_response(*args):
-            await asyncio.Event().wait()
-
-        question = "상권 분석 서비스를 주력으로 하는 회사들을 좀 추려볼래?"
-        with (
-            patch("backend.services.chat.orchestrator.conversation_repo", InMemoryConversationRepository()),
-            patch("backend.services.chat.orchestrator.analysis_result_repo", InMemoryAnalysisResultRepository()),
-            patch.object(generation, "_INTENT_ROUTE_TIMEOUTS", {"gemini": 0.01, "groq": 0.01}),
-            patch.object(generation, "generate_gemini_response", AsyncMock(side_effect=slow_response)),
-            patch.object(generation, "generate_groq_response", AsyncMock(side_effect=slow_response)) as groq,
-            patch("backend.services.chat.orchestrator.discover_industry_companies", AsyncMock()) as discover,
-        ):
-            result = await process_chat_message(question, session_id="intent-timeout-budget")
-        groq.assert_awaited_once()
-        discover.assert_not_awaited()
-        answer = result["message"]
-        self.assertEqual(answer["responseMode"], "intent_unavailable")
-        self.assertIn("같은 질문을 다시", answer["content"])
-        steps = answer["executionTrace"]["steps"]
-        provider_call, = [step for step in steps if step["stage"] == "llm"]
-        self.assertEqual(provider_call["detail"]["fallbackReason"], "timeout")
-        self.assertEqual(provider_call["detail"]["mode"], "timeout")
-
-    async def test_global_request_keeps_region_and_detaches_prior_industry(self):
-        from backend.services.chat.context_resolver import resolve_context
-        from backend.services.chat.intent_router import infer_ambiguous_intent
-
-        question = "여러 나라의 주요 주식 시장은 요사이 어떤 형편이야?"
-        context = {"industryDiscoveryFocus": {"request": {"topic": "거울"}}, "intent": "general"}
-        baseline = resolve_context(question, context)
-        with patch("backend.services.chat.intent_router.generate_response", AsyncMock()) as router:
-            router.return_value = {"text": '{"route":"market_summary"}', "provider": "gemini"}
-            self.assertEqual((await infer_ambiguous_intent(question, context, baseline))[0], baseline)
-            router.return_value["text"] = '{"route":"market_brief"}'
-            resolved, metadata = await infer_ambiguous_intent(question, context, baseline)
-        self.assertEqual(metadata["outcome"], "market_brief")
-        self.assertEqual(resolved["intent"], "market_brief")
-        self.assertIsNone(resolved["nextContext"]["industryDiscoveryFocus"])

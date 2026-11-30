@@ -152,7 +152,7 @@ class ServiceScopeRegressions(IsolatedAsyncioTestCase):
                         if active_conversation:
                             self.assertEqual(response["context"]["companyIds"], ["samsung-elec"])
             unknown = await process_chat_message("이모티콘을 두 개 그려줄래?", conv, session_id="scope-qa")
-            self.assertEqual(unknown["message"]["responseMode"], "out_of_scope")
+            self.assertEqual(unknown["message"]["responseMode"], "scope_clarification")
             self.assertIsNone(unknown["result"])
             self.assertEqual(unknown["context"]["companyIds"], ["samsung-elec"])
             restored = conversations.restore_conversation_for_session(conv, "scope-qa", result_repo=results)

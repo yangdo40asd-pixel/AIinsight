@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextvars import ContextVar, Token
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import time
 
 
 _DEFAULT_COOLDOWN_SECONDS = 15.0
@@ -60,14 +61,20 @@ def record_rate_limit(provider: str, retry_after: str | int | float | None = Non
     if store is None or not key:
         return 0.0
     seconds = _parse_retry_after(retry_after)
-    store[key] = seconds
+    store[key] = max(store.get(key, 0.0), time.monotonic() + seconds)
     return seconds
 
 
-def provider_retry_after(provider: str) -> float:
-    """Return the retry hint for a provider already limited in this turn."""
+def provider_cooldown_remaining(provider: str) -> float:
+    """Return the remaining cooldown for a provider in this turn."""
     store = _TURN_COOLDOWNS.get()
     key = (provider or "").strip().lower()
     if store is None or not key:
         return 0.0
-    return store.get(key, 0.0)
+    remaining = store.get(key, 0.0) - time.monotonic()
+    return max(0.0, round(remaining, 2))
+
+
+def provider_retry_after(provider: str) -> float:
+    """Return the current retry hint for generation callers."""
+    return provider_cooldown_remaining(provider)
